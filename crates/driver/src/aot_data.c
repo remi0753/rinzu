@@ -577,6 +577,20 @@ static inline uint64_t rinzu_bytes_slice_value_owned(RinzuContext *context,
   return value->identity;
 }
 
+/* Bounds are checked without an overflowing end-index addition. memcpy
+   permits every byte alignment and never exposes the movable address. */
+static inline int rinzu_read_int64_le(const unsigned char *source, size_t length, uint64_t start,
+                                      uint64_t *word) {
+  *word = 0;
+  if ((int64_t)start < 0 || length < sizeof(*word) || start > length - sizeof(*word))
+    return 0;
+  memcpy(word, source + start, sizeof(*word));
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  *word = __builtin_bswap64(*word);
+#endif
+  return 1;
+}
+
 static int64_t rinzu_byte_operation(RinzuContext *context, rinzu_managed_data_t *data,
                                     int64_t operation, size_t result, const uint64_t *types,
                                     const uint64_t *bits, rinzu_managed_value_t *const *resolved) {
@@ -655,6 +669,11 @@ static int64_t rinzu_byte_operation(RinzuContext *context, rinzu_managed_data_t 
       destination[i] = byte >= 'A' && byte <= 'Z' ? byte + ('a' - 'A') : byte;
     }
     output = value->identity;
+  } else if (operation == RINZU_DATA_BYTES_READ_INT64_LE) {
+    rinzu_managed_slot_t slot = {0};
+    int present = rinzu_read_int64_le(source, length, bits[1], &slot.bits);
+    if (rinzu_managed_composite_owned(data, result, present, &slot, (size_t)present, &output))
+      rinzu_failure_fatal();
   } else if (operation == RINZU_DATA_BYTES_GET || operation == RINZU_DATA_BYTES_SLICE) {
     int valid = (int64_t)bits[1] >= 0 && bits[1] <= length;
     if (operation == RINZU_DATA_BYTES_GET)
@@ -797,7 +816,8 @@ static inline __attribute__((always_inline)) int64_t rinzu_aot_data_operation_ow
   if (operation == RINZU_DATA_BYTES_XOR || operation == RINZU_DATA_BYTES_FIND_ANY ||
       operation == RINZU_DATA_BYTES_FIND_NOT_ANY || operation == RINZU_DATA_BYTES_LOWER_ASCII ||
       operation == RINZU_DATA_BYTES_CONTAINS_ANY || operation == RINZU_DATA_BYTES_ALL_IN ||
-      operation == RINZU_DATA_BYTES_TRIM || operation == RINZU_DATA_BYTES_CONCAT_ALL) {
+      operation == RINZU_DATA_BYTES_TRIM || operation == RINZU_DATA_BYTES_CONCAT_ALL ||
+      operation == RINZU_DATA_BYTES_READ_INT64_LE) {
     if (operation == RINZU_DATA_BYTES_CONCAT_ALL)
       return rinzu_bytes_concat_all(context, data, result, types, resolved[0]);
     return rinzu_byte_operation(context, data, operation, result, types, bits, resolved);
@@ -1076,6 +1096,60 @@ int64_t rinzu_baseline_indexed_option_owner_proven(void *raw, int64_t type, int6
   return rinzu_aot_indexed_option_owner_mode(raw, type, bits, index, payload, 1);
 }
 
+/* Immediate Option<Int> switches consume this presence and scalar word
+   directly. Keep the same logical Option allocation charge. */
+static inline __attribute__((always_inline)) int64_t
+rinzu_aot_bytes_read_int64_le_owner_mode(void *raw, int64_t type, int64_t bits, int64_t index,
+                                         uint64_t *payload, unsigned owner_proven) {
+  RinzuContext *context = raw;
+  rinzu_managed_data_t *data = rinzu_context_data(context);
+  size_t input_type = rinzu_data_type(type);
+  const rinzu_value_type_t *layout = &data->schema->types[input_type];
+  if (!payload || layout->kind != RINZU_VALUE_DYNAMIC_BYTES)
+    rinzu_failure_fatal();
+  if (!owner_proven)
+    rinzu_managed_owner(data);
+  rinzu_managed_value_t *input;
+  if (rinzu_managed_slot_resolve_owned(data, input_type, (rinzu_managed_slot_t){(uint64_t)bits, 1},
+                                       &input))
+    rinzu_failure_fatal();
+  int present = rinzu_read_int64_le(input->bytes, input->length, (uint64_t)index, payload);
+  context->allocations++;
+  return present;
+}
+
+int64_t rinzu_baseline_bytes_read_int64_le(void *raw, int64_t type, int64_t bits, int64_t index,
+                                           uint64_t *payload) {
+  return rinzu_aot_bytes_read_int64_le_owner_mode(raw, type, bits, index, payload, 0);
+}
+
+int64_t rinzu_baseline_bytes_read_int64_le_owner_proven(void *raw, int64_t type, int64_t bits,
+                                                        int64_t index, uint64_t *payload) {
+  return rinzu_aot_bytes_read_int64_le_owner_mode(raw, type, bits, index, payload, 1);
+}
+
+/* The caller has checked the exact fixed layout and the Owner. Validate
+   each child while writing its final slot, then publish the complete object. */
+static inline uint64_t rinzu_aot_construct_fields_owned(rinzu_managed_data_t *data, size_t type,
+                                                        const size_t *fields, const uint64_t *bits,
+                                                        size_t count) {
+  size_t bytes = count * sizeof(rinzu_managed_slot_t);
+  rinzu_managed_slot_t *slots = rinzu_failure_allocate(bytes);
+  for (size_t field = 0; field < count; ++field) {
+    size_t child = fields[field];
+    rinzu_managed_slot_t slot = rinzu_data_slot(child, bits[field]);
+    if (rinzu_managed_slot_resolve_owned(data, child, slot, NULL))
+      rinzu_failure_fatal();
+    slots[field] = slot;
+  }
+  rinzu_managed_value_t *value = rinzu_managed_new_owned(data, RINZU_MANAGED_COMPOSITE);
+  value->type = type;
+  value->count = count;
+  value->slots = slots;
+  rinzu_managed_account_payload(data, value, bytes);
+  return value->identity;
+}
+
 static inline __attribute__((always_inline)) int64_t
 rinzu_aot_construct_owner_mode(void *raw, int64_t type, int64_t variant, const uint64_t *bits,
                                int64_t count, unsigned owner_proven) {
@@ -1090,6 +1164,15 @@ rinzu_aot_construct_owner_mode(void *raw, int64_t type, int64_t variant, const u
   if (context->max_allocations && context->allocations >= context->max_allocations) {
     rinzu_failure_fail(&context->pending, 3, context->source);
     return 0;
+  }
+  if (count > 1 && data->schema == &rinzu_program_schema &&
+      (layout->kind == RINZU_VALUE_RECORD || layout->kind == RINZU_VALUE_STATE)) {
+    if (!owner_proven)
+      rinzu_managed_owner(data);
+    uint64_t result =
+        rinzu_aot_construct_fields_owned(data, index, layout->fields, bits, (size_t)count);
+    context->allocations += 1;
+    return (int64_t)result;
   }
   rinzu_managed_slot_t small[16];
   rinzu_managed_slot_t *slots =
@@ -1117,6 +1200,28 @@ int64_t rinzu_baseline_construct(void *raw, int64_t type, int64_t variant, const
 int64_t rinzu_baseline_construct_owner_proven(void *raw, int64_t type, int64_t variant,
                                               const uint64_t *bits, int64_t count) {
   return rinzu_aot_construct_owner_mode(raw, type, variant, bits, count, 1);
+}
+int64_t rinzu_baseline_update_record_field(void *raw, int64_t bits, int64_t type, int64_t field,
+                                           int64_t replacement) {
+  RinzuContext *context = raw;
+  size_t index = rinzu_data_type(type);
+  const rinzu_value_type_t *layout = &rinzu_program_schema.types[index];
+  if (layout->kind != RINZU_VALUE_RECORD || field < 0 || (uint64_t)field >= layout->field_count)
+    rinzu_failure_fatal();
+  if (context->max_allocations && context->allocations >= context->max_allocations) {
+    rinzu_failure_fail(&context->pending, 3, context->source);
+    return 0;
+  }
+  rinzu_managed_slot_t slot = rinzu_data_slot(layout->fields[field], (uint64_t)replacement);
+  uint64_t result = 0;
+  int status = rinzu_managed_update_record_field(rinzu_context_data(context), (uint64_t)bits, index,
+                                                 (size_t)field, slot, &result);
+  if (status == RINZU_VALUE_BUSY)
+    return rinzu_aot_record_busy(context);
+  if (status)
+    rinzu_failure_fatal();
+  context->allocations += 1;
+  return (int64_t)result;
 }
 int64_t rinzu_baseline_store_field(void *raw, int64_t bits, int64_t type, int64_t field,
                                    int64_t value) {

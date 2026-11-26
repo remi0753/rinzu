@@ -38,6 +38,8 @@ rinzu run ./app --resource-report /tmp/rinzu-resources.jsonl --resource-interval
 
 Run/test reports use JSONL. Interval zero writes start/end snapshots only. AOT executables use `RINZU_RESOURCE_REPORT` and `RINZU_RESOURCE_INTERVAL_MS` environment variables. Reports do not replace normal stdout/stderr.
 
+The C runtime reports cumulative `managed_list_copy` bytes for existing List slots copied during immutable updates, buffer growth, and `concatAll`. `gc_collections` counts completed collections, including Domain shutdown. `gc_copy` counts payload bytes copied when collection relocates them. These counters are available in C-backed reports and use the `allocated` field.
+
 Read live, cumulative, peak, retained, and copied quantities separately. A retained control or reserved callback entry is different from a live user resource. Unknown measurements remain unknown; do not interpret a missing field or SDK counter as proof about all process memory. See the [resource schema](../abi/resource-report-v1.schema.json).
 
 ## Resource shutdown problems

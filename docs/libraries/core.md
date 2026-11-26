@@ -34,7 +34,7 @@ List and Map operations are documented in the [collection API reference](collect
 | `rinzu.bytes.concat(ByteArray, ByteArray)` / `rinzu.bytes.concatAll(List<ByteArray>)` | ByteArray                                     |
 | `rinzu.bytes.copy(ByteArray)` / `rinzu.bytes.xor(ByteArray, CUInt8)`                  | ByteArray                                     |
 
-`rinzu.bytes.packInt64LE(words)` packs each `Int` in a `List<Int>` as eight little-endian bytes, using its two's-complement bit pattern. An empty list produces an empty `ByteArray`.
+`rinzu.bytes.packInt64LE(words)` packs each `Int` in a `List<Int>` as eight little-endian bytes, using its two's-complement bit pattern. An empty list produces an empty `ByteArray`. `rinzu.bytes.readInt64LE(data, offset)` reads eight bytes at a byte offset as a two's-complement `Int`. It returns `None` when the offset is negative or fewer than eight bytes remain.
 
 Binary scanning helpers accept a byte-set ByteArray. `rinzu.bytes.findAny(data,set,start)` and `rinzu.bytes.findNotAny(data,set,start)` return Option<Int>. `rinzu.bytes.containsAny(data,set)` and `rinzu.bytes.allIn(data,set)` return Bool. `rinzu.bytes.trim(data,set)` trims matching bytes at both ends. `rinzu.bytes.lowerAscii(data)` changes ASCII uppercase bytes and preserves other bytes.
 

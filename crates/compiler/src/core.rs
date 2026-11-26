@@ -42,6 +42,7 @@ pub(crate) const PUBLIC_MODULES: &[(&str, &[(&str, &str)])] = &[
             ("byteLength", "byteLength"),
             ("length", "bytesLength"),
             ("get", "bytesGet"),
+            ("readInt64LE", "bytesReadInt64LE"),
             ("slice", "bytesSlice"),
             ("concat", "bytesConcat"),
             ("concatAll", "bytesConcatAll"),
@@ -193,6 +194,7 @@ pub(crate) fn data_signature(op: crate::DataOperation, input: &Type) -> Option<(
             vec![Type::Bytes, Type::Int],
             option(&Type::Scalar(AbiScalar::U8)),
         ),
+        (BytesReadInt64LE, Type::Bytes) => (vec![Type::Bytes, Type::Int], option(&Type::Int)),
         (BytesSlice, Type::Bytes) => (
             vec![Type::Bytes, Type::Int, Type::Int],
             option(&Type::Bytes),

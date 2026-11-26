@@ -455,6 +455,29 @@ impl ManagedData {
         variant.ok_or(DataError::InvalidEncoding)
     }
 
+    /// Copy an immutable record, leaving its original fields and identity intact.
+    pub fn update_record_field(
+        &mut self,
+        heap: &mut DomainHeap,
+        handle: ManagedHandle,
+        ty: usize,
+        index: usize,
+        slot: ManagedSlot,
+    ) -> Result<ManagedHandle, DataError> {
+        self.require_domain(heap)?;
+        let ValueType::Record { fields, .. } = self.value_schema()?.ty(ty)? else {
+            return Err(DataError::WrongKind);
+        };
+        let child = *fields.get(index).ok_or(DataError::InvalidEncoding)?;
+        let replacement = self.slot_field(heap, child, slot)?;
+        let reference = self.reference(heap, handle, DataKind::Composite(ty))?;
+        self.require_native_record_readable(heap, reference)?;
+        let _ = self.composite_fields_iter(heap, reference, ty)?;
+        let mut fields = heap.fields(reference)?;
+        fields[index + 2] = replacement;
+        self.finish_composite_fields(heap, ty, fields, |hash| hash)
+    }
+
     /// Typed Domain-local mutation. There is no allocation or GC between resolving
     /// the receiver and the slot; the heap owns reference validation/barrier policy.
     pub fn set_state_field(

@@ -100,10 +100,11 @@ pub enum DataOperation {
     ErrorWithContextOption = 95,
     ErrorWithCauseOption = 96,
     BytesPackInt64LE = 97,
+    BytesReadInt64LE = 98,
 }
 
 impl DataOperation {
-    pub const ALL: [Self; 98] = [
+    pub const ALL: [Self; 99] = [
         Self::ListLength,
         Self::ListGet,
         Self::ListAppend,
@@ -202,6 +203,7 @@ impl DataOperation {
         Self::ErrorWithContextOption,
         Self::ErrorWithCauseOption,
         Self::BytesPackInt64LE,
+        Self::BytesReadInt64LE,
     ];
 
     pub const fn is_json(self) -> bool {
@@ -285,6 +287,7 @@ impl DataOperation {
             Self::BytesConcat => "bytesConcat",
             Self::BytesConcatAll => "bytesConcatAll",
             Self::BytesPackInt64LE => "bytesPackInt64LE",
+            Self::BytesReadInt64LE => "bytesReadInt64LE",
             Self::BytesCopy => "bytesCopy",
             Self::BytesXor => "bytesXor",
             Self::BytesFindAny => "bytesFindAny",
@@ -387,6 +390,7 @@ impl DataOperation {
             Self::BytesConcat => 2,
             Self::BytesConcatAll => 1,
             Self::BytesPackInt64LE => 1,
+            Self::BytesReadInt64LE => 2,
             Self::BytesCopy => 1,
             Self::BytesXor => 2,
             Self::BytesFindAny | Self::BytesFindNotAny => 3,
@@ -490,6 +494,7 @@ impl DataOperation {
             Self::BytesConcat => "RINZU_DATA_BYTES_CONCAT",
             Self::BytesConcatAll => "RINZU_DATA_BYTES_CONCAT_ALL",
             Self::BytesPackInt64LE => "RINZU_DATA_BYTES_PACK_INT64_LE",
+            Self::BytesReadInt64LE => "RINZU_DATA_BYTES_READ_INT64_LE",
             Self::BytesCopy => "RINZU_DATA_BYTES_COPY",
             Self::BytesXor => "RINZU_DATA_BYTES_XOR",
             Self::BytesFindAny => "RINZU_DATA_BYTES_FIND_ANY",

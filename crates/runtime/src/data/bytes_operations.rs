@@ -269,7 +269,10 @@ impl ManagedData {
                 ScalarValue::from_bits(ScalarKind::Bool, u64::from(value)).unwrap(),
             ));
         }
-        if matches!(op, BytesGet | BytesFindAny | BytesFindNotAny | BytesSlice) {
+        if matches!(
+            op,
+            BytesGet | BytesFindAny | BytesFindNotAny | BytesSlice | BytesReadInt64LE
+        ) {
             return self.bytes_query(heap, op, result, slots);
         }
         let list_u8 = if op == ByteArray {
@@ -424,6 +427,20 @@ impl ManagedData {
                     ScalarValue::from_bits(ScalarKind::U8, (word >> (i % 8 * 8)) & 0xff).unwrap(),
                 )
             }),
+            BytesReadInt64LE => index(1)?
+                .filter(|&start| start.checked_add(8).is_some_and(|end| end <= length))
+                .map(|start| {
+                    let mut bytes = [0; 8];
+                    for (output, byte) in bytes
+                        .iter_mut()
+                        .zip(packed_bytes_from(fields, length, start))
+                    {
+                        *output = byte;
+                    }
+                    ManagedSlot::Scalar(
+                        ScalarValue::from_bits(ScalarKind::I64, u64::from_le_bytes(bytes)).unwrap(),
+                    )
+                }),
             BytesSlice => {
                 let interval = index(1)?
                     .zip(index(2)?)

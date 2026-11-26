@@ -514,6 +514,13 @@ pub enum OperationKind {
     LeaveTry {
         cleanup: BlockId,
     },
+    UpdateRecordField {
+        operand: ValueId,
+        field: u32,
+        value: ValueId,
+        failure: BlockId,
+        cleanup_chain: Vec<BlockId>,
+    },
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -2137,16 +2144,38 @@ impl<'a> Builder<'a> {
                 let Type::Named(identity) = &ty else {
                     unreachable!("checked record update")
                 };
-                let mut replacements = std::collections::HashMap::new();
-                for (name, value, _) in fields {
-                    replacements.insert(name, self.lower_expression(value));
-                }
                 let layout = self
                     .checked
                     .memo_schema(identity)
                     .expect("checked source types")
                     .fields
                     .clone();
+                if let [(name, value, _)] = fields.as_slice()
+                    && layout.len() > 1
+                {
+                    let field = layout
+                        .iter()
+                        .position(|(candidate, _)| candidate == name)
+                        .expect("checked record update field")
+                        as u32;
+                    let value = self.lower_expression(value);
+                    self.emit_poll(PollReason::Allocation, expression.range);
+                    return self.emit_value(
+                        OperationKind::UpdateRecordField {
+                            operand,
+                            field,
+                            value,
+                            failure: self.failure,
+                            cleanup_chain: self.cleanup_chain(),
+                        },
+                        ty,
+                        expression.range,
+                    );
+                }
+                let mut replacements = HashMap::new();
+                for (name, value, _) in fields {
+                    replacements.insert(name, self.lower_expression(value));
+                }
                 let mut arguments = Vec::with_capacity(layout.len());
                 for (index, (name, field_ty)) in layout.into_iter().enumerate() {
                     arguments.push(if let Some(value) = replacements.get(&name) {
@@ -3912,6 +3941,41 @@ fn verify_function(module: &IrModule, function: &IrFunction, diagnostics: &mut V
                         ));
                     }
                 }
+                OperationKind::UpdateRecordField {
+                    operand,
+                    field,
+                    value,
+                    failure,
+                    cleanup_chain,
+                } => {
+                    let base = value_types.get(operand);
+                    let valid = match base {
+                        Some(Type::Named(identity)) if identity.starts_with("$rinzu_record_") => {
+                            module.source_types.get(identity).is_some_and(|schema| {
+                                schema.kind == "record"
+                                    && schema
+                                        .fields
+                                        .get(*field as usize)
+                                        .is_some_and(|(_, ty)| value_types.get(value) == Some(ty))
+                            })
+                        }
+                        _ => false,
+                    };
+                    if !valid || operation.result.as_ref().map(|result| &result.ty) != base {
+                        diagnostics.push(ir_error(
+                            operation.range,
+                            "record update does not match the declared structural layout",
+                        ));
+                    }
+                    verify_target(*failure, &block_ids, operation.range, diagnostics);
+                    verify_chain(cleanup_chain, &block_ids, operation.range, diagnostics);
+                    if !has_poll_before(block, index, PollReason::Allocation) {
+                        diagnostics.push(ir_error(
+                            operation.range,
+                            "record update lacks an immediately preceding cancellation/GC poll",
+                        ));
+                    }
+                }
                 _ => {}
             }
         }
@@ -4393,7 +4457,8 @@ fn operation_inputs(kind: &OperationKind) -> Vec<ValueId> {
             parts.iter().map(|(value, _)| *value).collect()
         }
         OperationKind::StoreLocal { value, .. } => vec![*value],
-        OperationKind::StoreField { operand, value, .. } => vec![*operand, *value],
+        OperationKind::StoreField { operand, value, .. }
+        | OperationKind::UpdateRecordField { operand, value, .. } => vec![*operand, *value],
         OperationKind::ListElement { operand, index } => vec![*operand, *index],
         OperationKind::ErrorMessage { error } | OperationKind::ErrorField { error, .. } => {
             vec![*error]
@@ -4449,7 +4514,8 @@ fn operation_inputs_mut(kind: &mut OperationKind) -> Vec<&mut ValueId> {
             parts.iter_mut().map(|(value, _)| value).collect()
         }
         OperationKind::StoreLocal { value, .. } => vec![value],
-        OperationKind::StoreField { operand, value, .. } => vec![operand, value],
+        OperationKind::StoreField { operand, value, .. }
+        | OperationKind::UpdateRecordField { operand, value, .. } => vec![operand, value],
         OperationKind::ListElement { operand, index } => vec![operand, index],
         OperationKind::ErrorMessage { error } | OperationKind::ErrorField { error, .. } => {
             vec![error]
@@ -4633,6 +4699,7 @@ fn operation_failure_target(kind: &OperationKind) -> Option<BlockId> {
         | OperationKind::NativeCall { failure, .. }
         | OperationKind::Await { failure, .. }
         | OperationKind::Construct { failure, .. }
+        | OperationKind::UpdateRecordField { failure, .. }
         | OperationKind::Spawn { failure, .. } => Some(*failure),
         _ => None,
     }
@@ -4661,6 +4728,7 @@ fn operation_cleanup_chain(kind: &OperationKind) -> Option<&[BlockId]> {
         | OperationKind::NativeCall { cleanup_chain, .. }
         | OperationKind::Await { cleanup_chain, .. }
         | OperationKind::Construct { cleanup_chain, .. }
+        | OperationKind::UpdateRecordField { cleanup_chain, .. }
         | OperationKind::Spawn { cleanup_chain, .. }
         | OperationKind::CancellationPoll { cleanup_chain } => Some(cleanup_chain),
         _ => None,

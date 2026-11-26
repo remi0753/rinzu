@@ -73,6 +73,10 @@ pub(crate) fn run(
     jit_builder.symbol(PREPARE_ROOTS_SYMBOL, baseline_prepare_roots as *const u8);
     jit_builder.symbol(COMMIT_ROOTS_SYMBOL, baseline_commit_roots_poll as *const u8);
     jit_builder.symbol(CONSTRUCT_SYMBOL, baseline_construct as *const u8);
+    jit_builder.symbol(
+        UPDATE_RECORD_FIELD_SYMBOL,
+        baseline_update_record_field as *const u8,
+    );
     jit_builder.symbol(DATA_OPERATION_SYMBOL, baseline_data_operation as *const u8);
     jit_builder.symbol(
         BYTES_INT_LENGTH_SYMBOL,
@@ -1287,6 +1291,40 @@ extern "C" fn baseline_construct(
             runtime
                 .data
                 .create_composite(&mut runtime.heap, type_id, variant, &slots)
+        })();
+        let Some(handle) = runtime.data_result(result) else {
+            return 0;
+        };
+        runtime.data_allocated(1);
+        handle.bits() as i64
+    })
+}
+
+extern "C" fn baseline_update_record_field(
+    context: *mut BaselineRuntime,
+    handle: i64,
+    type_id: i64,
+    field: i64,
+    replacement: i64,
+) -> i64 {
+    with_runtime(context, 0, |runtime| {
+        if runtime
+            .max_allocations
+            .is_some_and(|limit| runtime.allocation_count >= limit)
+        {
+            runtime.fail(BaselineFailure::Overloaded);
+            return 0;
+        }
+        let result = (|| {
+            let ty = usize::try_from(type_id).map_err(|_| DataError::InvalidEncoding)?;
+            let field = usize::try_from(field).map_err(|_| DataError::InvalidEncoding)?;
+            let handle =
+                ManagedHandle::from_bits(handle as u64).ok_or(DataError::InvalidEncoding)?;
+            let child = runtime.data_schema.record_field(ty, field)?;
+            let replacement = runtime.data_schema.slot(child, replacement as u64)?;
+            runtime
+                .data
+                .update_record_field(&mut runtime.heap, handle, ty, field, replacement)
         })();
         let Some(handle) = runtime.data_result(result) else {
             return 0;

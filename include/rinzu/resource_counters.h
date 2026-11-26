@@ -24,6 +24,9 @@ enum {
   RINZU_RESOURCE_NATIVE_COPY,
   RINZU_RESOURCE_REGISTRATION,
   RINZU_RESOURCE_RUNTIME_CONTROL,
+  RINZU_RESOURCE_MANAGED_LIST_COPY,
+  RINZU_RESOURCE_GC_COLLECTIONS,
+  RINZU_RESOURCE_GC_COPY,
   RINZU_RESOURCE_COUNT
 };
 typedef struct {
@@ -82,15 +85,18 @@ static inline void rinzu_resource_release(unsigned kind, uint64_t amount) {
   counter->released += amount;
   rinzu_resource_unlock();
 }
-static inline void rinzu_resource_copy(uint64_t amount) {
+static inline void rinzu_resource_accumulate(unsigned kind, uint64_t amount) {
   if (!rinzu_resource_observing())
     return;
   rinzu_resource_lock();
-  rinzu_resource_counter_t *counter = &rinzu_resource_counters[RINZU_RESOURCE_NATIVE_COPY];
+  rinzu_resource_counter_t *counter = &rinzu_resource_counters[kind];
   if (counter->allocated > UINT64_MAX - amount)
     _Exit(71);
   counter->allocated += amount;
   rinzu_resource_unlock();
+}
+static inline void rinzu_resource_copy(uint64_t amount) {
+  rinzu_resource_accumulate(RINZU_RESOURCE_NATIVE_COPY, amount);
 }
 typedef struct rinzu_resource_site {
   unsigned fallback;

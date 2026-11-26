@@ -1,6 +1,7 @@
 //! Lower typed IR functions, control flow and runtime calls into Cranelift IR.
 use super::link_values::{LinkValue, LinkValues};
 use super::*;
+use rinzu_compiler::AbiScalar;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn define_function<M: Module>(
@@ -149,10 +150,15 @@ pub(super) fn define_function<M: Module>(
                 .commit_partial_roots
                 .map(|id| module.declare_func_in_func(id, &mut context.func)),
             construct: module.declare_func_in_func(runtime_functions.construct, &mut context.func),
+            update_record_field: module
+                .declare_func_in_func(runtime_functions.update_record_field, &mut context.func),
             data_operation: module
                 .declare_func_in_func(runtime_functions.data_operation, &mut context.func),
             bytes_slice_payload: runtime_functions
                 .bytes_slice_payload
+                .map(|id| module.declare_func_in_func(id, &mut context.func)),
+            bytes_read_int64_le: runtime_functions
+                .bytes_read_int64_le
                 .map(|id| module.declare_func_in_func(id, &mut context.func)),
             indexed_option: runtime_functions
                 .indexed_option
@@ -438,9 +444,11 @@ struct RuntimeFunctionRefs<'a> {
     commit_proven_roots: Option<cranelift_codegen::ir::FuncRef>,
     commit_partial_roots: Option<cranelift_codegen::ir::FuncRef>,
     construct: cranelift_codegen::ir::FuncRef,
+    update_record_field: cranelift_codegen::ir::FuncRef,
     data_operation: cranelift_codegen::ir::FuncRef,
     bytes_slice_payload: Option<cranelift_codegen::ir::FuncRef>,
     indexed_option: Option<cranelift_codegen::ir::FuncRef>,
+    bytes_read_int64_le: Option<cranelift_codegen::ir::FuncRef>,
     bytes_int_length: cranelift_codegen::ir::FuncRef,
     string_scalar_length: cranelift_codegen::ir::FuncRef,
     collection_length: cranelift_codegen::ir::FuncRef,
@@ -1324,6 +1332,7 @@ fn lower_block_operations(
                 let call = match kind {
                     rinzu_compiler::DataOperation::BytesGet
                     | rinzu_compiler::DataOperation::ListGet
+                    | rinzu_compiler::DataOperation::BytesReadInt64LE
                         if virtual_option =>
                     {
                         let ty = runtime.type_number(builder, &argument_types[0])?;
@@ -1336,13 +1345,22 @@ fn lower_block_operations(
                         );
                         indexed_payload = Some(slot);
                         let address = builder.ins().stack_addr(types::I64, slot, 0);
+                        let (name, checked) =
+                            if *kind == rinzu_compiler::DataOperation::BytesReadInt64LE {
+                                (
+                                    "bytes_read_int64_le",
+                                    runtime
+                                        .bytes_read_int64_le
+                                        .expect("C little-endian read entry"),
+                                )
+                            } else {
+                                (
+                                    "indexed_option",
+                                    runtime.indexed_option.expect("C indexed option entry"),
+                                )
+                            };
                         builder.ins().call(
-                            owner_helper(
-                                runtime,
-                                "indexed_option",
-                                runtime.indexed_option.expect("C indexed option entry"),
-                                owner_proven,
-                            ),
+                            owner_helper(runtime, name, checked, owner_proven),
                             &[
                                 context_value,
                                 ty,
@@ -1481,6 +1499,33 @@ fn lower_block_operations(
             } => {
                 cleanup_chain = operation_cleanup.clone();
                 None
+            }
+            OperationKind::UpdateRecordField {
+                operand,
+                field,
+                value,
+                cleanup_chain: operation_cleanup,
+                ..
+            } => {
+                let operand = value_of(values, *operand)?;
+                let replacement = value_of(values, *value)?;
+                let type_id =
+                    runtime.type_number(builder, &operation.result.as_ref().unwrap().ty)?;
+                let field = builder.ins().iconst(types::I64, i64::from(*field));
+                let call = builder.ins().call(
+                    runtime.update_record_field,
+                    &[context_value, operand, type_id, field, replacement],
+                );
+                let result = builder.inst_results(call)[0];
+                branch_after_runtime_call(
+                    builder,
+                    runtime,
+                    context_value,
+                    blocks,
+                    function.failure,
+                    operation_cleanup,
+                );
+                Some(result)
             }
             OperationKind::GcSafepoint { stack_map, .. } => {
                 let mut live = Vec::new();
@@ -2242,22 +2287,51 @@ fn lower_block_operations(
                 cleanup_chain,
                 ..
             } => {
+                let source = source.scalar().unwrap();
+                let target = operation.result.as_ref().unwrap().ty.scalar().unwrap();
+                let operand = value_of(values, *operand)?;
+                // A nonnegative U8 word already has the I64 representation.
+                // Keep the generic conversion on out-of-range words and route
+                // pending errors at this same operation on either path.
+                let widened =
+                    if runtime.direct_source && source == AbiScalar::U8 && target == AbiScalar::I64
+                    {
+                        let ready = builder.create_block();
+                        builder.append_block_param(ready, types::I64);
+                        let fallback = builder.create_block();
+                        builder.set_cold_block(fallback);
+                        let fits =
+                            builder
+                                .ins()
+                                .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, operand, 0);
+                        builder
+                            .ins()
+                            .brif(fits, ready, &[operand.into()], fallback, &[]);
+                        builder.switch_to_block(fallback);
+                        builder.seal_block(fallback);
+                        Some(ready)
+                    } else {
+                        None
+                    };
                 let source = builder.ins().iconst(
                     types::I64,
-                    i64::from(crate::scalar_backend::kind(source.scalar().unwrap()) as u32),
+                    i64::from(crate::scalar_backend::kind(source) as u32),
                 );
                 let target = builder.ins().iconst(
                     types::I64,
-                    i64::from(crate::scalar_backend::kind(
-                        operation.result.as_ref().unwrap().ty.scalar().unwrap(),
-                    ) as u32),
+                    i64::from(crate::scalar_backend::kind(target) as u32),
                 );
-                let operand = value_of(values, *operand)?;
                 let call = builder.ins().call(
                     runtime.scalar_convert,
                     &[context_value, source, target, operand],
                 );
-                let value = builder.inst_results(call)[0];
+                let mut value = builder.inst_results(call)[0];
+                if let Some(ready) = widened {
+                    builder.ins().jump(ready, &[value.into()]);
+                    builder.switch_to_block(ready);
+                    builder.seal_block(ready);
+                    value = builder.block_params(ready)[0];
+                }
                 branch_after_error_call(
                     builder,
                     runtime,

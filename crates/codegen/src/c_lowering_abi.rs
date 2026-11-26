@@ -1,6 +1,11 @@
 // Private typed C helper ABI, guarded against the actual generated definitions.
 pub(super) const C_HELPERS: &[(&str, &str, &[&str])] = &[
     (
+        "rinzu_baseline_update_record_field",
+        "int64_t",
+        &["void *", "int64_t", "int64_t", "int64_t", "int64_t"],
+    ),
+    (
         "rinzu_baseline_commit_partial_roots_poll",
         "int64_t",
         &["void *", "int64_t", "uint64_t"],
@@ -57,6 +62,16 @@ pub(super) const C_HELPERS: &[(&str, &str, &[&str])] = &[
         "rinzu_baseline_bytes_slice_payload_owner_proven",
         "int64_t",
         &["void *", "int64_t", "int64_t", "int64_t", "int64_t"],
+    ),
+    (
+        "rinzu_baseline_bytes_read_int64_le",
+        "int64_t",
+        &["void *", "int64_t", "int64_t", "int64_t", "uint64_t *"],
+    ),
+    (
+        "rinzu_baseline_bytes_read_int64_le_owner_proven",
+        "int64_t",
+        &["void *", "int64_t", "int64_t", "int64_t", "uint64_t *"],
     ),
     (
         "rinzu_baseline_indexed_option_owner_proven",

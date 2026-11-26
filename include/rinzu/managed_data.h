@@ -959,6 +959,7 @@ static inline void rinzu_managed_collect(rinzu_managed_data_t *data,
     rinzu_failure_fatal();
   int relocate = data->gc.stress;
   size_t root_bytes = 0;
+  size_t moved_bytes = 0;
   if (data->program_arguments) {
     rinzu_managed_mark(data, data->program_arguments);
     root_bytes = sizeof(data->program_arguments);
@@ -1014,6 +1015,7 @@ static inline void rinzu_managed_collect(rinzu_managed_data_t *data,
     if (relocate && (value->kind == RINZU_MANAGED_STRING || value->kind == RINZU_MANAGED_BYTES ||
                      value->kind == RINZU_MANAGED_RICH_ERROR)) {
       unsigned char *moved = rinzu_managed_relocate_copy(value->bytes, value->length + 1);
+      moved_bytes = rinzu_gc_add(moved_bytes, value->length + 1);
       if (value->bytes == value->inline_bytes)
         rinzu_managed_account_payload(data, value, value->length + 1);
       else {
@@ -1033,6 +1035,7 @@ static inline void rinzu_managed_collect(rinzu_managed_data_t *data,
         rinzu_failure_fatal();
       rinzu_managed_slot_t *moved = rinzu_failure_allocate(capacity * sizeof(*moved));
       memcpy(moved, value->slots, value->count * sizeof(*moved));
+      moved_bytes = rinzu_gc_add(moved_bytes, value->count * sizeof(*moved));
       if (value->slots == &value->inline_slot)
         rinzu_managed_account_payload(data, value, capacity * sizeof(*moved));
       size_t expected = sizeof(*value) + capacity * sizeof(*moved);
@@ -1053,6 +1056,9 @@ static inline void rinzu_managed_collect(rinzu_managed_data_t *data,
   }
   rinzu_managed_index_trim(data);
   data->collections += 1;
+  rinzu_resource_accumulate(RINZU_RESOURCE_GC_COLLECTIONS, 1);
+  if (moved_bytes)
+    rinzu_resource_accumulate(RINZU_RESOURCE_GC_COPY, moved_bytes);
   rinzu_gc_collected(
       &data->gc,
       rinzu_gc_add(rinzu_gc_add(rinzu_gc_add(data->heap_bytes,

@@ -142,13 +142,12 @@ static inline int rinzu_resource_write_snapshot(const char *phase) {
   rinzu_resource_lock();
   memcpy(counters, rinzu_resource_counters, sizeof counters);
   rinzu_resource_unlock();
-  static const char *ids[RINZU_RESOURCE_COUNT] = {
-      "managed",        "managed_objects", "native_input",
-      "task",           "future",          "pending_operation",
-      "queue",          "transport",       "transport_in_flight",
-      "native_calls",   "native_copy",     "registration",
-      "runtime_control"};
-  for (unsigned index = 0; index < RINZU_RESOURCE_COUNT; ++index) {
+  static const char *ids[] = {"managed",        "managed_objects", "native_input",
+                              "task",           "future",          "pending_operation",
+                              "queue",          "transport",       "transport_in_flight",
+                              "native_calls",   "native_copy",     "registration",
+                              "runtime_control"};
+  for (unsigned index = 0; index < sizeof ids / sizeof *ids; ++index) {
     const char *unit = index == RINZU_RESOURCE_MANAGED || index == RINZU_RESOURCE_NATIVE_INPUT ||
                                index == RINZU_RESOURCE_TRANSPORT ||
                                index == RINZU_RESOURCE_NATIVE_COPY
@@ -170,6 +169,16 @@ static inline int rinzu_resource_write_snapshot(const char *phase) {
             : "Observed image work/credit or conversion until physical settlement",
         NULL, NULL);
   }
+  rinzu_resource_row("managed_list_copy", "runtime-image", "bytes", "measured", 0,
+                     counters[RINZU_RESOURCE_MANAGED_LIST_COPY].allocated, 0, 0, 2,
+                     "Existing List slots copied by immutable updates, buffer growth or concatAll",
+                     NULL, NULL);
+  rinzu_resource_row("gc_collections", "runtime-image", "count", "measured", 0,
+                     counters[RINZU_RESOURCE_GC_COLLECTIONS].allocated, 0, 0, 2,
+                     "Completed managed heap collections including Domain shutdown", NULL, NULL);
+  rinzu_resource_row("gc_copy", "runtime-image", "bytes", "measured", 0,
+                     counters[RINZU_RESOURCE_GC_COPY].allocated, 0, 0, 2,
+                     "Payload bytes copied by moving collection", NULL, NULL);
   rinzu_return_snapshot_t snapshot = rinzu_return_snapshot();
   rinzu_callback_return_stats_t returns = snapshot.process;
   rinzu_return_scope_stats_t scopes = snapshot.scopes;

@@ -524,6 +524,8 @@ static inline void rinzu_managed_collection_grow_owned(rinzu_managed_data_t *dat
   rinzu_managed_account_payload(data, value, capacity * sizeof(*slots));
   if (value->count)
     memcpy(slots, value->slots, value->count * sizeof(*slots));
+  if (!map && value->count)
+    rinzu_resource_accumulate(RINZU_RESOURCE_MANAGED_LIST_COPY, value->count * sizeof(*slots));
   if (value->slots) {
     free(value->slots);
     rinzu_managed_unaccount_payload(data, value, value->collection_capacity * sizeof(*slots));
@@ -763,6 +765,9 @@ rinzu_managed_list_update_owned(rinzu_managed_data_t *data, const rinzu_managed_
     value->slots = slots;
     rinzu_managed_account_payload(data, value, count * sizeof(*slots));
   }
+  size_t copied = remove ? count : (count > 1 ? source->count : 0);
+  if (copied)
+    rinzu_resource_accumulate(RINZU_RESOURCE_MANAGED_LIST_COPY, copied * sizeof(*value->slots));
   return value->identity;
 }
 /* Only the validated immutable Map operation uses this path. Existing slots and
@@ -973,6 +978,41 @@ rinzu_managed_project(rinzu_managed_data_t *data, uint64_t identity, size_t type
                       size_t field, rinzu_managed_slot_t *output) {
   rinzu_managed_owner(data);
   return rinzu_managed_project_owned(data, identity, type, variant, field, output);
+}
+/* Both the source and replacement are rooted at entry. The unchanged edges of
+   an immutable record are already typed and traced, and allocation here does
+   not collect or reenter. Copy them directly without projecting each child. */
+static inline int rinzu_managed_update_record_field(rinzu_managed_data_t *data, uint64_t identity,
+                                                    size_t type, size_t field,
+                                                    rinzu_managed_slot_t slot, uint64_t *output) {
+  rinzu_managed_owner(data);
+  rinzu_managed_value_t *base = NULL;
+  int status = rinzu_managed_composite_resolve_owned(data, type, identity, &base);
+  if (status)
+    return status;
+  const rinzu_value_type_t *layout = &data->schema->types[type];
+  if (!output || layout->kind != RINZU_VALUE_RECORD || field >= base->count)
+    return RINZU_VALUE_TYPE;
+  if (rinzu_managed_record_busy(data, identity))
+    return RINZU_VALUE_BUSY;
+  status = rinzu_managed_slot_resolve_owned(data, layout->fields[field], slot, NULL);
+  if (status)
+    return status;
+  rinzu_managed_value_t *value = rinzu_managed_new_owned(data, RINZU_MANAGED_COMPOSITE);
+  value->type = type;
+  value->count = base->count;
+  if (base->count == 1) {
+    value->inline_slot = slot;
+    value->slots = &value->inline_slot;
+  } else {
+    size_t bytes = base->count * sizeof(*value->slots);
+    value->slots = rinzu_failure_allocate(bytes);
+    memcpy(value->slots, base->slots, bytes);
+    value->slots[field] = slot;
+    rinzu_managed_account_payload(data, value, bytes);
+  }
+  *output = value->identity;
+  return RINZU_VALUE_OK;
 }
 /* No concurrent/incremental collection: this owner-only barrier validates the
    edge before publishing it; every collection traces the full rooted graph. */

@@ -247,6 +247,7 @@ impl<'a> Function<'a> {
             // results without collecting, retiring old IDs, yielding or
             // reentering. Scalar bits do not acquire a membership fact.
             O::Construct { .. }
+            | O::UpdateRecordField { .. }
             | O::Field { .. }
             | O::EnumPayload { .. }
             | O::DataOperation { .. }

@@ -63,6 +63,7 @@ fn plan(function: &IrFunction, indexed: bool) -> VirtualOptions {
             (DataOperation::BytesGet, [Type::Bytes, Type::Int]) if indexed => {
                 Type::Scalar(AbiScalar::U8)
             }
+            (DataOperation::BytesReadInt64LE, [Type::Bytes, Type::Int]) if indexed => Type::Int,
             (DataOperation::ListGet, [Type::List(element), Type::Int])
                 if indexed && !matches!(element.as_ref(), Type::Future(_)) =>
             {

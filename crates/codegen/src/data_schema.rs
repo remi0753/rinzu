@@ -369,6 +369,13 @@ impl DataSchema {
         }
     }
 
+    pub fn record_field(&self, ty: usize, field: usize) -> Result<usize, DataError> {
+        let ValueType::Record { fields, .. } = self.value.ty(ty)? else {
+            return Err(DataError::WrongKind);
+        };
+        fields.get(field).copied().ok_or(DataError::InvalidEncoding)
+    }
+
     pub fn child_types(
         &self,
         index: usize,

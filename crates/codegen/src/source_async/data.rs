@@ -1472,6 +1472,27 @@ impl OwnerValues {
                 ))?;
                 Value::Unit
             }
+            OperationKind::UpdateRecordField {
+                operand,
+                field,
+                value,
+                ..
+            } => {
+                let Value::Managed { ty, handle } = get(*operand)? else {
+                    bail!("record update receiver is not managed");
+                };
+                let field = *field as usize;
+                let child = checked(self.schema.record_field(*ty, field))?;
+                let replacement = self.slot(child, get(*value)?)?;
+                let updated = checked(self.data.update_record_field(
+                    &mut self.heap,
+                    *handle,
+                    *ty,
+                    field,
+                    replacement,
+                ))?;
+                self.allocated(*ty, updated)
+            }
             OperationKind::ListElement { operand, index } => {
                 let result = result_type()?;
                 let Value::Managed { ty, handle } = get(*operand)? else {

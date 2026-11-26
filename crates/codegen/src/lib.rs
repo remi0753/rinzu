@@ -97,7 +97,7 @@ mod native_resources;
 pub use native_resources::{CallbackPoolEvidence, NativeProcessEvidence};
 
 /// Private generated object/runtime contract; public native ABI versions are separate.
-pub const BASELINE_RUNTIME_ABI_REVISION: &str = "rinzu-baseline-0.5-r188";
+pub const BASELINE_RUNTIME_ABI_REVISION: &str = "rinzu-baseline-0.5-r191";
 
 /// Private macOS arm64 C Context contract; generated C asserts this field offset.
 pub const C_CONTEXT_PENDING_PRIMARY_OFFSET: i32 = 208;
@@ -347,6 +347,7 @@ fn ensure_backend(
                         || !matches!(
                             operation.kind,
                             rinzu_compiler::OperationKind::Field { .. }
+                                | rinzu_compiler::OperationKind::UpdateRecordField { .. }
                                 | rinzu_compiler::OperationKind::ListElement { .. }
                                 | rinzu_compiler::OperationKind::EnumPayload { .. }
                         ))

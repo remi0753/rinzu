@@ -70,6 +70,8 @@ static int64_t rinzu_aot_collection_construction(RinzuContext *context, rinzu_ma
         memcpy(output->slots + output->count, part->slots, part->count * sizeof(*part->slots));
       output->count += part->count;
     }
+    if (length)
+      rinzu_resource_accumulate(RINZU_RESOURCE_MANAGED_LIST_COPY, length * sizeof(*output->slots));
     context->allocations++;
     return (int64_t)output->identity;
   }

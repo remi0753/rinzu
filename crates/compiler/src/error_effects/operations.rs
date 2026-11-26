@@ -131,6 +131,7 @@ fn data_errors(checked: &CheckedModule, operation: crate::DataOperation) -> Lang
         | ByteArray
         | BytesLength
         | BytesGet
+        | BytesReadInt64LE
         | BytesSlice
         | BytesConcat
         | BytesConcatAll

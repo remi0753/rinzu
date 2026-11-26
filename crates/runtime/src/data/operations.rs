@@ -62,6 +62,7 @@ impl ManagedData {
                 | BytesTrim
                 | BytesConcatAll
                 | BytesPackInt64LE
+                | BytesReadInt64LE
         ) {
             return self.bytes_operation(heap, op, result, types, slots);
         }

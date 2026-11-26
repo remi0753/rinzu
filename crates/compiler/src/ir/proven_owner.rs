@@ -20,6 +20,7 @@ fn runtime_only(kind: &O) -> bool {
             | O::Constant(_)
             | O::GcSafepoint { .. }
             | O::Construct { .. }
+            | O::UpdateRecordField { .. }
             | O::DataOperation { .. }
             | O::Field { .. }
             | O::EnumPayload { .. }
@@ -87,6 +88,7 @@ fn checked(kind: &O, virtuals: &HashSet<ValueId>) -> bool {
         kind,
         O::GcSafepoint { .. }
             | O::Construct { .. }
+            | O::UpdateRecordField { .. }
             | O::DataOperation { .. }
             | O::Field { .. }
             | O::EnumPayload { .. }

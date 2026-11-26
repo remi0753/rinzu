@@ -78,9 +78,11 @@ const COMMIT_PROVEN_ROOTS_SYMBOL: &str = "rinzu_baseline_commit_proven_roots_pol
 const COMMIT_PARTIAL_ROOTS_SYMBOL: &str = "rinzu_baseline_commit_partial_roots_poll";
 const ENTRY_SYMBOL: &str = "rinzu_baseline_function_entry";
 const CONSTRUCT_SYMBOL: &str = "rinzu_baseline_construct";
+const UPDATE_RECORD_FIELD_SYMBOL: &str = "rinzu_baseline_update_record_field";
 const DATA_OPERATION_SYMBOL: &str = "rinzu_baseline_data_operation";
 const BYTES_SLICE_PAYLOAD_SYMBOL: &str = "rinzu_baseline_bytes_slice_payload";
 const INDEXED_OPTION_SYMBOL: &str = "rinzu_baseline_indexed_option";
+const BYTES_READ_INT64_LE_SYMBOL: &str = "rinzu_baseline_bytes_read_int64_le";
 const BYTES_INT_LENGTH_SYMBOL: &str = "rinzu_baseline_bytes_int_length";
 const STRING_SCALAR_LENGTH_SYMBOL: &str = "rinzu_baseline_string_scalar_length";
 const COLLECTION_LENGTH_SYMBOL: &str = "rinzu_baseline_collection_length";
@@ -156,9 +158,11 @@ struct RuntimeFunctions {
     commit_proven_roots: Option<FuncId>,
     commit_partial_roots: Option<FuncId>,
     construct: FuncId,
+    update_record_field: FuncId,
     data_operation: FuncId,
     bytes_slice_payload: Option<FuncId>,
     indexed_option: Option<FuncId>,
+    bytes_read_int64_le: Option<FuncId>,
     bytes_int_length: FuncId,
     string_scalar_length: FuncId,
     collection_length: FuncId,
@@ -320,6 +324,7 @@ fn declare_runtime_functions<M: Module>(
                 ("data_operation", 6),
                 ("bytes_slice_payload", 5),
                 ("indexed_option", 5),
+                ("bytes_read_int64_le", 5),
                 ("bytes_int_length", 2),
                 ("string_scalar_length", 2),
                 ("collection_length", 3),
@@ -397,6 +402,7 @@ fn declare_runtime_functions<M: Module>(
             None
         },
         construct: declare(module, CONSTRUCT_SYMBOL, 5, true)?,
+        update_record_field: declare(module, UPDATE_RECORD_FIELD_SYMBOL, 5, true)?,
         data_operation: declare(module, DATA_OPERATION_SYMBOL, 6, true)?,
         bytes_slice_payload: if c_runtime {
             Some(declare(module, BYTES_SLICE_PAYLOAD_SYMBOL, 5, true)?)
@@ -405,6 +411,11 @@ fn declare_runtime_functions<M: Module>(
         },
         indexed_option: if c_runtime {
             Some(declare(module, INDEXED_OPTION_SYMBOL, 5, true)?)
+        } else {
+            None
+        },
+        bytes_read_int64_le: if c_runtime {
+            Some(declare(module, BYTES_READ_INT64_LE_SYMBOL, 5, true)?)
         } else {
             None
         },
