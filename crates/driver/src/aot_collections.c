@@ -1,4 +1,4 @@
-static void rinzu_aot_throw_error(RinzuContext *, uint64_t);
+RINZU_PROGRAM_API void rinzu_aot_throw_error(RinzuContext *, uint64_t);
 
 static __attribute__((noinline, cold)) int64_t rinzu_aot_collection_overflow(RinzuContext *context,
                                                                              size_t type,

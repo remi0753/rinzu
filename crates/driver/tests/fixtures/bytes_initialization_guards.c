@@ -1,3 +1,6 @@
+#include "bytes_poison_alloc.h"
+#include "static_aot_runtime.h"
+
 #include <assert.h>
 int main(int argc, char **argv) {
   assert(argc == 2);
@@ -9,6 +12,7 @@ int main(int argc, char **argv) {
     return result;
   }
   assert(!strcmp(mode, "padding"));
+  assert(!rinzu_aot_init_program_schema());
   RinzuContext context = {0};
   context.shared_data = &context.data;
   rinzu_managed_data_t *data = rinzu_context_data(&context);

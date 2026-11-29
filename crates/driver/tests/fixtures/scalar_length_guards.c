@@ -1,3 +1,5 @@
+#include "static_aot_runtime.h"
+
 #include <assert.h>
 #include <unistd.h>
 static size_t length_type(rinzu_managed_data_t *data, unsigned kind, unsigned child_kind) {
@@ -34,6 +36,7 @@ static void *length_foreign_owner(void *raw) {
 int main(int argc, char **argv) {
   assert(argc == 2);
   alarm(30);
+  assert(!rinzu_aot_init_program_schema());
   RinzuContext context = {0};
   context.shared_data = &context.data;
   rinzu_managed_data_t *data = rinzu_context_data(&context);

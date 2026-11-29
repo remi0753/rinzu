@@ -31,6 +31,7 @@ static void expect_overflow(RinzuContext *context, size_t type, size_t current, 
 }
 
 int main(void) {
+  assert(!rinzu_aot_init_program_schema());
   RinzuContext context = {0};
   rinzu_managed_data_t *data = rinzu_context_data(&context);
   size_t ints = SIZE_MAX, map = SIZE_MAX, parts = SIZE_MAX, integer = SIZE_MAX;
@@ -129,6 +130,7 @@ int main(void) {
   rinzu_managed_collect(data, &context.roots);
   assert(!data->objects && !data->heap_bytes);
   rinzu_managed_data_dispose(data);
+  rinzu_value_schema_dispose(&rinzu_program_schema);
   return 0;
 }
 #endif

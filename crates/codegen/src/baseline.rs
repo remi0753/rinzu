@@ -395,7 +395,53 @@ pub fn emit_baseline_aot_object_for_target(
         );
     }
     crate::ensure_scalar_backend(module, true)?;
-    clif::emit_aot(target, module, entry, native_imports, false, false)
+    clif::emit_aot(
+        target,
+        module,
+        entry,
+        native_imports,
+        clif::AotMode::Baseline,
+    )
+}
+
+/// Emit pure synchronous AOT code and immutable tables for the static runtime.
+pub fn emit_sync_aot_object_for_target(
+    target: Target,
+    module: &IrModule,
+    entry: &str,
+) -> Result<BaselineAotObject> {
+    ensure!(
+        !uses_async_runtime(module, target) && module.source_native_signatures.is_empty(),
+        "static AOT runtime requires pure synchronous Rinzu"
+    );
+    crate::ensure_scalar_backend(module, true)?;
+    clif::emit_aot(
+        target,
+        module,
+        entry,
+        &HashMap::new(),
+        clif::AotMode::SyncDescriptor,
+    )
+}
+
+/// Emit a native app and typed dispatch adapters for the static async runtime.
+pub fn emit_static_async_aot_object_for_target(
+    target: Target,
+    module: &IrModule,
+    entry: &str,
+) -> Result<BaselineAotObject> {
+    ensure!(
+        uses_async_runtime(module, target) && module.source_native_signatures.is_empty(),
+        "static async AOT requires pure Rinzu with async runtime operations"
+    );
+    crate::ensure_source_async_backend(module)?;
+    clif::emit_aot(
+        target,
+        module,
+        entry,
+        &HashMap::new(),
+        clif::AotMode::AsyncDescriptor,
+    )
 }
 
 /// A synchronous entry can still contain task operations or reach an async callee.
@@ -450,14 +496,7 @@ pub fn emit_source_async_aot_object_for_target(
         "native supplant is unavailable for {}",
         target.triple()
     );
-    clif::emit_aot(
-        target,
-        module,
-        entry,
-        native_imports,
-        true,
-        target == Target::Aarch64AppleDarwin,
-    )
+    clif::emit_aot(target, module, entry, native_imports, clif::AotMode::Async)
 }
 
 /// Build the runtime tables for the C-JIT. Object bytes, C definitions and

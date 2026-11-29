@@ -432,7 +432,7 @@ fn write_resources_for_target(root: &Path, target: Target) -> Result<(), String>
     verify_for_target(&root, target)
 }
 
-pub(crate) fn installed_resource_root() -> Result<Option<PathBuf>, String> {
+pub fn installed_resource_root() -> Result<Option<PathBuf>, String> {
     if let Some(root) = std::env::var_os("RINZU_TOOLCHAIN_ROOT") {
         return PathBuf::from(root)
             .canonicalize()

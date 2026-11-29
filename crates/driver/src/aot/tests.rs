@@ -1378,10 +1378,7 @@ fn typed_worker_faults_and_late_returns_settle_actual_heaps_and_native_allocatio
             .find(|entry| entry.name == name)
             .unwrap()
             .index;
-        plan.workers
-            .iter()
-            .find(|entry| entry.index == index)
-            .unwrap()
+        plan.dispatch.workers.get_key_value(&index).unwrap()
     };
     let mut source = String::from(
         r#"
@@ -1410,8 +1407,8 @@ static void model_free(void *memory) {
     );
     source.push_str(&format!(
             "\n#define MODEL_ECHO {}\n#define MODEL_ECHO_RUN rinzu_worker_run_{}\n#define MODEL_EXPANDED {}\n#define MODEL_OBSERVED {}\n#define MODEL_PACKET_TYPE {}\n",
-            worker("echo").index, worker("echo").index, worker("expanded").index,
-            worker("observed").index, worker("echo").parameters[0]
+            worker("echo").0, worker("echo").0, worker("expanded").0,
+            worker("observed").0, worker("echo").1.parameters[0].ty
         ));
     source.push_str(include_str!(
         "../../tests/fixtures/typed_worker_resources.c"

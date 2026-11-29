@@ -10,7 +10,7 @@ static int rinzu_report_active;
 RINZU_PROGRAM_API void rinzu_report_begin(void) {
   rinzu_report_active = 1;
 }
-static int rinzu_report_printf(const char *format, ...) {
+RINZU_PROGRAM_API int rinzu_report_printf(const char *format, ...) {
   va_list arguments, copy;
   va_start(arguments, format);
   if (!rinzu_report_active) {

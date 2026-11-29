@@ -110,10 +110,6 @@ impl Sources {
             "rinzu_program_type_count",
         );
         common = common.replace(
-            "sizeof rinzu_program_sources / sizeof *rinzu_program_sources - 1",
-            "rinzu_program_source_count",
-        );
-        common = common.replace(
             "sizeof rinzu_jit_functions",
             "(rinzu_jit_function_count * sizeof *rinzu_jit_functions)",
         );
@@ -153,6 +149,7 @@ impl Sources {
             "const unsigned char rinzu_program_slot_references[]",
             "const rinzu_display_type_t rinzu_program_display[]",
             "const rinzu_source_entry_t rinzu_program_sources[]",
+            "const size_t rinzu_program_source_count",
             "const rinzu_native_record_layout_t rinzu_native_record_layouts[]",
             "const size_t rinzu_native_record_layout_count",
             "const RinzuNativePlan rinzu_native_plans[]",
@@ -176,7 +173,7 @@ impl Sources {
             "RINZU_PROGRAM_API int rinzu_native_receive_record_prepared(",
         );
         program.push_str(&format!(
-            "\nconst size_t rinzu_program_type_count = sizeof rinzu_program_types / sizeof *rinzu_program_types;\n             const size_t rinzu_program_source_count = sizeof rinzu_program_sources / sizeof *rinzu_program_sources - 1;\n             const size_t rinzu_jit_function_count = {};\n             const size_t rinzu_jit_stub_count = {};\n             uintptr_t rinzu_jit_functions[{}];\nuintptr_t rinzu_jit_stubs[{}];\n",
+            "\nconst size_t rinzu_program_type_count = sizeof rinzu_program_types / sizeof *rinzu_program_types;\n             const size_t rinzu_jit_function_count = {};\n             const size_t rinzu_jit_stub_count = {};\n             uintptr_t rinzu_jit_functions[{}];\nuintptr_t rinzu_jit_stubs[{}];\n",
             aot.functions.len(), signatures.len(),
             aot.functions.len().max(1), signatures.len().max(1)
         ));

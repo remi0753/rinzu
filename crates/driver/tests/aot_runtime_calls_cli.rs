@@ -1,6 +1,9 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
+#[allow(dead_code)]
+#[path = "support/source_platform.rs"]
+mod platform;
 use object::{Object, ObjectSection, ObjectSymbol, RelocationFlags, RelocationTarget};
 use std::path::PathBuf;
 use std::process::Command;
@@ -13,7 +16,7 @@ impl Drop for Scratch {
 }
 
 #[test]
-fn accompanying_c_runtime_calls_link_directly_and_keep_worker_gc_errors_and_exports() {
+fn static_runtime_calls_link_directly_and_keep_worker_gc_errors_and_exports() {
     let directory =
         Scratch(std::env::temp_dir().join(format!("rinzu-aot-calls-{}", std::process::id())));
     std::fs::create_dir_all(&directory.0).unwrap();
@@ -56,6 +59,7 @@ async fn main(){try {
             assert_eq!(output.stdout, b"42\n7\n");
         }
     }
+    assert!(!directory.0.join("app.runtime.c").exists());
     let bytes = std::fs::read(directory.0.join("app.o")).unwrap();
     let object = object::File::parse(bytes.as_slice()).unwrap();
     let mut calls = 0;
@@ -84,7 +88,6 @@ async fn main(){try {
     assert!(calls > 20, "expected substantive runtime call coverage");
     for sanitized in [false, true] {
         if sanitized {
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let mut build = Command::new("clang");
             build.args([
                 "-target",
@@ -94,27 +97,9 @@ async fn main(){try {
                 "-pthread",
                 "-fsanitize=address,undefined",
                 "-fno-sanitize-recover=all",
-                "-I",
             ]);
-            build
-                .arg(root.join("include"))
-                .arg(directory.0.join("app.o"))
-                .arg(directory.0.join("app.runtime.c"))
-                .arg(root.join("crates/runtime/src/callback_entry.c"))
-                .arg(root.join("crates/runtime/src/callback_template.S"));
-            let metadata: serde_json::Value = serde_json::from_slice(
-                &std::fs::read(directory.0.join("app.metadata.json")).unwrap(),
-            )
-            .unwrap();
-            for path in metadata["nativeInputs"]["objects"].as_array().unwrap() {
-                build.arg(path.as_str().unwrap());
-            }
-            for path in metadata["nativeInputs"]["searchPaths"].as_array().unwrap() {
-                build.arg("-L").arg(path.as_str().unwrap());
-            }
-            for library in metadata["nativeInputs"]["libraries"].as_array().unwrap() {
-                build.arg(format!("-l{}", library.as_str().unwrap()));
-            }
+            build.arg(directory.0.join("app.o"));
+            platform::link_static_aot(&mut build);
             let result = build
                 .arg("-o")
                 .arg(directory.0.join("app"))

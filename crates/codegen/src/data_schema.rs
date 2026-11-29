@@ -352,6 +352,12 @@ impl DataSchema {
         )
     }
 
+    pub fn length_overflow(&self, operation: rinzu_compiler::DataOperation) -> Option<usize> {
+        self.indices
+            .get(&Type::Named(operation.length_overflow()?.into()))
+            .copied()
+    }
+
     pub fn slot(&self, index: usize, bits: u64) -> Result<ManagedSlot, DataError> {
         let ty = self.value.ty(index)?;
         if self.is_reference(index) {
@@ -420,11 +426,9 @@ impl DataSchema {
             ("list", rinzu_compiler::DataOperation::ListAppend),
             ("map", rinzu_compiler::DataOperation::MapInsert),
         ] {
-            let ty = Type::Named(op.length_overflow().unwrap().into());
             let index = self
-                .indices
-                .get(&ty)
-                .map_or("SIZE_MAX".into(), usize::to_string);
+                .length_overflow(op)
+                .map_or_else(|| "SIZE_MAX".into(), |index| index.to_string());
             source.push_str(&format!(
                 "#define rinzu_{name}_length_overflow ((size_t){index})\n"
             ));

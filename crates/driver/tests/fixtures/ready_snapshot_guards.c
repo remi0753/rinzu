@@ -1,3 +1,7 @@
+#define TEST_READY_INDEX 1
+#define RINZU_AOT_READY_RESUME ready_probe_resume
+#include "static_aot_runtime.h"
+
 #include <assert.h>
 /* The test build substitutes only the continuation resume in resume_ready.
    Future lookup, snapshot construction/order and candidate queue operations

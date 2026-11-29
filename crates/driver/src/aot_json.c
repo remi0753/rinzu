@@ -1,7 +1,7 @@
 #ifdef RINZU_AOT_HAS_JSON
 #include "rinzu/json.c"
 
-static void rinzu_aot_throw_error(RinzuContext *, uint64_t);
+RINZU_PROGRAM_API void rinzu_aot_throw_error(RinzuContext *, uint64_t);
 
 enum {
   JSON_PARSED_BYTES,
@@ -843,10 +843,11 @@ static uint64_t json_encode(RinzuContext *context, rinzu_managed_data_t *data, s
   return json_throw(context, data, &error);
 }
 
-static int64_t rinzu_aot_json_operation(RinzuContext *context, rinzu_managed_data_t *data,
-                                        int64_t operation, size_t result, const uint64_t *types,
-                                        const uint64_t *bits,
-                                        rinzu_managed_value_t *const *values) {
+RINZU_PROGRAM_API int64_t rinzu_aot_json_operation(RinzuContext *context,
+                                                   rinzu_managed_data_t *data, int64_t operation,
+                                                   size_t result, const uint64_t *types,
+                                                   const uint64_t *bits,
+                                                   rinzu_managed_value_t *const *values) {
   switch (operation) {
   case RINZU_DATA_JSON_PARSE:
   case RINZU_DATA_JSON_PARSE_WITH_LIMITS:

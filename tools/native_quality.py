@@ -255,8 +255,6 @@ def compilation_database(driver=None):
             *guard_names,
         ]
     }
-    # The ready-snapshot test also accepts unreachable labels left by lowering.
-    generated_flags = {"ready_snapshot_guards.c": ["-Wno-unused-label"]}
     files = compilation_files(target)
     included_headers = included_header_contexts(target)
     fragments = [file for file in files if file.parent == ROOT / "crates/driver/src"]
@@ -311,7 +309,7 @@ def compilation_database(driver=None):
                     )
                 ]
         commands.append(
-            entry(file, flags + generated_flags.get(unit.name, []) + extra, compiler)
+            entry(file, flags + extra, compiler)
         )
         if unit.name == JIT_HEADER:
             commands.append(
@@ -476,8 +474,7 @@ def compilation_database(driver=None):
         commands.append(
             entry(
                 output,
-                [flag for flag in flags if flag != "-Wno-unused-function"]
-                + generated_flags.get(unit.name, []),
+                [flag for flag in flags if flag != "-Wno-unused-function"],
                 compiler,
             )
         )

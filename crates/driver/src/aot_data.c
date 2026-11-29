@@ -1,7 +1,7 @@
 #include "rinzu/managed_errors.h"
 #include "rinzu/byte_scan.h"
 
-static void rinzu_aot_throw_error(RinzuContext *, uint64_t);
+RINZU_PROGRAM_API void rinzu_aot_throw_error(RinzuContext *, uint64_t);
 /* String payloads are validated UTF-8. All indexes below count scalar values. */
 static size_t rinzu_text_next(const rinzu_managed_value_t *text, size_t offset) {
   if (offset >= text->length)

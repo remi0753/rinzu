@@ -6,13 +6,6 @@ use std::path::Path;
     all(target_os = "macos", target_arch = "aarch64"),
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
 ))]
-#[path = "../../tests/fixtures/ready_snapshot.rs"]
-mod ready_snapshot;
-
-#[cfg(any(
-    all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
-))]
 pub(crate) fn write_sources(directory: &Path) -> Result<(), String> {
     use super::*;
 
@@ -84,7 +77,7 @@ pub(crate) fn write_sources(directory: &Path) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     // Match prepare_runtime's default resource-report configuration before
     // splitting: the environment adapter is local to the common/AOT runtime.
-    let jit_source = jit_source.replace("if (rinzu_resource_report_from_env()) return 1;", "");
+    let jit_source = jit_source.replace("RINZU_AOT_RESOURCE_STARTUP();", "");
     let split = crate::compiled_async::source::Sources::split(&object, jit_source, false)?;
     for (name, contents) in split.files {
         fs::write(directory.join(name), contents).map_err(|error| error.to_string())?;
@@ -93,7 +86,7 @@ pub(crate) fn write_sources(directory: &Path) -> Result<(), String> {
     // linkage replacements; the plain copy remains the real compilation input.
     let mapped =
         crate::compiled_async::runtime_source_with_locations(&object, &source, true, Some(&root));
-    let mapped = mapped.replace("if (rinzu_resource_report_from_env()) return 1;", "");
+    let mapped = mapped.replace("RINZU_AOT_RESOURCE_STARTUP();", "");
     let mapped = crate::compiled_async::source::Sources::split_with_locations(
         &object,
         mapped,
@@ -140,9 +133,9 @@ pub(crate) fn write_sources(directory: &Path) -> Result<(), String> {
             .iter()
             .find(|function| function.name == name)
             .ok_or_else(|| format!("missing tooling function {name}"))?;
-        plan.workers
-            .iter()
-            .find(|worker| worker.index == function.index)
+        plan.dispatch
+            .workers
+            .get_key_value(&function.index)
             .ok_or_else(|| format!("missing tooling worker {name}"))
     };
     let echo = worker("echo")?;
@@ -154,11 +147,11 @@ pub(crate) fn write_sources(directory: &Path) -> Result<(), String> {
         #define calloc model_calloc\n#define malloc model_malloc\n#define free model_free\n";
     let macros = format!(
         "\n#define MODEL_ECHO {}\n#define MODEL_ECHO_RUN rinzu_worker_run_{}\n#define MODEL_EXPANDED {}\n#define MODEL_OBSERVED {}\n#define MODEL_PACKET_TYPE {}\n",
-        echo.index,
-        echo.index,
-        worker("expanded")?.index,
-        worker("observed")?.index,
-        echo.parameters[0]
+        echo.0,
+        echo.0,
+        worker("expanded")?.0,
+        worker("observed")?.0,
+        echo.1.parameters[0].ty
     );
     fs::write(
         directory.join("typed-worker.c"),
@@ -179,31 +172,8 @@ fn write_fixture_sources(root: &Path, directory: &Path) -> Result<(), String> {
     use super::*;
 
     let fixtures = root.join("crates/driver/tests/fixtures");
-    let scratch = crate::verify_capture::TemporaryDirectory::new("native-quality-fixtures")?;
-    let runtime = |entry: &Path| {
-        let name = entry.file_stem().ok_or("fixture entry has no file stem")?;
-        let build = build_package(entry, Some(scratch.0.join(name)))?;
-        fs::read_to_string(with_suffix(&build.executable, ".runtime.c"))
-            .map_err(|error| error.to_string())
-    };
     let prelude = |name: &str| format!("#include {:?}\n", fixtures.join(name));
     let renamed = |source: String| source.replace("int main(", "int unused_source_main(");
-
-    let bytes = renamed(runtime(&fixtures.join("byte_construction.rinzu"))?);
-    let lists = renamed(runtime(&fixtures.join("list_updates.rinzu"))?);
-    let direct = usize::from(lists.contains("rinzu_managed_list_update_owned(data, value,"));
-    let list_prefix = format!(
-        "#define TEST_LIST_DIRECT {direct}\n{}{lists}",
-        prelude("list_update_alloc.h")
-    );
-    let ledger = renamed(runtime(
-        &root.join("crates/codegen/tests/fixtures/observed-ledger-alias.rinzu"),
-    )?);
-    let ready =
-        ready_snapshot::ready_snapshot_prefix(&runtime(&fixtures.join("async_ready_order.rinzu"))?);
-    let lengths = renamed(runtime(&fixtures.join("scalar_lengths.rinzu"))?);
-    let virtual_bytes = runtime(&fixtures.join("virtual_bytes_option_kernel.rinzu"))?;
-
     let source = rinzu_compiler::SourceFile::new(
         rinzu_compiler::FileId(1),
         "<async-result-pin-identity>",
@@ -220,24 +190,12 @@ fn write_fixture_sources(root: &Path, directory: &Path) -> Result<(), String> {
 
     let prefixes = [
         ("async_result_pin_identity.c", result_pin),
-        ("bytes_concat_all_guards.c", bytes.clone()),
-        (
-            "bytes_initialization_guards.c",
-            prelude("bytes_poison_alloc.h") + &bytes,
-        ),
-        ("bytes_share_guards.c", bytes),
-        ("list_update_guards.c", list_prefix),
-        (
-            "observed_ledger_guards.c",
-            format!("#define TEST_LEDGER_POLICY 2\n{ledger}"),
-        ),
-        ("ready_snapshot_guards.c", ready),
-        ("scalar_length_guards.c", lengths),
         (
             "virtual_bytes_option_guards.c",
             format!(
-                "{}#define main c06_generated_main\n{virtual_bytes}\n#undef main\n",
+                "{}#define main c06_runtime_main\n#include {:?}\n#undef main\n",
                 prelude("virtual_bytes_option_alloc.h"),
+                root.join("crates/driver/src/aot/runtime.c"),
             ),
         ),
     ];

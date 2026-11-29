@@ -1,4 +1,4 @@
-/* Included after the actual generated runtime, with its main renamed. */
+/* Included after the static runtime, with its main renamed. */
 #include <assert.h>
 typedef struct {
   RinzuContext *context;
@@ -23,6 +23,7 @@ static size_t c06_option_type(rinzu_managed_data_t *data) {
 }
 int main(int argc, char **argv) {
   assert(argc == 2);
+  assert(!rinzu_aot_init_program_schema());
   const char *mode = argv[1];
   atomic_store(&rinzu_resource_enabled, 1);
   RinzuContext context = {0}, foreign = {0};

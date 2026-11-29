@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use rinzu_abi::target::Target;
 use rinzu_codegen::{
     AotFunctionMetadata, BaselineAotObject, emit_baseline_aot_object_for_target,
-    emit_source_async_aot_object_for_target,
+    emit_source_async_aot_object_for_target, emit_static_async_aot_object_for_target,
+    emit_sync_aot_object_for_target,
 };
 use serde_json::json;
 
@@ -17,6 +18,7 @@ use rinzu_codegen::emit_source_async_aot_object;
 
 mod equivalence;
 pub(crate) mod native_quality;
+pub(crate) mod runtime_archive;
 
 pub(crate) use equivalence::{
     EquivalenceReport, verify_checked_input, verify_equivalence, verify_worker_cancel_checked,
@@ -33,31 +35,8 @@ pub(crate) use equivalence::{
 ))]
 mod poll_fixture;
 
-#[derive(Clone, Debug)]
-struct AsyncAotWorker {
-    index: usize,
-    symbol: String,
-    parameters: Vec<usize>,
-    result: u32,
-    result_type: usize,
-}
-
-#[derive(Clone, Debug)]
-struct AsyncAotCallee {
-    index: usize,
-    symbol: String,
-    managed_parameters: Vec<bool>,
-    rooted_parameters: Vec<bool>,
-    parameter_types: Vec<usize>,
-    result: u32,
-    result_type: usize,
-    source: rinzu_runtime::failure::SourcePosition,
-}
-
-#[derive(Clone, Debug)]
 pub(crate) struct AsyncAotPlan {
-    workers: Vec<AsyncAotWorker>,
-    callees: Vec<AsyncAotCallee>,
+    dispatch: rinzu_codegen::AsyncDispatch,
     file_read_keys: Vec<u64>,
     source_file_read: bool,
     source_timer: bool,
@@ -112,8 +91,8 @@ fn build_checked_layout(
                 context.target
             )
         })?;
-    let uses_source_async =
-        manifest.language != "0.1" && rinzu_codegen::uses_async_runtime(&artifact.ir, target);
+    let uses_async_runtime = rinzu_codegen::uses_async_runtime(&artifact.ir, target);
+    let uses_source_async = manifest.language != "0.1" && uses_async_runtime;
     if !target.supports_supplant()
         && artifact
             .ir
@@ -147,8 +126,24 @@ fn build_checked_layout(
         &native_build.directory.join("deployment"),
         &native_build.toolchain,
     )?;
+    let static_runtime = (!uses_async_runtime || uses_source_async)
+        && artifact.ir.source_native_signatures.is_empty()
+        && native_bindings.is_empty()
+        && artifact.native_inputs.is_empty()
+        && native_build.artifacts.is_empty()
+        && native_build
+            .source_packages
+            .iter()
+            .all(|package| package.artifact.library.is_none());
+    let archive = static_runtime
+        .then(|| runtime_archive::resolve(target))
+        .transpose()?;
     let codegen = rinzu_compiler::timing::span("aot.codegen");
-    let aot = if uses_source_async {
+    let aot = if static_runtime && uses_source_async {
+        emit_static_async_aot_object_for_target(target, &artifact.ir, "main")
+    } else if static_runtime {
+        emit_sync_aot_object_for_target(target, &artifact.ir, "main")
+    } else if uses_source_async {
         emit_source_async_aot_object_for_target(target, &artifact.ir, "main", &native_bindings)
     } else {
         emit_baseline_aot_object_for_target(target, &artifact.ir, "main", &native_bindings)
@@ -161,7 +156,7 @@ fn build_checked_layout(
             &format!("{error:#}"),
         )
     })?;
-    let async_plan = if uses_source_async {
+    let async_plan = if uses_source_async && !static_runtime {
         async_aot_plan(artifact, &aot)?
     } else {
         None
@@ -169,22 +164,30 @@ fn build_checked_layout(
     drop(codegen);
     let executable = std::path::absolute(output.unwrap_or_else(|| context.default_output()))
         .map_err(|error| error.to_string())?;
-    crate::input::protect_outputs(
-        context,
-        &std::iter::once(executable.clone())
-            .chain(
-                [
-                    ".o",
-                    ".runtime.c",
-                    ".metadata.json",
-                    ".source-packages",
-                    ".resources",
-                ]
-                .into_iter()
-                .map(|suffix| with_suffix(&executable, suffix)),
-            )
-            .collect::<Vec<_>>(),
-    )?;
+    let outputs = std::iter::once(executable.clone())
+        .chain(
+            [
+                ".o",
+                ".runtime.c",
+                ".metadata.json",
+                ".source-packages",
+                ".resources",
+            ]
+            .into_iter()
+            .map(|suffix| with_suffix(&executable, suffix)),
+        )
+        .collect::<Vec<_>>();
+    crate::input::protect_outputs(context, &outputs)?;
+    if let Some(archive) = &archive {
+        for output in &outputs {
+            if crate::diagnostics::same_file(output, archive)? {
+                return Err(format!(
+                    "output collides with AOT runtime {}",
+                    archive.display()
+                ));
+            }
+        }
+    }
     let parent = executable
         .parent()
         .ok_or_else(|| "AOT output has no parent directory".to_owned())?;
@@ -209,18 +212,20 @@ fn build_checked_layout(
     let metadata = with_suffix(&executable, ".metadata.json");
     fs::write(&object, &aot.object)
         .map_err(|error| format!("write AOT object {}: {error}", object.display()))?;
-    fs::write(
-        &shim,
-        runtime_shim_with_layout(
-            &aot,
-            &native_imports,
-            async_plan.as_ref(),
-            &native_build.source_packages,
-            &with_suffix(&executable, ".source-packages"),
-            layout,
-        )?,
-    )
-    .map_err(|error| format!("write AOT runtime shim {}: {error}", shim.display()))?;
+    if !static_runtime {
+        fs::write(
+            &shim,
+            runtime_shim_with_layout(
+                &aot,
+                &native_imports,
+                async_plan.as_ref(),
+                &native_build.source_packages,
+                &with_suffix(&executable, ".source-packages"),
+                layout,
+            )?,
+        )
+        .map_err(|error| format!("write AOT runtime shim {}: {error}", shim.display()))?;
+    }
     write_metadata_with_native_inputs(
         &metadata,
         &manifest.name,
@@ -265,61 +270,70 @@ fn build_checked_layout(
         .map_err(|error| error.to_string())?;
     }
 
-    let runtime_resources = rinzu_compiler::standard_library::resource_root()?;
     let link_toolchain = native_build.toolchain.resolve()?;
-    let runtime = compile_runtime_shim(
-        &link_toolchain,
-        &runtime_resources,
-        &native_build.directory,
-        &shim,
-        async_plan.is_some(),
-    )?;
     let mut linker = link_toolchain.executable_command();
-    linker
-        .arg("-std=c11")
-        .arg("-O2")
-        .arg("-I")
-        .arg(runtime_resources.join("include"))
-        .arg(&object)
-        .arg(runtime);
-    if !aot.native_call_plans.is_empty() {
+    linker.arg(&object);
+    let runtime_resources = if let Some(archive) = &archive {
+        linker.arg(archive).arg(match target {
+            Target::Aarch64AppleDarwin => "-Wl,-dead_strip",
+            Target::X86_64UnknownLinuxGnu => "-Wl,--gc-sections",
+        });
+        None
+    } else {
+        let runtime_resources = rinzu_compiler::standard_library::resource_root()?;
+        let runtime = compile_runtime_shim(
+            &link_toolchain,
+            &runtime_resources,
+            &native_build.directory,
+            &shim,
+            async_plan.is_some(),
+        )?;
         linker
-            .arg(runtime_resources.join("runtime/callback_entry.c"))
-            .arg(runtime_resources.join("runtime/callback_template.S"));
-    }
-    if aot
-        .native_call_plans
-        .iter()
-        .any(|plan| plan.signature.is_supplant)
-    {
-        linker
-            .arg(runtime_resources.join("runtime/owner_dispatcher.c"))
-            .args(["-framework", "CoreFoundation"]);
-    }
+            .args(["-std=c11", "-O2", "-I"])
+            .arg(runtime_resources.join("include"))
+            .arg(runtime);
+        if !aot.native_call_plans.is_empty() {
+            linker
+                .arg(runtime_resources.join("runtime/callback_entry.c"))
+                .arg(runtime_resources.join("runtime/callback_template.S"));
+        }
+        if aot
+            .native_call_plans
+            .iter()
+            .any(|plan| plan.signature.is_supplant)
+        {
+            linker
+                .arg(runtime_resources.join("runtime/owner_dispatcher.c"))
+                .args(["-framework", "CoreFoundation"]);
+        }
+        Some(runtime_resources)
+    };
     for artifact in &native_build.artifacts {
         linker.arg(&artifact.library);
     }
     // CLI native inputs have already been linked into their verified provider.
     // Linking them into the executable again lets dyld coalesce a weak symbol
     // to a second copy outside the binding plan's selected image.
-    if async_plan.is_some() {
+    if uses_source_async {
         linker.arg("-pthread");
-        if target == Target::X86_64UnknownLinuxGnu {
+        if target == Target::X86_64UnknownLinuxGnu
+            && let Some(runtime_resources) = &runtime_resources
+        {
             linker.arg(runtime_resources.join("runtime/continuation.S"));
         }
-        if async_plan
-            .as_ref()
-            .is_some_and(|plan| plan.source_file_read || !plan.file_read_keys.is_empty())
-        {
-            let data = manifest.root.join("data");
-            let destination = with_suffix(&executable, ".resources").join("data");
-            if data.exists() {
-                copy_data_directory(&data, &destination)?;
-            } else {
-                // Absence is a service Error when read, rather than a build failure.
-                fs::create_dir_all(&destination)
-                    .map_err(|error| format!("create AOT resource directory: {error}"))?;
-            }
+    }
+    if async_plan
+        .as_ref()
+        .is_some_and(|plan| plan.source_file_read || !plan.file_read_keys.is_empty())
+    {
+        let data = manifest.root.join("data");
+        let destination = with_suffix(&executable, ".resources").join("data");
+        if data.exists() {
+            copy_data_directory(&data, &destination)?;
+        } else {
+            // Absence is a service Error when read, rather than a build failure.
+            fs::create_dir_all(&destination)
+                .map_err(|error| format!("create AOT resource directory: {error}"))?;
         }
     }
     if !native_build.artifacts.is_empty() {
@@ -341,10 +355,26 @@ fn build_checked_layout(
         )?;
     }
     native_build.verify_after_link(&link_toolchain)?;
+    if let Some(archive) = &archive {
+        runtime_archive::verify(archive)?;
+        match fs::remove_file(&shim) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "remove previous AOT runtime shim {}: {error}",
+                    shim.display()
+                ));
+            }
+        }
+    }
     let mut saved: serde_json::Value =
         serde_json::from_slice(&fs::read(&metadata).map_err(|error| error.to_string())?)
             .map_err(|error| error.to_string())?;
     saved["aotToolchain"] = json!(link_toolchain.fingerprint);
+    if static_runtime {
+        saved["aotRuntime"] = runtime_archive::receipt(target);
+    }
     saved["nativeDeployments"] = json!(native_build.source_packages.iter().map(|package| {
         let descriptor = rinzu_bindgen::source_package::validate_source_descriptor(&package.artifact.expected_wire)?;
         Ok(json!({"package": descriptor.interface.package.package, "inputFingerprint": descriptor.interface.package.build_inputs.get(rinzu_bindgen::compilation::DIGEST_KEY), "descriptorSha256": rinzu_bindgen::source_package::sha256(&package.artifact.expected_wire)}))
@@ -427,15 +457,6 @@ pub(crate) fn uses_compiled_async(artifact: &rinzu_compiler::FrontendArtifact) -
             || !artifact.ir.source_native_signatures.is_empty())
 }
 
-fn async_scalar_kind(ty: &rinzu_compiler::Type) -> Result<u32, String> {
-    if *ty == rinzu_compiler::Type::Unit {
-        return Ok(11);
-    }
-    ty.scalar()
-        .map(|scalar| scalar as u32)
-        .ok_or_else(|| format!("AOT async transport for {ty:?} requires the R3 data backend"))
-}
-
 pub(crate) fn async_aot_plan(
     artifact: &rinzu_compiler::FrontendArtifact,
     aot: &BaselineAotObject,
@@ -443,134 +464,8 @@ pub(crate) fn async_aot_plan(
     if !rinzu_codegen::uses_async_runtime(&artifact.ir, aot.target) {
         return Ok(None);
     }
-    let mut workers = std::collections::BTreeMap::new();
-    for operation in artifact
-        .ir
-        .functions
-        .iter()
-        .flat_map(|function| &function.blocks)
-        .flat_map(|block| &block.operations)
-    {
-        if let rinzu_compiler::OperationKind::Spawn { target, .. } = &operation.kind {
-            let function = artifact
-                .ir
-                .functions
-                .iter()
-                .find(|function| function.name == *target)
-                .or_else(|| {
-                    artifact
-                        .ir
-                        .functions
-                        .iter()
-                        .find(|function| function.name == target.rsplit("::").next().unwrap())
-                })
-                .ok_or_else(|| format!("async AOT Worker `{target}` is missing"))?;
-            let metadata = aot
-                .functions
-                .iter()
-                .find(|item| item.name == function.name)
-                .ok_or_else(|| format!("async AOT Worker `{target}` has no compiled entry"))?;
-            workers.insert(
-                metadata.index,
-                AsyncAotWorker {
-                    index: metadata.index,
-                    symbol: metadata.symbol.clone(),
-                    parameters: function
-                        .parameter_types
-                        .iter()
-                        .map(|ty| {
-                            aot.data_type(ty).map(|item| item.index).ok_or_else(|| {
-                                format!("AOT Worker parameter schema missing for {ty:?}")
-                            })
-                        })
-                        .collect::<Result<_, _>>()?,
-                    result: if aot
-                        .data_type(&function.result_type)
-                        .is_some_and(|item| item.managed)
-                    {
-                        12
-                    } else {
-                        async_scalar_kind(&function.result_type)?
-                    },
-                    result_type: aot
-                        .data_type(&function.result_type)
-                        .ok_or_else(|| "AOT Worker result schema missing".to_owned())?
-                        .index,
-                },
-            );
-        }
-    }
-    let mut callees = Vec::new();
-    for function in artifact
-        .ir
-        .functions
-        .iter()
-        .filter(|function| function.is_async)
-    {
-        let metadata = aot
-            .functions
-            .iter()
-            .find(|item| item.name == function.name)
-            .ok_or_else(|| format!("async AOT callee `{}` has no compiled entry", function.name))?;
-        let file = artifact
-            .ir
-            .source_files
-            .get(&function.range.file_id.0)
-            .and_then(|name| aot.source_files.iter().find(|(_, value)| *value == name))
-            .map_or(u64::from(function.range.file_id.0), |(identity, _)| {
-                *identity
-            });
-        callees.push(AsyncAotCallee {
-            index: metadata.index,
-            symbol: metadata.symbol.clone(),
-            parameter_types: function
-                .parameter_types
-                .iter()
-                .map(|ty| {
-                    aot.data_type(ty)
-                        .map(|entry| entry.index)
-                        .ok_or_else(|| format!("missing compiled parameter type {ty}"))
-                })
-                .collect::<Result<_, _>>()?,
-            managed_parameters: function
-                .parameter_types
-                .iter()
-                .map(|ty| {
-                    aot.data_type(ty)
-                        .map(|entry| entry.managed)
-                        .ok_or_else(|| format!("missing compiled parameter type {ty}"))
-                })
-                .collect::<Result<_, _>>()?,
-            rooted_parameters: function
-                .parameter_types
-                .iter()
-                .map(|ty| {
-                    aot.data_type(ty)
-                        .map(|entry| entry.managed || matches!(ty, rinzu_compiler::Type::Future(_)))
-                        .ok_or_else(|| format!("missing compiled parameter type {ty}"))
-                })
-                .collect::<Result<_, _>>()?,
-            result: if aot
-                .data_type(&function.result_type)
-                .is_some_and(|entry| entry.managed)
-            {
-                12
-            } else if matches!(function.result_type, rinzu_compiler::Type::Future(_)) {
-                13
-            } else {
-                async_scalar_kind(&function.result_type)?
-            },
-            result_type: aot
-                .data_type(&function.result_type)
-                .ok_or_else(|| format!("missing compiled result type {}", function.result_type))?
-                .index,
-            source: rinzu_runtime::failure::SourcePosition {
-                file,
-                start_byte: function.range.start_byte,
-                end_byte: function.range.end_byte,
-            },
-        });
-    }
+    let dispatch =
+        rinzu_codegen::async_dispatch(&artifact.ir, aot).map_err(|error| format!("{error:#}"))?;
     let mut file_read_keys = Vec::new();
     for import in artifact
         .sdk_packages
@@ -611,8 +506,7 @@ pub(crate) fn async_aot_plan(
             )
         });
     Ok(Some(AsyncAotPlan {
-        workers: workers.into_values().collect(),
-        callees,
+        dispatch,
         file_read_keys,
         source_file_read,
         source_timer,
@@ -845,6 +739,9 @@ fn runtime_shim(
     let mut source = String::from(
         "#ifndef RINZU_PROGRAM_API\n#define RINZU_PROGRAM_API static\n#endif\n#include <stdint.h>\n#include <stdio.h>\n#ifndef printf\nstatic int rinzu_report_printf(const char *,...);\n#define printf rinzu_report_printf\n#define RINZU_AOT_BUFFERED_REPORT 1\n#endif\n#include <limits.h>\n#include <stdlib.h>\n#include <string.h>\n#include <pthread.h>\n#include \"rinzu/standalone_interrupt.h\"\n#include \"rinzu/runtime.h\"\n#include \"rinzu/failure.h\"\n#include \"rinzu/error_groups.h\"\n#include \"rinzu/managed_composite.h\"\n#include \"rinzu/native_record.h\"\n#include \"rinzu/native_userdata.h\"\n#include \"rinzu/owner_transition.h\"\n",
     );
+    if synchronous_exit_status {
+        source.push_str("#define RINZU_AOT_SYNC_EXIT_STATUS 1\n");
+    }
     source.push_str("/* RINZU_JIT_PROGRAM_BEGIN */\n");
     source.push_str(&aot.data_schema_c);
     source.push_str(&aot.source_locations_c);
@@ -865,9 +762,10 @@ fn runtime_shim(
          static pthread_once_t rinzu_program_schema_once = PTHREAD_ONCE_INIT;\n\
          static void rinzu_init_program_schema(void) { if (rinzu_value_schema_init(&rinzu_program_schema, rinzu_program_types, sizeof rinzu_program_types / sizeof *rinzu_program_types)) rinzu_failure_fatal(); }\n\
          /* RINZU_JIT_SHARED_BEGIN */\n\
-         typedef struct RinzuAsyncState RinzuAsyncState;\n\
-         typedef struct RinzuAsyncTask RinzuAsyncTask;\n\
-         typedef struct { RinzuAsyncState *async; RinzuAsyncTask *task; rinzu_owner_transition_t transitions; rinzu_owner_transition_t *shared_transitions; struct rinzu_foreign_queue *foreign_queue; struct rinzu_async_future *worker; struct RinzuNativeCall *native_calls; struct RinzuReturnRoot *return_roots; struct RinzuTaskScope *task_scopes; rinzu_userdata_registry_t userdata; rinzu_userdata_registry_t *shared_userdata; rinzu_failure_state_t pending; rinzu_error_groups_t error_groups; rinzu_error_trace_stack_t error_trace_stack; rinzu_managed_roots_t roots; rinzu_managed_data_t data; rinzu_managed_data_t *shared_data; rinzu_managed_root_set_t domain_roots; rinzu_source_position_t source; uint64_t failure_origin; uint64_t polls; uint64_t *domain_polls; uint64_t allocations; uint64_t cancel_after; uint64_t max_allocations; uint64_t shutdown_after; uint64_t callback_dispatches; uint64_t callback_depth; int cancel_requested; int shutdown_requested; int cancel_masked; } RinzuContext;\n/* RINZU_JIT_SHARED_END */\n\
+",
+    );
+    source.push_str(include_str!("aot_context.h"));
+    source.push_str("/* RINZU_JIT_SHARED_END */\n\
          RINZU_PROGRAM_API __attribute__((noinline, cold)) void rinzu_context_configure_data(rinzu_managed_data_t *data) { if (pthread_once(&rinzu_program_schema_once, rinzu_init_program_schema) || rinzu_managed_configure_values(data, &rinzu_program_schema)) rinzu_failure_fatal(); rinzu_configure_program_sources(data); }\n\
          /* RINZU_JIT_SHARED_BEGIN */\nRINZU_PROGRAM_API void rinzu_context_configure_data(rinzu_managed_data_t *);\nstatic inline rinzu_managed_data_t *rinzu_context_data(RinzuContext *context) { rinzu_managed_data_t *data = context->shared_data ? context->shared_data : &context->data; if (!data->schema) rinzu_context_configure_data(data); return data; }\n/* RINZU_JIT_SHARED_END */\n",
     );
@@ -965,24 +863,9 @@ fn runtime_shim(
         ));
     }
     source.push_str(include_str!("aot_safepoint.c"));
+    source.push_str(include_str!("aot_control.c"));
     source.push_str(
-        "\nvoid rinzu_baseline_begin_cleanup(void *raw, int64_t region) { RinzuContext *context = raw; rinzu_failure_begin_scoped(&context->pending, context->roots.depth, (uint64_t)region); }\n\
-         void rinzu_baseline_end_cleanup(void *raw, int64_t region) { RinzuContext *context = raw; rinzu_failure_end_scoped(&context->pending, context->roots.depth, (uint64_t)region); }\n\
-         void rinzu_baseline_leave_dispatch(void *raw) { RinzuContext *context = raw; rinzu_baseline_release_return(context); rinzu_error_trace_stack_leave(&context->error_trace_stack); rinzu_managed_leave(&context->roots); }\n\
-         int64_t rinzu_baseline_checked_arithmetic(void *raw, int64_t operation, int64_t left, int64_t right) {\n\
-           RinzuContext *context = raw; int64_t result = 0; int failed = 0;\n\
-           switch (operation) {\n\
-             case 0: failed = __builtin_sub_overflow((int64_t)0, left, &result); break;\n\
-             case 1: failed = __builtin_add_overflow(left, right, &result); break;\n\
-             case 2: failed = __builtin_sub_overflow(left, right, &result); break;\n\
-             case 3: failed = __builtin_mul_overflow(left, right, &result); break;\n\
-             case 4: if (right == 0 || (left == LLONG_MIN && right == -1)) failed = 1; else result = left / right; break;\n\
-             case 5: if (right == 0 || (left == LLONG_MIN && right == -1)) failed = 1; else result = left % right; break;\n\
-             default: failed = 1; break;\n\
-           }\n\
-           if (failed && context->pending.current.primary == 0) rinzu_failure_fail(&context->pending, 1, context->source); return result;\n\
-         }\n\
-         int64_t rinzu_baseline_resolve_dispatch(void *raw, int64_t function) {\n\
+        "int64_t rinzu_baseline_resolve_dispatch(void *raw, int64_t function) {\n\
            (void)raw;\n\
          #ifdef RINZU_JIT_FUNCTION_COUNT\n\
            if ((uint64_t)function >= RINZU_JIT_FUNCTION_COUNT) return 0;\n\
@@ -1000,20 +883,11 @@ fn runtime_shim(
     source.push_str(include_str!("aot_data.c"));
     source.push_str(include_str!("aot_stdio.c"));
     source.push_str(include_str!("aot_errors.c"));
-    source.push_str("#include \"rinzu/scalar.h\"\n");
     source.push_str(&format!(
         "#define RINZU_RESOURCE_SOURCES {}\n#include \"rinzu/resource_report.h\"\n",
         crate::resource_report::c_string(&serde_json::to_string(&aot.source_files).unwrap())
     ));
-    source.push_str("int64_t rinzu_baseline_scalar_arithmetic(void *raw, int64_t kind, int64_t operation, int64_t left, int64_t right) { RinzuContext *context = raw; rinzu_scalar_result_t result = rinzu_scalar_arithmetic((unsigned)kind, (unsigned)operation, (uint64_t)left, (uint64_t)right); if (result.status && context->pending.current.primary == 0) rinzu_failure_fail(&context->pending, 1, context->source); return (int64_t)result.bits; }\n");
-    source.push_str("int64_t rinzu_baseline_scalar_compare(void *raw, int64_t kind, int64_t operation, int64_t left, int64_t right) { RinzuContext *context = raw; int result = rinzu_scalar_compare((unsigned)kind, (unsigned)operation, (uint64_t)left, (uint64_t)right); if (result < 0 && context->pending.current.primary == 0) rinzu_failure_fail(&context->pending, 1, context->source); return result < 0 ? 0 : result; }\n");
-    source.push_str("int64_t rinzu_baseline_has_error(void *raw) { RinzuContext *context = raw; return rinzu_failure_recoverable(&context->pending); }\n");
-    source.push_str("int64_t rinzu_baseline_catch_error(void *raw) { RinzuContext *context = raw; (void)rinzu_failure_observe(&context->pending); rinzu_aot_async_observe(context, &context->pending.observed->failure); uint64_t value = rinzu_managed_error(rinzu_context_data(context), &context->pending.observed->failure); context->allocations += 2; rinzu_failure_forget_managed(&context->pending.observed->failure); return (int64_t)value; }\n");
-    source.push_str("int64_t rinzu_baseline_string(void *raw, const unsigned char *bytes, int64_t length) { RinzuContext *context = raw; if (length < 0) rinzu_failure_fatal(); uint64_t value = rinzu_managed_string_literal(rinzu_context_data(context), bytes, (size_t)length); context->allocations += 1; return (int64_t)value; }\n");
-    source.push_str("int64_t rinzu_baseline_error_message(void *raw, int64_t error) { RinzuContext *context=raw; rinzu_managed_data_t *data=rinzu_context_data(raw); if (rinzu_managed_find(data,(uint64_t)error)->kind==RINZU_MANAGED_RICH_ERROR) context->allocations++; return (int64_t)rinzu_managed_message(data, (uint64_t)error); }\n");
-    source.push_str("int64_t rinzu_baseline_utf8_length(void *raw, int64_t string) { return (int64_t)rinzu_managed_string_value(rinzu_context_data(raw), (uint64_t)string)->length; }\n");
-    source.push_str("int64_t rinzu_baseline_string_compare(void *raw, int64_t operation, int64_t left, int64_t right) { if (operation != 0 && operation != 1) rinzu_failure_fatal(); return rinzu_managed_string_equal(rinzu_context_data(raw), (uint64_t)left, (uint64_t)right) ^ (operation == 1); }\n");
-    source.push_str("int64_t rinzu_baseline_scalar_convert(void *raw, int64_t source, int64_t target, int64_t bits) { RinzuContext *context = raw; rinzu_scalar_result_t result = rinzu_scalar_convert((unsigned)source, (unsigned)target, (uint64_t)bits); if (result.status && context->pending.current.primary == 0) rinzu_failure_fail(&context->pending, 5, context->source); return (int64_t)result.bits; }\n");
+    source.push_str(include_str!("aot_value_ops.c"));
 
     if !native_imports.is_empty() {
         source.push_str(
@@ -1057,46 +931,17 @@ fn runtime_shim(
     if let Some(plan) = async_plan {
         append_async_main(&mut source, aot, plan);
     } else {
+        source.push_str(include_str!("aot_sync_main.c"));
+        let entry = &aot.functions[aot.entry_index];
         source.push_str(&format!(
-        "int main(void) {{\n  rinzu_report_begin();\n  RinzuContext context = {{0}};\n  const char *cancel = getenv(\"RINZU_CANCEL_AFTER_POLLS\");\n  const char *maximum = getenv(\"RINZU_MAX_ALLOCATIONS\");\n  const char *shutdown = getenv(\"RINZU_SHUTDOWN_AFTER_POLLS\");\n  if (cancel) context.cancel_after = strtoull(cancel, NULL, 10);\n  if (maximum) context.max_allocations = strtoull(maximum, NULL, 10);\n  if (shutdown) context.shutdown_after = strtoull(shutdown, NULL, 10);\n  rinzu_activity_t *main_activity=rinzu_owner_activity_prepare(rinzu_context_transitions(&context),RINZU_ACTIVITY_MANAGED,{main_label},UINT64_C({main_file}),{main_start},{main_end},0);\n  rinzu_activity_start(main_activity);\n  int64_t result = {}(&context);\n  rinzu_activity_end(main_activity);\n  rinzu_baseline_leave_dispatch(&context);\n  rinzu_failure_forget_managed(&context.pending.current); rinzu_managed_collect(&context.data, &context.roots);\n  if (context.data.objects != 0) rinzu_failure_fatal(); rinzu_owner_transition_finish(rinzu_context_transitions(&context));\n  rinzu_failure_print(&context.pending); rinzu_failure_print_traces(&context.pending);\n  const char *outcome = context.pending.current.primary == 2 ? \"cancelled\" : ((context.pending.current.primary && context.pending.current.primary != 4) ? \"failure\" : \"success\");\n  const char *failure = rinzu_failure_name(context.pending.current.primary);\n  printf(\"RINZU_RESULT=%lld\\n\", (long long)result);\n  printf(\"RINZU_FAILURE=%s\\n\", failure);\n  printf(\"RINZU_TRACE={{\\\"schema\\\":\\\"rinzu.event-trace\\\",\\\"version\\\":1,\\\"producer\\\":\\\"rinzu-aot\\\",\\\"context\\\":{{\\\"engine\\\":\\\"baseline-aot\\\",\\\"resume-domain\\\":\\\"main\\\",\\\"resource-baseline\\\":\\\"true\\\",\\\"shutdown\\\":\\\"complete\\\"}},\\\"events\\\":[{{\\\"sequence\\\":0,\\\"domain\\\":\\\"main\\\",\\\"task\\\":\\\"main\\\",\\\"kind\\\":\\\"task-start\\\"}},{{\\\"sequence\\\":1,\\\"domain\\\":\\\"main\\\",\\\"task\\\":\\\"main\\\",\\\"kind\\\":\\\"task-complete\\\",\\\"outcome\\\":\\\"%s\\\"}}]}}\\n\", outcome);\n  int exit_code = (context.pending.current.primary == 0 || context.pending.current.primary == 4) ? {requested_exit} : 1; rinzu_failure_dispose(&context.pending); rinzu_managed_dispose(&context.roots); rinzu_managed_data_dispose(&context.data); if (rinzu_report_flush()) exit_code = 1; return exit_code;\n}}\n",
-        aot.entry_symbol,
-        requested_exit = if synchronous_exit_status { "context.exit_status" } else { "0" },
-        main_label = serde_json::to_string(&aot.functions.iter().find(|function|function.index==aot.entry_index).unwrap().name).unwrap(),
-        main_file = aot.functions.iter().find(|function|function.index==aot.entry_index).unwrap().source.file,
-        main_start = aot.functions.iter().find(|function|function.index==aot.entry_index).unwrap().source.start_byte,
-        main_end = aot.functions.iter().find(|function|function.index==aot.entry_index).unwrap().source.end_byte,
+            "int main(int argc, char **argv) {{\n  return rinzu_aot_sync_run(argc, argv, {}, {}, UINT64_C({}), {}, {});\n}}\n",
+            aot.entry_symbol,
+            crate::resource_report::c_string(&entry.name),
+            entry.source.file,
+            entry.source.start_byte,
+            entry.source.end_byte,
         ));
     }
-    source = source.replace("int main(void) {", "int main(int argc, char **argv) {");
-    if async_plan.is_none() {
-        source = source.replace(
-            "RinzuContext context = {0};",
-            "RinzuContext context = {0}; context.data.program_argc = argc; context.data.program_argv = argv;",
-        );
-        source = source.replace(
-            "rinzu_baseline_leave_dispatch(&context);",
-            "rinzu_baseline_leave_dispatch(&context); context.data.program_arguments = 0;",
-        );
-        if synchronous_exit_status {
-            source = source.replace(
-                "int cancel_masked; } RinzuContext;",
-                "int cancel_masked; int exit_status; } RinzuContext;",
-            );
-        }
-    }
-    source = source.replace(
-        "int main(int argc, char **argv) {",
-        "int main(int argc, char **argv) {\n  rinzu_standalone_interrupt_normalize();\n  if (rinzu_resource_report_from_env()) return 1;\n  rinzu_aot_source_native_startup();",
-    );
-    source = source.replace("rinzu_failure_print(&context.pending); rinzu_failure_print_traces(&context.pending);", "if (context.native_calls || !rinzu_aot_source_native_baseline()) rinzu_failure_fatal();\n  rinzu_aot_source_native_evidence();\n  if (context.return_roots) rinzu_failure_fatal();\n  rinzu_aot_userdata_evidence(&context);\n  rinzu_failure_print(&context.pending); rinzu_failure_print_traces(&context.pending);");
-    source = source.replace(
-        "rinzu_managed_data_dispose(&context.data);",
-        "rinzu_aot_userdata_finish(&context); if (context.return_roots) rinzu_failure_fatal(); rinzu_managed_data_dispose(&context.data);",
-    );
-    source = source.replace(
-        "return exit_code;",
-        "if (rinzu_resource_report_finish()) exit_code = 1; return exit_code;",
-    );
     source.push_str(&aot.c_function_source);
     source
 }
@@ -1113,20 +958,21 @@ fn append_dispatch_cases(source: &mut String, functions: &[AotFunctionMetadata])
 }
 
 fn append_async_main(source: &mut String, aot: &BaselineAotObject, plan: &AsyncAotPlan) {
-    if !plan.workers.is_empty() {
+    if !plan.dispatch.workers.is_empty() {
         source.push_str("#define RINZU_AOT_HAS_CPU_WORKERS 1\n");
     }
     source.push_str(include_str!("aot_typed_worker.c"));
     source.push_str(
         "/* RINZU_JIT_PROGRAM_BEGIN */\nRINZU_PROGRAM_API void rinzu_aot_async_prepare(RinzuAsyncTask *task) {\n  switch (task->index) {\n",
     );
-    for callee in &plan.callees {
-        let validation = callee.parameter_types.iter().enumerate().map(|(index, ty)| format!("if (rinzu_managed_slot_valid(rinzu_context_data(&task->context), {ty}, (rinzu_managed_slot_t){{task->arguments[{index}], {reference}}})) rinzu_failure_fatal();", reference = u8::from(callee.managed_parameters[index]))).collect::<Vec<_>>().join(" ");
+    for (&index, callee) in &plan.dispatch.callees {
+        let function = &aot.functions[index];
+        let validation = callee.parameters.iter().enumerate().map(|(index, parameter)| format!("if (rinzu_managed_slot_valid(rinzu_context_data(&task->context), {ty}, (rinzu_managed_slot_t){{task->arguments[{index}], {reference}}})) rinzu_failure_fatal();", ty = parameter.ty, reference = u8::from(parameter.managed))).collect::<Vec<_>>().join(" ");
         let roots = callee
-            .rooted_parameters
+            .parameters
             .iter()
             .enumerate()
-            .filter(|(_, managed)| **managed)
+            .filter(|(_, parameter)| parameter.rooted)
             .map(|(index, _)| format!("task->arguments[{index}]"))
             .collect::<Vec<_>>();
         let publish = if roots.is_empty() {
@@ -1140,35 +986,34 @@ fn append_async_main(source: &mut String, aot: &BaselineAotObject, plan: &AsyncA
         };
         source.push_str(&format!(
             "    case {index}: {{ if (task->count != {count} || task->future->result_kind != {result}) rinzu_failure_fatal(); task->result_type = {result_type}; task->function_source = (rinzu_source_position_t){{UINT64_C({file}), {start}, {end}, 1}}; task->function_label = {label}; task->context.source = task->function_source; {validation} {publish} return; }}\n",
-            index = callee.index, count = callee.managed_parameters.len(), result = callee.result,
+            count = callee.parameters.len(), result = callee.result_kind,
             result_type = callee.result_type,
-            file = callee.source.file, start = callee.source.start_byte, end = callee.source.end_byte,
-            label = serde_json::to_string(&aot.functions.iter().find(|function| function.index == callee.index).unwrap().name).unwrap(),
+            file = function.source.file, start = function.source.start_byte, end = function.source.end_byte,
+            label = crate::resource_report::c_string(&function.name),
         ));
     }
     source.push_str("    default: rinzu_failure_fatal();\n  }\n}\nRINZU_PROGRAM_API int64_t rinzu_aot_async_entry(RinzuAsyncTask *task) {\n  switch (task->index) {\n");
-    for callee in &plan.callees {
-        let arguments = (0..callee.managed_parameters.len())
+    for (&index, callee) in &plan.dispatch.callees {
+        let arguments = (0..callee.parameters.len())
             .map(|index| format!(", (int64_t)task->arguments[{index}]"))
             .collect::<String>();
         source.push_str(&format!(
             "    case {index}: return {symbol}(&task->context{arguments});\n",
-            index = callee.index,
-            symbol = callee.symbol
+            symbol = aot.functions[index].symbol
         ));
     }
     source.push_str("    default: rinzu_failure_fatal(); return 0;\n  }\n}\n");
-    for worker in &plan.workers {
+    for (&index, worker) in &plan.dispatch.workers {
         if !worker.parameters.is_empty() {
             let kinds = worker
                 .parameters
                 .iter()
-                .map(usize::to_string)
+                .map(|parameter| parameter.ty.to_string())
                 .collect::<Vec<_>>()
                 .join(", ");
             source.push_str(&format!(
                 "static const size_t rinzu_worker_types_{}[] = {{{kinds}}};\n",
-                worker.index
+                index
             ));
         }
         let arguments = (0..worker.parameters.len())
@@ -1193,89 +1038,28 @@ static void rinzu_worker_run_{index}(rinzu_async_future_t *future) {{
   }}
   rinzu_aot_typed_finish_worker(&context, future);
 }}
-"#, index = worker.index, symbol = worker.symbol, label = serde_json::to_string(&aot.functions.iter().find(|function|function.index==worker.index).unwrap().name).unwrap()));
+"#, symbol = aot.functions[index].symbol, label = crate::resource_report::c_string(&aot.functions[index].name)));
     }
     source.push_str("RINZU_PROGRAM_API rinzu_async_future_t *rinzu_aot_worker_request(RinzuContext *context, int64_t index, const uint64_t *arguments, int64_t count) {\n  (void)context; (void)arguments; (void)count;\n  switch (index) {\n");
-    for worker in &plan.workers {
+    for (&index, worker) in &plan.dispatch.workers {
         let kinds = if worker.parameters.is_empty() {
             "NULL".into()
         } else {
-            format!("rinzu_worker_types_{}", worker.index)
+            format!("rinzu_worker_types_{}", index)
         };
-        source.push_str(&format!("    case {index}: if (count != {count}) rinzu_failure_fatal(); return rinzu_aot_typed_worker(context, {kinds}, arguments, {count}, {result}, {result_type}, rinzu_worker_run_{index}, {label});\n", index = worker.index, count = worker.parameters.len(), result = worker.result, result_type = worker.result_type, label = serde_json::to_string(&aot.functions.iter().find(|function|function.index==worker.index).unwrap().name).unwrap()));
+        source.push_str(&format!("    case {index}: if (count != {count}) rinzu_failure_fatal(); return rinzu_aot_typed_worker(context, {kinds}, arguments, {count}, {result}, {result_type}, rinzu_worker_run_{index}, {label});\n", count = worker.parameters.len(), result = worker.result_kind, result_type = worker.result_type, label = crate::resource_report::c_string(&aot.functions[index].name)));
     }
     source.push_str("    default: rinzu_failure_fatal(); return NULL;\n  }\n}\n");
-    source.push_str(&format!(r#"
-int main(int argc, char **argv) {{
-  rinzu_report_begin();
-  RinzuContext context = {{0}}; RinzuAsyncState async = {{0}};
-  context.data.program_argc = argc; context.data.program_argv = argv;
-  rinzu_async_init(&async.runtime); async.executable = argv[0]; context.async = &async; async.root = &context;
-  async.runtime.admission_hook = rinzu_aot_async_admission; async.runtime.admission_context = &async;
-  async.runtime.record_evidence = getenv("RINZU_TRANSPORT_EVIDENCE") != NULL;
-#ifdef RINZU_AOT_HAS_SUPPLANT
-  rinzu_aot_supplant_init(&async);
-#endif
-  context.domain_polls = &async.polls; rinzu_continuation_init_root(&async.root_continuation);
-  context.shared_data = &context.data; rinzu_managed_attach_roots(context.shared_data, &context.domain_roots, &context.roots);
-  context.data.future_context=&async;context.data.future_begin=rinzu_aot_future_begin;
-  context.data.future_mark=rinzu_aot_future_mark;context.data.future_sweep=rinzu_aot_future_sweep;
-  context.data.future_due=rinzu_aot_future_due;
-  rinzu_child_init(&async.children); async.runtime.scope = &async.children;
-  const char *cancel = getenv("RINZU_CANCEL_AFTER_POLLS"); if (cancel) context.cancel_after = strtoull(cancel, NULL, 10);
-  const char *shutdown = getenv("RINZU_SHUTDOWN_AFTER_POLLS"); if (shutdown) context.shutdown_after = strtoull(shutdown, NULL, 10);
-  ASYNC_EVENT(&context, RINZU_EVENT_TASK_START, 0);
-  async.root_source=(rinzu_source_position_t){{UINT64_C({root_file}),{root_start},{root_end},1}};
-  async.root_label={root_label};
-  async.root_activity=rinzu_owner_activity_prepare(rinzu_context_transitions(&context),RINZU_ACTIVITY_MANAGED,async.root_label,async.root_source.file,async.root_source.start_byte,async.root_source.end_byte,0);
-  rinzu_activity_start(async.root_activity);
-  int64_t result = {entry}(&context);
-  if(async.root_activity){{rinzu_activity_end(async.root_activity);async.root_activity=NULL;}}
-  rinzu_baseline_leave_dispatch(&context);
-  rinzu_managed_collect(&context.data, &context.roots);
-  rinzu_aot_async_close(&context);
-  rinzu_managed_collect(&context.data, &context.roots);
-  if (context.pending.current.primary) result = 0;
-  rinzu_aot_async_credit_evidence(&async);
-  rinzu_aot_typed_heap_evidence(&async);
-#ifdef RINZU_AOT_HAS_SUPPLANT
-  rinzu_aot_supplant_finish(&async);
-#endif
-  context.data.future_context=NULL;context.data.future_begin=NULL;context.data.future_mark=NULL;context.data.future_sweep=NULL;context.data.future_due=NULL;
-  RINZU_NATIVE_LIFETIME_EVENT("shutdown", 0, 0, 0);
-  rinzu_async_dispose(&async.runtime);
-  RINZU_NATIVE_LIFETIME_EVENT("env_free", 0, 0, 0);
-  rinzu_child_dispose(&async.children);
-  context.data.program_arguments = 0;
-  rinzu_failure_forget_managed(&context.pending.current);
-  rinzu_managed_collect(&context.data, &context.roots);
-  rinzu_owner_transition_finish(rinzu_context_transitions(&context));
-  int baseline = !async.runtime.records && !async.runtime.domains && !async.runtime.in_flight && !async.runtime.transport_bytes && !context.roots.depth && !context.data.objects && !async.tasks && !async.continuations.live && !async.continuations.mapped_bytes && context.data.root_sets == &context.domain_roots && !context.domain_roots.next;
-  ASYNC_EVENT(&context, context.pending.current.primary == 2 ? RINZU_EVENT_TASK_CANCELLED : (context.pending.current.primary ? RINZU_EVENT_TASK_FAILURE : RINZU_EVENT_TASK_SUCCESS), 0);
-  rinzu_failure_print(&context.pending); rinzu_failure_print_traces(&context.pending);
-  printf("RINZU_RESULT=%lld\n", (long long)result);
-  printf("RINZU_FAILURE=%s\n", rinzu_failure_name(context.pending.current.primary));
-  printf("RINZU_FAILURE_MESSAGE=%s\n", rinzu_failure_is_error(context.pending.current.primary) ? rinzu_managed_error_text(context.pending.current.primary) : rinzu_failure_name(context.pending.current.primary));
-  printf("RINZU_TRANSPORT=%zu,%zu,%zu,%zu,%zu,%zu\n", async.runtime.domains, async.runtime.peak_domains, async.runtime.in_flight, async.runtime.peak_in_flight, async.runtime.transport_bytes, async.runtime.peak_transport_bytes);
-  printf("RINZU_CONTINUATIONS=%zu,%zu,%zu,%zu\n", async.continuations.live, async.continuations.peak_live, async.continuations.mapped_bytes, async.continuations.peak_mapped_bytes);
-  printf("RINZU_FUTURE_GC=%zu,%zu,%zu\n",async.peak_future_records,async.gc_retired_futures,async.runtime.records);
-  printf("RINZU_STARTED_CHILDREN=%zu,%zu\n", async.started_workers, async.started_files);
-  printf("RINZU_STARTED_TIMERS=%zu\n", async.started_timers);
-  printf("RINZU_NATIVE_COMPLETIONS=%zu\n", async.started_native_completions);
-  printf("RINZU_STARTED_BEFORE_FIRST_AWAIT=%zu,%zu\n", async.first_await_workers, async.first_await_files);
-  rinzu_aot_async_print(&async, baseline);
-  int exit_code = ((context.pending.current.primary && !(context.pending.current.primary == 4 && async.explicit_shutdown && !context.pending.current.head)) || !baseline) ? 1 : async.exit_status;
-  rinzu_managed_detach_roots(context.shared_data, &context.domain_roots);
-  rinzu_failure_dispose(&context.pending); rinzu_managed_dispose(&context.roots); rinzu_managed_data_dispose(&context.data);
-  if (rinzu_report_flush()) exit_code = 1;
-  RINZU_NATIVE_LIFETIME_EVENT("owner_dispose", 0, 0, 0);
-  return exit_code;
-}}
-"#, root_file = aot.functions.iter().find(|function|function.index==aot.entry_index).unwrap().source.file,
-        root_start = aot.functions.iter().find(|function|function.index==aot.entry_index).unwrap().source.start_byte,
-        root_end = aot.functions.iter().find(|function|function.index==aot.entry_index).unwrap().source.end_byte,
-        root_label = serde_json::to_string(&aot.functions.iter().find(|function|function.index==aot.entry_index).unwrap().name).unwrap(),
-        entry = aot.entry_symbol));
+    source.push_str(include_str!("aot_async_main.c"));
+    let entry = &aot.functions[aot.entry_index];
+    source.push_str(&format!(
+        "int main(int argc, char **argv) {{\n  return rinzu_aot_async_run(argc, argv, &{}, {}, UINT64_C({}), {}, {});\n}}\n",
+        aot.entry_symbol,
+        crate::resource_report::c_string(&entry.name),
+        entry.source.file,
+        entry.source.start_byte,
+        entry.source.end_byte,
+    ));
     source.push_str("/* RINZU_JIT_PROGRAM_END */\n");
 }
 

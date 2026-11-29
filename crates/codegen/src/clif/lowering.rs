@@ -1219,9 +1219,10 @@ fn lower_block_operations(
                 let Type::Future(inner) = &operation.result.as_ref().unwrap().ty else {
                     unreachable!()
                 };
-                let kind = builder
-                    .ins()
-                    .iconst(types::I64, async_transfer_kind(inner)?);
+                let kind = builder.ins().iconst(
+                    types::I64,
+                    i64::from(crate::async_dispatch::transfer_kind(inner)?),
+                );
                 let call = builder.ins().call(
                     runtime.source_async.as_ref().unwrap().call,
                     &[context_value, index, address, count, kind],
@@ -2682,9 +2683,10 @@ fn lower_reference_call(
                 let Type::Future(inner) = &operation.result.as_ref().unwrap().ty else {
                     unreachable!()
                 };
-                let kind = builder
-                    .ins()
-                    .iconst(types::I64, async_transfer_kind(inner)?);
+                let kind = builder.ins().iconst(
+                    types::I64,
+                    i64::from(crate::async_dispatch::transfer_kind(inner)?),
+                );
                 let call = builder.ins().call(
                     source_async.call,
                     &[context_value, index, address, count, kind],
@@ -3165,34 +3167,6 @@ fn value_of(values: &HashMap<ValueId, Value>, value: ValueId) -> Result<Value> {
         .get(&value)
         .copied()
         .ok_or_else(|| anyhow!("missing lowered value {value:?}"))
-}
-
-fn async_transfer_kind(ty: &Type) -> Result<i64> {
-    if *ty == Type::Unit {
-        return Ok(11);
-    }
-    if matches!(
-        ty,
-        Type::String
-            | Type::Bytes
-            | Type::FixedBytes(_)
-            | Type::Named(_)
-            | Type::Native {
-                call_only: false,
-                ..
-            }
-            | Type::List(_)
-            | Type::Map(_, _)
-            | Type::Error
-    ) {
-        return Ok(12);
-    }
-    if matches!(ty, Type::Future(_)) {
-        return Ok(13);
-    }
-    ty.scalar()
-        .map(|scalar| i64::from(crate::scalar_backend::kind(scalar) as u32))
-        .ok_or_else(|| anyhow!("AOT async result {ty:?} requires the R3 data transport backend"))
 }
 
 fn stack_array(builder: &mut FunctionBuilder<'_>, values: &[Value]) -> Result<Value> {

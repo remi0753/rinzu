@@ -1,6 +1,7 @@
 //! Cranelift lowering shared by AOT objects and the host JIT.
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+mod app_descriptor;
 pub(crate) mod isa;
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
@@ -57,7 +58,7 @@ pub use jit::{
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
 ))]
 pub(crate) use jit_runtime::run;
-pub(crate) use object::{emit_aot, emit_async_plans};
+pub(crate) use object::{AotMode, emit_aot, emit_async_plans};
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")

@@ -33,24 +33,14 @@ fn list_updates_preserve_guards_gc_and_remove_scratch_allocation() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    let source = fs::read_to_string(root.join("fixture.runtime.c")).unwrap();
-    let direct = source.contains("rinzu_managed_list_update_owned(data, value,");
-    assert_eq!(source.matches("int main(").count(), 1);
-    let prelude = include_str!("fixtures/list_update_alloc.h");
-    let source = format!(
-        "#define TEST_LIST_DIRECT {}\n{}\n{}\n{}",
-        usize::from(direct),
-        prelude,
-        source.replace("int main(", "int unused_source_main("),
-        include_str!("fixtures/list_update_guards.c")
-    );
-    fs::write(root.join("guards.c"), source).unwrap();
+    assert!(!root.join("fixture.runtime.c").exists());
     for sanitized in [false, true] {
         let mut command = Command::new("clang");
         command
             .args(["-std=c11", "-pthread", "-Wall", "-Wextra", "-Werror", "-I"])
             .arg(manifest.join("../../include"))
-            .arg(root.join("guards.c"))
+            .arg(manifest.join("tests/fixtures/list_update_guards.c"))
+            .arg(manifest.join("../runtime/src/standalone_interrupt.c"))
             .arg(root.join("fixture.o"));
         if sanitized {
             command.args(["-O1", "-g", "-fsanitize=address,undefined"]);

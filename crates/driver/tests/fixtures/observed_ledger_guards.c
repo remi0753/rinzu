@@ -1,8 +1,9 @@
-/* Appended to actual generated C. The guard keeps both Future/result and
-   unrelated physical-return pins alive independently of parent ledgers. */
+#include "static_aot_runtime.h"
+
+/* The guard keeps Future/result and physical-return pins alive independently of parent ledgers. */
 #include <assert.h>
 #ifndef TEST_LEDGER_POLICY
-#define TEST_LEDGER_POLICY 0
+#define TEST_LEDGER_POLICY 2
 #endif
 static RinzuAsyncResultRoot *ledger_pin(RinzuAsyncState *async, rinzu_managed_data_t *data,
                                         uint64_t value, uint64_t future) {
@@ -114,6 +115,7 @@ static void ledger_case(unsigned failure, unsigned consume_after) {
   rinzu_owner_transition_finish(rinzu_context_transitions(&context));
 }
 int main(void) {
+  assert(!rinzu_aot_init_program_schema());
   for (unsigned failure = 0; failure < 3; ++failure)
     for (unsigned consume = 0; consume < 2; ++consume)
       ledger_case(failure, consume);

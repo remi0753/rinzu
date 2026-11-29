@@ -1,3 +1,7 @@
+#define TEST_LIST_DIRECT 1
+#include "list_update_alloc.h"
+#include "static_aot_runtime.h"
+
 #include <assert.h>
 #include <unistd.h>
 static size_t list_type(rinzu_managed_data_t *data, unsigned element_kind) {
@@ -59,6 +63,7 @@ static void *foreign_owner(void *raw) {
 int main(int argc, char **argv) {
   assert(argc == 2);
   alarm(30);
+  assert(!rinzu_aot_init_program_schema());
   RinzuContext context = {0};
   context.shared_data = &context.data;
   rinzu_managed_data_t *data = rinzu_context_data(&context);

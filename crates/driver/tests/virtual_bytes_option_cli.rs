@@ -45,7 +45,7 @@ fn virtual_slice_payloads_preserve_c_jit_and_worker_roots() {
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
-fn generated_slice_payloads_preserve_owner_oom_and_moving_gc_guards() {
+fn static_runtime_slice_payloads_preserve_owner_oom_and_moving_gc_guards() {
     use std::{fs, path::Path, process::Command};
     let root = std::env::temp_dir().join(format!("rinzu-virtual-guards-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
@@ -59,9 +59,9 @@ fn generated_slice_payloads_preserve_owner_oom_and_moving_gc_guards() {
         .unwrap();
     assert!(built.status.success(), "{built:?}");
     let source = format!(
-        "{}\n#define main c06_generated_main\n#include {:?}\n#undef main\n{}",
+        "{}\n#define main c06_runtime_main\n#include {:?}\n#undef main\n{}",
         include_str!("fixtures/virtual_bytes_option_alloc.h"),
-        root.join("program.runtime.c").to_str().unwrap(),
+        repo.join("crates/driver/src/aot/runtime.c"),
         include_str!("fixtures/virtual_bytes_option_guards.c"),
     );
     fs::write(root.join("guards.c"), source).unwrap();
@@ -79,8 +79,7 @@ fn generated_slice_payloads_preserve_owner_oom_and_moving_gc_guards() {
             .arg(repo.join("include"))
             .arg(root.join("guards.c"))
             .arg(root.join("program.o"))
-            .arg(repo.join("crates/runtime/src/callback_entry.c"))
-            .arg(repo.join("crates/runtime/src/callback_template.S"));
+            .arg(repo.join("crates/runtime/src/standalone_interrupt.c"));
         if sanitized {
             command.args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]);
         }

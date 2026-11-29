@@ -57,6 +57,8 @@ mod task_error_origin;
 #[path = "../test-support/library.rs"]
 mod test_library;
 
+mod async_dispatch;
+pub use async_dispatch::{AsyncDispatch, async_dispatch};
 #[cfg(feature = "test-c-lowering-probe")]
 pub use baseline::inspect_source_async_clif;
 pub use baseline::{
@@ -73,6 +75,7 @@ pub use baseline::{
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
 ))]
 pub use baseline::{CompiledAsyncJit, compile_source_async_jit, prepare_source_async_jit};
+pub use baseline::{emit_static_async_aot_object_for_target, emit_sync_aot_object_for_target};
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
@@ -98,6 +101,8 @@ pub use native_resources::{CallbackPoolEvidence, NativeProcessEvidence};
 
 /// Private generated object/runtime contract; public native ABI versions are separate.
 pub const BASELINE_RUNTIME_ABI_REVISION: &str = "rinzu-baseline-0.5-r191";
+/// Internal object descriptor version for the precompiled AOT runtime.
+pub const AOT_APP_ABI_VERSION: u32 = 3;
 
 /// Private macOS arm64 C Context contract; generated C asserts this field offset.
 pub const C_CONTEXT_PENDING_PRIMARY_OFFSET: i32 = 208;

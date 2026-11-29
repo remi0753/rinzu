@@ -2,10 +2,6 @@
 mod frozen_cli;
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-#[path = "fixtures/ready_snapshot.rs"]
-mod ready_snapshot;
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn ready_snapshots_preserve_creation_order_aliases_and_gc() {
     use std::{path::Path, process::Command};
@@ -41,7 +37,7 @@ fn ready_snapshots_preserve_creation_order_aliases_and_gc() {
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
-fn generated_ready_snapshots_survive_nested_resume_and_retired_handles() {
+fn static_ready_snapshots_survive_nested_resume_and_retired_handles() {
     use std::{fs, path::Path, process::Command};
     let root = std::env::temp_dir().join(format!("rinzu-ready-guards-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
@@ -55,19 +51,15 @@ fn generated_ready_snapshots_survive_nested_resume_and_retired_handles() {
         .output()
         .unwrap();
     assert!(built.status.success(), "{built:?}");
-    let source = fs::read_to_string(root.join("fixture.runtime.c")).unwrap();
-    let source = ready_snapshot::ready_snapshot_prefix(&source)
-        + include_str!("fixtures/ready_snapshot_guards.c");
-    fs::write(root.join("guards.c"), source).unwrap();
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert!(!root.join("fixture.runtime.c").exists());
     for sanitized in [false, true] {
         let mut command = Command::new("clang");
         command
-            // Whole-function C lowering can retain unreachable block labels.
-            // Keep strict diagnostics for the guard without rejecting valid
-            // generated code for those labels (also present in baseline100).
-            .args(["-std=c11", "-pthread", "-Wall", "-Wextra", "-Werror", "-Wno-unused-label", "-I"])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include"))
-            .arg(root.join("guards.c"))
+            .args(["-std=c11", "-pthread", "-Wall", "-Wextra", "-Werror", "-I"])
+            .arg(manifest.join("../../include"))
+            .arg(manifest.join("tests/fixtures/ready_snapshot_guards.c"))
+            .arg(manifest.join("../runtime/src/standalone_interrupt.c"))
             .arg(root.join("fixture.o"));
         if sanitized {
             command.args(["-O1", "-g", "-fsanitize=address,undefined"]);

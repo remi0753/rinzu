@@ -30,7 +30,7 @@ static void rinzu_error_trace_print(const rinzu_error_trace_t *trace) {
              (unsigned long long)frame->source.file, frame->source.start_byte,
              frame->source.end_byte);
       const rinzu_source_entry_t *position = NULL;
-      size_t count = sizeof rinzu_program_sources / sizeof *rinzu_program_sources - 1;
+      size_t count = rinzu_program_source_count;
       /* Sorted compiler metadata, with no filesystem dependency. */
       size_t low = 0, high = count;
       while (low < high) {

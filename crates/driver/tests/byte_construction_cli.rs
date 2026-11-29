@@ -6,7 +6,7 @@ mod frozen_cli;
 fn byte_payload_poison_covers_program_padding_and_gc() {
     generated_c_guards(
         "byte-initialization",
-        include_str!("fixtures/bytes_initialization_guards.c"),
+        "bytes_initialization_guards.c",
         &["padding", "program"],
         &[],
         "BYTES_INITIALIZATION",
@@ -36,7 +36,7 @@ fn byte_results_are_immutable_and_padded_in_jit_aot_and_worker_gc() {
 fn concat_all_generated_c_guards_and_lifetimes_match_under_sanitizers() {
     generated_c_guards(
         "concat-all",
-        include_str!("fixtures/bytes_concat_all_guards.c"),
+        "bytes_concat_all_guards.c",
         &[
             "normal",
             "empty",
@@ -84,7 +84,7 @@ fn concat_all_generated_c_guards_and_lifetimes_match_under_sanitizers() {
 fn byte_array_generated_c_sharing_preserves_guards_snapshots_and_copy_lifetimes() {
     generated_c_guards(
         "byte-array-share",
-        include_str!("fixtures/bytes_share_guards.c"),
+        "bytes_share_guards.c",
         &["normal", "empty", "padding", "list"],
         &[
             "result",
@@ -120,21 +120,15 @@ fn generated_c_guards(
         .output()
         .unwrap();
     assert!(built.status.success(), "{built:?}");
-    let source = fs::read_to_string(root.join("fixture.runtime.c")).unwrap();
-    assert_eq!(source.matches("int main(").count(), 1);
-    let source = source.replace("int main(", "int unused_source_main(") + guards;
-    let source = if label == "byte-initialization" {
-        String::from(include_str!("fixtures/bytes_poison_alloc.h")) + &source
-    } else {
-        source
-    };
-    fs::write(root.join("guards.c"), source).unwrap();
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert!(!root.join("fixture.runtime.c").exists());
     for sanitized in [false, true] {
         let mut compile = Command::new("clang");
         compile
             .args(["-std=c11", "-pthread", "-Wall", "-Wextra", "-Werror", "-I"])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include"))
-            .arg(root.join("guards.c"))
+            .arg(manifest.join("../../include"))
+            .arg(manifest.join("tests/fixtures").join(guards))
+            .arg(manifest.join("../runtime/src/standalone_interrupt.c"))
             .arg(root.join("fixture.o"));
         if sanitized {
             compile.args(["-O1", "-g", "-fsanitize=address,undefined"]);

@@ -295,11 +295,13 @@ static void rinzu_aot_callback_leave_scope(RinzuContext *context, void *scope) {
   state->runtime.scope = scope;
 }
 #endif
+#ifndef RINZU_AOT_STATIC_RUNTIME
 static int rinzu_aot_async_cancelled(RinzuContext *context) {
   return context->cancel_requested ||
          (context->worker &&
           atomic_load_explicit(&context->worker->cancel_requested, memory_order_acquire));
 }
+#endif
 RINZU_PROGRAM_API void rinzu_aot_async_credit_evidence(RinzuAsyncState *state) {
   if (!state->runtime.record_evidence)
     return;
@@ -618,6 +620,9 @@ int64_t rinzu_baseline_async_call(void *raw, int64_t index, const uint64_t *argu
   task->future = future;
   task->index = index;
   task->context.async = state;
+#ifdef RINZU_AOT_STATIC_RUNTIME
+  task->context.explicit_shutdown = &state->explicit_shutdown;
+#endif
   task->context.task = task;
   task->context.shared_data = rinzu_context_data(context);
   task->context.domain_polls = &state->polls;
@@ -824,6 +829,11 @@ static int rinzu_aot_async_compare_handles(const void *left, const void *right) 
   uint64_t a = *(const uint64_t *)left, b = *(const uint64_t *)right;
   return (a > b) - (a < b);
 }
+#ifdef RINZU_AOT_READY_RESUME
+static void RINZU_AOT_READY_RESUME(RinzuContext *, RinzuAsyncTask *);
+#else
+#define RINZU_AOT_READY_RESUME rinzu_aot_async_resume
+#endif
 /* Keep the snapshot array off the common single-task path's stack. */
 static __attribute__((noinline)) void
 rinzu_aot_async_resume_snapshot(RinzuContext *context, RinzuAsyncState *state, size_t count) {
@@ -869,7 +879,7 @@ rinzu_aot_async_resume_snapshot(RinzuContext *context, RinzuAsyncState *state, s
     RinzuAsyncTask *task = future ? rinzu_aot_async_task(state, future) : NULL;
     /* A previous resume can run/cancel this task before its snapshot turn. */
     if (task && rinzu_aot_async_runnable(task))
-      rinzu_aot_async_resume(context, task);
+      RINZU_AOT_READY_RESUME(context, task);
   }
   if (ready != local_ready)
     free(ready);
@@ -884,12 +894,13 @@ static void rinzu_aot_async_resume_ready(RinzuContext *context) {
       /* No earlier resume exists in this snapshot. Owner cannot mutate the
          queue between selecting its sole task and entering resume; no handle
          lookup or repeated runnable check is needed. Resume unlinks it first. */
-      rinzu_aot_async_resume(context, state->ready_head);
+      RINZU_AOT_READY_RESUME(context, state->ready_head);
     } else {
       rinzu_aot_async_resume_snapshot(context, state, count);
     }
   }
 }
+#undef RINZU_AOT_READY_RESUME
 static void rinzu_aot_async_unlink_completion_turn(RinzuAsyncState *state,
                                                    RinzuCompletionTurn *turn) {
   if (turn->previous)
@@ -996,9 +1007,11 @@ static void rinzu_aot_control_interrupt(RinzuContext *context, rinzu_async_futur
     (void)rinzu_async_cancel(future);
   }
 }
+#ifndef RINZU_AOT_STATIC_RUNTIME
 static int rinzu_aot_async_root_shutdown(RinzuContext *context) {
   return context->async && context->async->explicit_shutdown;
 }
+#endif
 int64_t rinzu_baseline_task_control(void *raw, int64_t kind, int64_t handle) {
   RinzuContext *context = raw;
   RinzuAsyncState *state = rinzu_aot_async_state(context);

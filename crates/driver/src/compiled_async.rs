@@ -108,9 +108,6 @@ pub(crate) fn runtime_source_with_locations(
     {
         prelude.push_str(&format!("uint64_t rinzu_source_native_{index}(uint64_t address,const uint64_t *words) {{return ((uint64_t (*)(uint64_t,const uint64_t *))rinzu_jit_stubs[{index}])(address,words);}}\n"));
     }
-    // This library executes inside its host process. Only the CLI's standalone
-    // startup owns SIGINT policy; embedding must not replace a host handler.
-    let source = source.replace("  rinzu_standalone_interrupt_normalize();\n", "");
     let mut source = source.replace(
         "int main(int argc, char **argv) {",
         "static int rinzu_jit_main(int argc,char **argv) {",
@@ -124,8 +121,6 @@ pub(crate) fn runtime_source_with_locations(
         "char *executable_directory = rinzu_source_executable_directory();",
         "char *executable_directory = rinzu_jit_directory_copy();",
     );
-    source=source.replace("const char *cancel = getenv(\"RINZU_CANCEL_AFTER_POLLS\"); if (cancel) context.cancel_after = strtoull(cancel, NULL, 10);", "context.cancel_after = rinzu_jit_cancel_after; context.shutdown_after=rinzu_jit_shutdown_after;");
-    source=source.replace("const char *shutdown = getenv(\"RINZU_SHUTDOWN_AFTER_POLLS\"); if (shutdown) context.shutdown_after = strtoull(shutdown, NULL, 10);", "");
     source=source.replace("const char *cancel = getenv(\"RINZU_CANCEL_WORKER_AFTER_POLLS\"); if (cancel) context.cancel_after = strtoull(cancel, NULL, 10);", "context.cancel_after = rinzu_jit_cancel_worker_after;");
     source = source.replace(
         "async.runtime.record_evidence = getenv(\"RINZU_TRANSPORT_EVIDENCE\") != NULL;",
@@ -482,7 +477,7 @@ fn prepare_runtime(
         };
         let source = format!(
             "#define RINZU_RESOURCE_PRODUCER \"c-compiled-jit\"\n{}",
-            source.replace("if (rinzu_resource_report_from_env()) return 1;", &startup)
+            source.replace("RINZU_AOT_RESOURCE_STARTUP();", &startup)
         );
         #[cfg(test)]
         let foreign_return_probe = FOREIGN_RETURN_PROBE.with(std::cell::Cell::take);

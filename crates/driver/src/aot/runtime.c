@@ -1,0 +1,189 @@
+/* Common precompiled AOT runtime and executable entry point. */
+#define RINZU_RUNTIME_IMPLEMENTATION
+#include "runtime.h"
+
+#include "rinzu/source_async.h"
+
+#define RINZU_AOT_BUFFERED_REPORT 1
+#define RINZU_PROGRAM_API
+
+#if defined(__APPLE__)
+_Static_assert(offsetof(RinzuContext, pending) + offsetof(rinzu_failure_state_t, current) +
+                       offsetof(rinzu_failure_t, primary) ==
+                   208,
+               "private pending primary offset");
+_Static_assert(sizeof(((RinzuContext *)0)->pending.current.primary) == 8, "pending primary width");
+_Static_assert(offsetof(RinzuContext, failure_origin) == 896, "private failure origin offset");
+_Static_assert(sizeof(((RinzuContext *)0)->failure_origin) == 8, "failure origin width");
+_Static_assert(_Alignof(RinzuContext) >= 8, "private Context alignment");
+#endif
+
+#define rinzu_program_sources (rinzu_app_v3.sources)
+#define rinzu_program_source_count (rinzu_app_v3.source_count)
+#define rinzu_program_display (rinzu_app_v3.display)
+#define rinzu_list_length_overflow (rinzu_app_v3.list_length_overflow)
+#define rinzu_map_length_overflow (rinzu_app_v3.map_length_overflow)
+
+static rinzu_value_schema_t rinzu_program_schema;
+
+static int rinzu_aot_init_program_schema(void) {
+  return rinzu_value_schema_init(&rinzu_program_schema, rinzu_app_v3.types,
+                                 rinzu_app_v3.type_count);
+}
+
+__attribute__((noinline, cold)) void rinzu_context_configure_data(rinzu_managed_data_t *data) {
+  if (rinzu_managed_configure_values(data, &rinzu_program_schema))
+    rinzu_failure_fatal();
+  data->source_entries = rinzu_program_sources;
+  data->source_entry_count = rinzu_program_source_count;
+}
+
+static const char *rinzu_error_trace_function_name(int64_t function) {
+  if ((uint64_t)function >= rinzu_app_v3.function_count)
+    rinzu_failure_fatal();
+  return rinzu_app_v3.functions[function].name;
+}
+
+int64_t rinzu_baseline_resolve_dispatch(void *raw, int64_t function) {
+  (void)raw;
+  if ((uint64_t)function >= rinzu_app_v3.function_count)
+    return 0;
+  return (int64_t)(intptr_t)rinzu_app_v3.functions[function].address;
+}
+
+static void rinzu_static_async_observe(RinzuContext *context, const rinzu_failure_t *failure) {
+  if (context->async)
+    rinzu_app_v3.async_runtime->observe(context, failure);
+}
+
+static inline int rinzu_aot_async_cancelled(RinzuContext *context) {
+  return context->cancel_requested ||
+         (context->worker &&
+          atomic_load_explicit(&context->worker->cancel_requested, memory_order_acquire));
+}
+
+static inline int rinzu_aot_async_root_shutdown(RinzuContext *context) {
+  return context->explicit_shutdown && *context->explicit_shutdown;
+}
+
+#define rinzu_aot_async_observe rinzu_static_async_observe
+#include "../aot_error_trace.c"
+#include "../../../runtime/src/stdio.c"
+#include "../aot_report.c"
+#include "../../../runtime/src/display.c"
+#include "../aot_transition.c"
+#include "../aot_return.c"
+#include "../aot_userdata.c"
+#include "../aot_safepoint.c"
+#include "../aot_control.c"
+#include "../aot_collections.c"
+#include "../aot_arguments.c"
+
+/* Only the application's JSON descriptor references the parser member. */
+static int64_t rinzu_aot_dispatch_json(RinzuContext *context, rinzu_managed_data_t *data,
+                                       int64_t operation, size_t result, const uint64_t *types,
+                                       const uint64_t *bits, rinzu_managed_value_t *const *values) {
+  const rinzu_aot_json_t *json = rinzu_app_v3.json;
+  if (!json)
+    rinzu_failure_fatal();
+  return json->operation(context, data, operation, result, types, bits, values);
+}
+
+#define RINZU_AOT_HAS_JSON 1
+#define rinzu_aot_json_operation rinzu_aot_dispatch_json
+#include "../aot_data.c"
+#undef rinzu_aot_json_operation
+#undef RINZU_AOT_HAS_JSON
+#include "../aot_stdio.c"
+#include "../aot_errors.c"
+#include "../aot_value_ops.c"
+#undef rinzu_aot_async_observe
+
+#define RINZU_RESOURCE_SOURCES (rinzu_app_v3.source_files_json)
+#include "rinzu/resource_report.h"
+
+int rinzu_aot_resource_begin(void) {
+  return rinzu_resource_report_from_env();
+}
+
+int rinzu_aot_resource_finish(void) {
+  return rinzu_resource_report_finish();
+}
+
+#include "../aot_sync_main.c"
+
+int rinzu_aot_run_sync(int argc, char **argv, const rinzu_aot_function_t *entry) {
+  return rinzu_aot_sync_run(argc, argv, (int64_t (*)(void *))entry->address, entry->name,
+                            entry->file, entry->start, entry->end);
+}
+
+int64_t rinzu_baseline_task_control(void *raw, int64_t kind, int64_t status) {
+  if (rinzu_app_v3.async_runtime)
+    return rinzu_app_v3.async_runtime->task_control(raw, kind, status);
+#ifdef RINZU_AOT_SYNC_EXIT_STATUS
+  if (kind == 4) { /* TaskControlKind::ExitStatus */
+    if (status < 0 || status > 255)
+      return 0;
+    ((RinzuContext *)raw)->exit_status = (int)status;
+    return 1;
+  }
+#endif
+  rinzu_failure_fatal();
+  return 0;
+}
+
+static int rinzu_aot_valid_tables(const rinzu_aot_app_t *app) {
+  if (!app->start || !app->functions || !app->function_count || app->entry >= app->function_count ||
+      !app->types || !app->display || !app->slot_references || !app->type_count ||
+      (app->source_count && !app->sources) || !app->source_files_json ||
+      (app->list_length_overflow != SIZE_MAX && app->list_length_overflow >= app->type_count) ||
+      (app->map_length_overflow != SIZE_MAX && app->map_length_overflow >= app->type_count))
+    return 0;
+  for (size_t i = 0; i < app->function_count; ++i) {
+    const rinzu_aot_function_t *function = &app->functions[i];
+    if (!function->address || !function->name || function->start > function->end)
+      return 0;
+  }
+  if (app->async_runtime) {
+    const rinzu_aot_async_api_t *runtime = app->async_runtime;
+    if (!app->async_calls || !runtime->observe || !runtime->task_control)
+      return 0;
+    for (size_t i = 0; i < app->function_count; ++i) {
+      const rinzu_aot_async_call_t *call = &app->async_calls[i];
+      if (!call->kind)
+        continue;
+      if ((call->kind != RINZU_AOT_CALL_WORKER && call->kind != RINZU_AOT_CALL_TASK) ||
+          !call->invoke || !call->label || (call->count && !call->parameters) ||
+          call->count > INT64_MAX / sizeof(uint64_t) || call->result_type >= app->type_count ||
+          call->result_kind > RINZU_ASYNC_FUTURE)
+        return 0;
+      for (size_t j = 0; j < call->count; ++j)
+        if (call->parameters[j] >= app->type_count)
+          return 0;
+    }
+  } else if (app->async_calls) {
+    return 0;
+  }
+  const rinzu_aot_json_t *json = app->json;
+  return !json || (json->operation && json->errors &&
+                   (!json->type_count || (json->types && json->type_count == app->type_count)) &&
+                   (!json->field_count || (json->fields && json->names && json->name_count)));
+}
+
+int main(int argc, char **argv) {
+  const rinzu_aot_app_t *app = &rinzu_app_v3;
+  if (app->size != sizeof(*app) || app->abi != RINZU_AOT_APP_ABI) {
+    fputs("Rinzu AOT application descriptor ABI mismatch\n", stderr);
+    return 86;
+  }
+  if (!rinzu_aot_valid_tables(app) || rinzu_aot_init_program_schema()) {
+    fputs("invalid Rinzu AOT application descriptor\n", stderr);
+    return 86;
+  }
+  const rinzu_aot_function_t *entry = &app->functions[app->entry];
+  int result = app->start(argc, argv, entry);
+  rinzu_value_schema_dispose(&rinzu_program_schema);
+  return result;
+}
+
+#undef RINZU_PROGRAM_API

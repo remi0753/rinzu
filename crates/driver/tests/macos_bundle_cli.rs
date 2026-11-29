@@ -59,7 +59,7 @@ fn timed(output: &Output, phase: &str, detail: Option<&str>) -> bool {
 }
 
 #[test]
-fn bundle_reuses_checked_inputs_and_runtime_object_until_inputs_change() {
+fn bundle_reuses_checked_inputs_and_the_static_runtime_after_source_changes() {
     let f = Fixture::new();
     let package = f.0.join("app");
     fs::create_dir_all(package.join("src")).unwrap();
@@ -98,22 +98,36 @@ fn bundle_reuses_checked_inputs_and_runtime_object_until_inputs_change() {
     platform::success(&f.cli(&["check".as_ref(), package.as_os_str()]));
     let (_, first) = bundle("First.app");
     assert!(timed(&first, "jit.frontend.cache.hit", None));
-    assert!(timed(
-        &first,
-        "native.compile.clang",
-        Some("AOT runtime shim")
-    ));
+    let archive_dir = f.0.join("cache/aot-runtime/aarch64-apple-darwin");
+    let archive = fs::read_dir(&archive_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("librinzu_aot.a");
+    let original = fs::read(&archive).unwrap();
+    let modified = fs::metadata(&archive).unwrap().modified().unwrap();
     let (_, second) = bundle("Second.app");
     assert!(timed(&second, "jit.frontend.cache.hit", None));
-    assert!(timed(
-        &second,
-        "native.compile.hit",
-        Some("AOT runtime shim")
-    ));
 
     write_source("after");
     let (changed, third) = bundle("Changed.app");
     assert!(timed(&third, "jit.frontend.cache.miss", None));
+    for build in [&first, &second, &third] {
+        assert!(timed(build, "aot.runtime_archive", None));
+        assert!(!timed(
+            build,
+            "native.compile.preprocess",
+            Some("AOT runtime shim")
+        ));
+    }
+    assert_eq!(fs::read_dir(archive_dir).unwrap().count(), 1);
+    assert_eq!(
+        fs::metadata(&archive).unwrap().modified().unwrap(),
+        modified
+    );
+    assert_eq!(fs::read(&archive).unwrap(), original);
     let output =
         platform::bounded(Command::new(changed.join("Contents/MacOS/cache_app")).current_dir(&f.0));
     platform::success(&output);

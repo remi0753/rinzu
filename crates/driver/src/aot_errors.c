@@ -1,5 +1,5 @@
 #include "rinzu/managed_errors.h"
-static void rinzu_aot_throw_error(RinzuContext *context, uint64_t value) {
+RINZU_PROGRAM_API void rinzu_aot_throw_error(RinzuContext *context, uint64_t value) {
   rinzu_managed_data_t *data = rinzu_context_data(context);
   if (!context->pending.current.primary) {
     int first = !rinzu_managed_error_source(data, value).present;

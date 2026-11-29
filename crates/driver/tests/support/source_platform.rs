@@ -35,6 +35,28 @@ pub fn link_runtime(command: &mut Command) {
     command.arg("-I").arg(manifest.join("../../include"));
 }
 
+pub fn link_static_aot_support(command: &mut Command) {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    command
+        .arg(manifest.join("../runtime/src/standalone_interrupt.c"))
+        .arg("-I")
+        .arg(manifest.join("../../include"));
+    if cfg!(target_os = "linux") {
+        command
+            .arg(manifest.join("../runtime/src/arch/x86_64/continuation.S"))
+            .args(["-fPIE", "-pie", "-Wl,-z,noexecstack", "-lm"]);
+    }
+}
+
+pub fn link_static_aot(command: &mut Command) {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    command
+        .arg(manifest.join("src/aot/runtime.c"))
+        .arg(manifest.join("src/aot/async_runtime.c"))
+        .arg(manifest.join("src/aot/json_runtime.c"));
+    link_static_aot_support(command);
+}
+
 pub fn sanitize(binary: &Path) -> PathBuf {
     let sanitized = binary.with_file_name("source-sanitized");
     let mut compiler = clang();
@@ -52,12 +74,17 @@ pub fn sanitize(binary: &Path) -> PathBuf {
             "-fsanitize=address,undefined",
             "-fno-omit-frame-pointer",
         ])
-        .arg(binary.with_extension("o"))
-        .arg(binary.with_extension("runtime.c"));
-    link_runtime(&mut compiler);
-    if cfg!(target_os = "linux") {
-        // The generated source-package loader verifies and opens SDK images.
-        compiler.args(["-lcrypto", "-ldl"]);
+        .arg(binary.with_extension("o"));
+    let shim = binary.with_extension("runtime.c");
+    if shim.is_file() {
+        compiler.arg(shim);
+        link_runtime(&mut compiler);
+        if cfg!(target_os = "linux") {
+            // The generated source-package loader verifies and opens SDK images.
+            compiler.args(["-lcrypto", "-ldl"]);
+        }
+    } else {
+        link_static_aot(&mut compiler);
     }
     success(&bounded_tool(compiler.arg("-o").arg(&sanitized)));
     for extension in ["source-packages", "resources"] {

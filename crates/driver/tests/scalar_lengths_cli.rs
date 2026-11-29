@@ -41,23 +41,14 @@ fn scalar_length_entries_preserve_operand_guards_and_borrow_lifetimes() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    let source = fs::read_to_string(root.join("fixture.runtime.c")).unwrap();
-    assert_eq!(source.matches("int main(").count(), 1);
-    fs::write(
-        root.join("guards.c"),
-        format!(
-            "{}\n{}",
-            source.replace("int main(", "int unused_source_main("),
-            include_str!("fixtures/scalar_length_guards.c")
-        ),
-    )
-    .unwrap();
+    assert!(!root.join("fixture.runtime.c").exists());
     for sanitized in [false, true] {
         let mut command = Command::new("clang");
         command
             .args(["-std=c11", "-pthread", "-Wall", "-Wextra", "-Werror", "-I"])
             .arg(manifest.join("../../include"))
-            .arg(root.join("guards.c"))
+            .arg(manifest.join("tests/fixtures/scalar_length_guards.c"))
+            .arg(manifest.join("../runtime/src/standalone_interrupt.c"))
             .arg(root.join("fixture.o"));
         command.args(if sanitized {
             vec!["-O1", "-g", "-fsanitize=address,undefined"]

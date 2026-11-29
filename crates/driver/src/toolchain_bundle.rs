@@ -36,6 +36,9 @@ pub fn doctor(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     );
     let root = rinzu_compiler::official_sdk::inspect_installation()?;
     if let Some(root) = &root {
+        if let Some(target) = rinzu_abi::target::Target::host() {
+            crate::aot::runtime_archive::installed(root, target)?;
+        }
         println!("toolchain resources: {}", root.display());
         println!("official SDK catalog: verified");
     } else {
@@ -120,6 +123,7 @@ fn export(output: &Path) -> Result<(), String> {
         let resources = output.join("share/rinzu");
         rinzu_compiler::standard_library::write_resources(&resources)?;
         rinzu_compiler::official_sdk::write_resources(&resources)?;
+        crate::aot::runtime_archive::export(&resources, target)?;
         let (catalog, catalog_digest) = rinzu_compiler::official_sdk::catalog_metadata()?;
         let metadata = serde_json::json!({
             "schema": rinzu_compiler::official_sdk::BUNDLE_SCHEMA,
@@ -131,6 +135,7 @@ fn export(output: &Path) -> Result<(), String> {
             "binary": "bin/rinzu", "binarySha256": rinzu_compiler::standard_library::sha256(&bytes),
             "resources": "share/rinzu", "registrySha256": rinzu_compiler::standard_library::sha256(&rinzu_compiler::standard_library::registry_bytes()),
             "officialSdkCatalog": catalog, "officialSdkCatalogSha256": catalog_digest,
+            "aotRuntime": crate::aot::runtime_archive::receipt(target),
             "licenseInventory": "share/rinzu/license-inventory.json",
             "signedInstaller": false,
         });

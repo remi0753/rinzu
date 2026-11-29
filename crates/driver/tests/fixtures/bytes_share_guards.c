@@ -1,3 +1,5 @@
+#include "static_aot_runtime.h"
+
 #include <assert.h>
 #include "rinzu/native_input.h"
 
@@ -16,6 +18,7 @@ static void *bytes_share_foreign_thread(void *raw) {
 int main(int argc, char **argv) {
   assert(argc == 2);
   const char *mode = argv[1];
+  assert(!rinzu_aot_init_program_schema());
   RinzuContext context = {0}, foreign = {0};
   context.shared_data = &context.data;
   rinzu_managed_data_t *data = rinzu_context_data(&context);

@@ -1,5 +1,5 @@
 /* Active and parked activations share their actual Owner's userdata registry. */
-static rinzu_userdata_registry_t *rinzu_context_userdata(RinzuContext *context) {
+RINZU_PROGRAM_API rinzu_userdata_registry_t *rinzu_context_userdata(RinzuContext *context) {
   rinzu_userdata_registry_t *registry =
       context->shared_userdata ? context->shared_userdata : &context->userdata;
   rinzu_userdata_owner(registry, rinzu_context_data(context));

@@ -4,6 +4,14 @@ use crate::baseline::{AotFunctionMetadata, BaselineAotObject};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use rinzu_runtime::failure::SourcePosition;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AotMode {
+    Baseline,
+    SyncDescriptor,
+    Async,
+    AsyncDescriptor,
+}
+
 pub(crate) fn emit_async_plans(
     target: Target,
     ir: &IrModule,
@@ -16,6 +24,7 @@ pub(crate) fn emit_async_plans(
         &crate::data_schema::DataSchema::new(ir)?,
         &crate::function_reference::ReferenceTargets::new(ir)?,
         crate::native_call::NativeCallPlans::new(ir)?.records,
+        true,
     )
 }
 
@@ -24,9 +33,11 @@ pub(crate) fn emit_aot(
     module_ir: &IrModule,
     entry: &str,
     native_imports: &HashMap<String, u64>,
-    source_async: bool,
-    c_backend: bool,
+    mode: AotMode,
 ) -> Result<BaselineAotObject> {
+    let source_async = matches!(mode, AotMode::Async | AotMode::AsyncDescriptor);
+    let c_backend = mode == AotMode::Async && target == Target::Aarch64AppleDarwin;
+    let descriptor = matches!(mode, AotMode::SyncDescriptor | AotMode::AsyncDescriptor);
     let isa = isa::aot_isa(target)?;
     let builder = ObjectBuilder::new(isa, "rinzu-baseline-aot", default_libcall_names())
         .context("create baseline AOT object backend")?;
@@ -38,9 +49,14 @@ pub(crate) fn emit_aot(
         true,
         uses_direct_c_context(target),
     )?;
-    // C-lowered definitions live in the companion translation unit. Keep
-    // them imported in this object; native definitions are promoted below.
-    let functions = declare_managed_functions(&mut module, module_ir, Linkage::Import)?;
+    // C-lowered definitions live in the companion translation unit. The
+    // descriptor instead reaches private managed code through relocations.
+    let linkage = if descriptor {
+        Linkage::Local
+    } else {
+        Linkage::Import
+    };
+    let functions = declare_managed_functions(&mut module, module_ir, linkage)?;
     let mut result = program_metadata(
         target,
         module_ir,
@@ -48,6 +64,7 @@ pub(crate) fn emit_aot(
         &runtime_functions.data_schema,
         &runtime_functions.reference_targets,
         runtime_functions.native_plans.records.clone(),
+        !descriptor,
     )?;
     let mut compile = CompileEvidence {
         stack_map_count: 0,
@@ -69,6 +86,17 @@ pub(crate) fn emit_aot(
             c_backend.then_some(&mut c_output),
         )?;
     }
+    if descriptor {
+        app_descriptor::emit(
+            &mut module,
+            module_ir,
+            &runtime_functions.data_schema,
+            &functions,
+            &result,
+            source_async,
+            &mut compile,
+        )?;
+    }
     result.object = module
         .finish()
         .emit()
@@ -88,6 +116,7 @@ fn program_metadata(
     data_schema: &crate::data_schema::DataSchema,
     references: &crate::function_reference::ReferenceTargets,
     native_call_plans: Vec<crate::NativeCallPlan>,
+    emit_c_tables: bool,
 ) -> Result<BaselineAotObject> {
     let (source_ids, source_files) = source_identities(ir);
     let functions = ir
@@ -134,8 +163,16 @@ fn program_metadata(
         entry_symbol: entry.symbol.clone(),
         functions,
         source_files,
-        source_locations_c: crate::error_sources::c_source(ir),
-        data_schema_c: data_schema.c_source(),
+        source_locations_c: if emit_c_tables {
+            crate::error_sources::c_source(ir)
+        } else {
+            String::new()
+        },
+        data_schema_c: if emit_c_tables {
+            data_schema.c_source()
+        } else {
+            String::new()
+        },
         uses_json: data_schema.json.is_some(),
         data_types: data_schema.metadata(),
         reference_targets: references.metadata(),

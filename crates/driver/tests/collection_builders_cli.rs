@@ -51,7 +51,7 @@ fn bulk_operations_and_private_updates_match_jit_and_aot_under_moving_gc() {
 }
 
 #[test]
-fn generated_c_builders_move_only_on_growth_and_check_the_signed_count_limit() {
+fn static_runtime_builders_move_only_on_growth_and_check_the_signed_count_limit() {
     let root = std::env::temp_dir().join(format!("rinzu-collection-probe-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     let output = Command::new(frozen_cli::path())
@@ -63,7 +63,6 @@ fn generated_c_builders_move_only_on_growth_and_check_the_signed_count_limit() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
 
-    let source = fs::read_to_string(root.join("fixture.runtime.c")).unwrap();
     let instrument = r#"
 #define RINZU_COLLECTION_PROBE
 #define RINZU_MANAGED_METADATA_CACHE_CAPACITY 0
@@ -86,6 +85,7 @@ static inline void *counted_calloc(size_t n, size_t size) {
     // The private constructor entry reuses the production hash function.
     // Count calls at that entry independently from index relocation.
     let hash_probe = r#"
+#include "rinzu/managed_composite.h"
 static inline int counted_hash(rinzu_managed_data_t *data, size_t type,
                                rinzu_managed_slot_t slot, uint64_t *hash) {
   if (measuring) hashes++;
@@ -93,15 +93,12 @@ static inline int counted_hash(rinzu_managed_data_t *data, size_t type,
 }
 #define rinzu_managed_value_hash counted_hash
 "#;
-    let marker = "static __attribute__((noinline, cold)) int64_t rinzu_aot_collection_overflow";
-    assert!(source.contains(marker));
-    let source = source
-        .replacen(marker, &format!("{hash_probe}{marker}"), 1)
-        .replacen("int main(", "int unused_source_main(", 1);
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     fs::write(
         root.join("probe.c"),
         format!(
-            "{instrument}\n{source}\n{}",
+            "{instrument}\n{hash_probe}\n#define main unused_source_main\n#include {:?}\n#undef main\n{}",
+            manifest.join("src/aot/runtime.c"),
             include_str!("fixtures/collection_builders.c")
         ),
     )
@@ -110,9 +107,10 @@ static inline int counted_hash(rinzu_managed_data_t *data, size_t type,
         .args([
             "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread", "-I",
         ])
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include"))
+        .arg(manifest.join("../../include"))
         .arg(root.join("probe.c"))
         .arg(root.join("fixture.o"))
+        .arg(manifest.join("../runtime/src/standalone_interrupt.c"))
         .arg("-o")
         .arg(root.join("probe"))
         .output()

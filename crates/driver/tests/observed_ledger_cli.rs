@@ -42,17 +42,7 @@ fn observed_ledgers_keep_future_aliases_results_failures_and_physical_pins() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    let source = fs::read_to_string(root.join("fixture.runtime.c")).unwrap();
-    assert_eq!(source.matches("int main(").count(), 1);
-    fs::write(
-        root.join("guards.c"),
-        format!(
-            "#define TEST_LEDGER_POLICY 2\n{}\n{}",
-            source.replace("int main(", "int unused_source_main("),
-            include_str!("fixtures/observed_ledger_guards.c")
-        ),
-    )
-    .unwrap();
+    assert!(!root.join("fixture.runtime.c").exists());
     for flags in [
         vec!["-O2"],
         vec![
@@ -73,9 +63,9 @@ fn observed_ledgers_keep_future_aliases_results_failures_and_physical_pins() {
                 "-Wno-unused-label",
             ])
             .args(&flags)
-            .arg(root.join("guards.c"))
+            .arg(manifest.join("tests/fixtures/observed_ledger_guards.c"))
             .arg(root.join("fixture.o"));
-        platform::link_runtime(&mut compiler);
+        platform::link_static_aot_support(&mut compiler);
         let output = compiler
             .arg("-o")
             .arg(root.join("guards"))

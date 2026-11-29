@@ -57,7 +57,8 @@ fn expect_both(root: &Path, expected: &[u8]) {
 fn sanitized_aot(app: &Path, name: &str, expected: &[u8]) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let binary = app.join("build/formatted-sanitized");
-    let compiled = Command::new("clang")
+    let mut compiler = Command::new("clang");
+    compiler
         .args([
             "-std=c11",
             "-O1",
@@ -67,10 +68,20 @@ fn sanitized_aot(app: &Path, name: &str, expected: &[u8]) {
             "-fsanitize=address,undefined",
             "-fno-omit-frame-pointer",
         ])
-        .arg(app.join(format!("build/{name}.o")))
-        .arg(app.join(format!("build/{name}.runtime.c")))
-        .arg(manifest.join("../runtime/src/callback_entry.c"))
-        .arg(manifest.join("../runtime/src/callback_template.S"))
+        .arg(app.join(format!("build/{name}.o")));
+    let shim = app.join(format!("build/{name}.runtime.c"));
+    if shim.is_file() {
+        compiler
+            .arg(shim)
+            .arg(manifest.join("../runtime/src/callback_entry.c"))
+            .arg(manifest.join("../runtime/src/callback_template.S"));
+    } else {
+        compiler
+            .arg(manifest.join("src/aot/runtime.c"))
+            .arg(manifest.join("src/aot/async_runtime.c"))
+            .arg(manifest.join("../runtime/src/standalone_interrupt.c"));
+    }
+    let compiled = compiler
         .arg("-I")
         .arg(manifest.join("../../include"))
         .arg("-o")
