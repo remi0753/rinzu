@@ -399,7 +399,7 @@ fn prepare_runtime(
             .map(|_| ())
     };
     let resources = rinzu_compiler::standard_library::resource_root()?;
-    let toolchain = crate::native_clang::TargetClang::resolve()?;
+    let toolchain = built.toolchain.resolve()?;
     let compile = || -> Result<(PathBuf, Option<runtime_cache::Pending>), String> {
         let directory = &built.directory;
         let source_path = directory.join("compiled-async.runtime.c");

@@ -3,11 +3,56 @@ use rinzu_bindgen::source_package::sha256;
 use rinzu_compiler::{Manifest, NativeCliInputs, ResolvedSourceModule};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileInput {
+    canonical: PathBuf,
+    device: u64,
+    inode: u64,
+    digest: String,
+}
+
+impl FileInput {
+    fn capture(path: &Path) -> Result<Self, String> {
+        let canonical = path
+            .canonicalize()
+            .map_err(|error| format!("resolve checked input {}: {error}", path.display()))?;
+        let metadata = std::fs::metadata(&canonical).map_err(|error| error.to_string())?;
+        if !metadata.is_file() {
+            return Err(format!("checked input is not a file: {}", path.display()));
+        }
+        let digest = sha256(&std::fs::read(&canonical).map_err(|error| error.to_string())?);
+        Ok(Self {
+            canonical,
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            digest,
+        })
+    }
+}
+
+fn compiler_input() -> Result<&'static (PathBuf, FileInput), String> {
+    static INPUT: OnceLock<Result<(PathBuf, FileInput), String>> = OnceLock::new();
+    INPUT
+        .get_or_init(|| {
+            let path = std::env::current_exe().map_err(|error| error.to_string())?;
+            let input = FileInput::capture(&path)?;
+            Ok((path, input))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+pub(crate) fn compiler_digest() -> Result<String, String> {
+    Ok(compiler_input()?.1.digest.clone())
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct InputSnapshot {
-    files: BTreeMap<PathBuf, (PathBuf, u64, u64, String)>,
+    files: BTreeMap<PathBuf, FileInput>,
     resolutions: BTreeMap<PathBuf, PathBuf>,
 }
 
@@ -27,13 +72,7 @@ impl InputSnapshot {
     /// publication boundary. Conflicting byte or resolution claims never merge.
     pub fn merge(&mut self, other: &Self) -> Result<(), String> {
         for (path, expected) in &other.files {
-            if self.files.get(path).is_some_and(|value| value != expected) {
-                return Err(format!(
-                    "input changed before publication: {}; check again",
-                    path.display()
-                ));
-            }
-            self.files.insert(path.clone(), expected.clone());
+            self.merge_file(path, expected)?;
         }
         for (path, target) in &other.resolutions {
             if self
@@ -51,17 +90,46 @@ impl InputSnapshot {
         Ok(())
     }
 
+    fn merge_file(&mut self, path: &Path, expected: &FileInput) -> Result<(), String> {
+        if self.files.get(path).is_some_and(|value| value != expected) {
+            return Err(format!(
+                "input changed before publication: {}; check again",
+                path.display()
+            ));
+        }
+        self.files.insert(path.into(), expected.clone());
+        Ok(())
+    }
+
+    pub(crate) fn digest(&self, path: &Path) -> Option<&str> {
+        self.files.get(path).map(|input| input.digest.as_str())
+    }
+
     /// Capture content once within this build. This is an expected digest, not
     /// a statement that the file has remained unchanged since capture.
     pub fn captured_digest(&mut self, path: &Path) -> Result<String, String> {
         if !self.files.contains_key(path) {
             self.add(path, None)?;
         }
-        Ok(self.files[path].3.clone())
+        Ok(self.files[path].digest.clone())
+    }
+
+    pub(crate) fn record_compiler(&mut self, expected: Option<&str>) -> Result<String, String> {
+        let (path, input) = compiler_input()?;
+        if expected.is_some_and(|digest| digest != input.digest) {
+            return Err(format!(
+                "conflicting recorded input: {}; check again",
+                path.display()
+            ));
+        }
+        // Reuse the compiler's identity captured for the frontend cache.
+        // The publication check still rereads the executable at this path.
+        self.merge_file(path, input)?;
+        Ok(input.digest.clone())
     }
 
     fn recorded_file(&mut self, path: &Path, expected: Option<&str>) -> Result<(), String> {
-        if let Some((_, _, _, digest)) = self.files.get(path)
+        if let Some(digest) = self.digest(path)
             && let Some(expected) = expected
         {
             if digest != expected {
@@ -103,22 +171,13 @@ impl InputSnapshot {
     }
 
     pub fn add(&mut self, path: &Path, expected: Option<&str>) -> Result<(), String> {
-        use std::os::unix::fs::MetadataExt;
-        let canonical = path
-            .canonicalize()
-            .map_err(|error| format!("resolve checked input {}: {error}", path.display()))?;
-        let metadata = std::fs::metadata(&canonical).map_err(|error| error.to_string())?;
-        if !metadata.is_file() {
-            return Err(format!("checked input is not a file: {}", path.display()));
-        }
-        let digest = sha256(&std::fs::read(&canonical).map_err(|error| error.to_string())?);
-        if expected.is_some_and(|expected| digest != expected) {
+        let value = FileInput::capture(path)?;
+        if expected.is_some_and(|expected| value.digest != expected) {
             return Err(format!(
                 "input changed after checking: {}; check again",
                 path.display()
             ));
         }
-        let value = (canonical, metadata.dev(), metadata.ino(), digest);
         if self
             .files
             .get(path)
@@ -160,10 +219,7 @@ impl InputSnapshot {
             self.recorded_file(&sysroot.join("SDKSettings.json"), Some(digest))?;
         }
         if let Some(digest) = inputs.get("rinzu.compiler-binary") {
-            self.recorded_file(
-                &std::env::current_exe().map_err(|error| error.to_string())?,
-                Some(digest),
-            )?;
+            self.record_compiler(Some(digest))?;
         }
         if let Some(root) = inputs.get("rinzu.toolchain-resource-root") {
             let root = Path::new(root);
@@ -249,16 +305,16 @@ impl InputSnapshot {
 
     pub fn verify(&self) -> Result<(), String> {
         let _timing = rinzu_compiler::timing::span("native.inputs.verify");
-        use std::os::unix::fs::MetadataExt;
-        for (path, (canonical, dev, ino, digest)) in &self.files {
+        for (path, expected) in &self.files {
             let current = path.canonicalize().map_err(|error| {
                 format!("checked input disappeared {}: {error}", path.display())
             })?;
             let metadata = std::fs::metadata(&current).map_err(|error| error.to_string())?;
-            if current != *canonical
-                || metadata.dev() != *dev
-                || metadata.ino() != *ino
-                || sha256(&std::fs::read(&current).map_err(|error| error.to_string())?) != *digest
+            if current != expected.canonical
+                || metadata.dev() != expected.device
+                || metadata.ino() != expected.inode
+                || sha256(&std::fs::read(&current).map_err(|error| error.to_string())?)
+                    != expected.digest
             {
                 return Err(format!(
                     "input changed before publication: {}; check again",

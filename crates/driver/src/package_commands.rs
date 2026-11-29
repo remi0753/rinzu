@@ -346,6 +346,7 @@ fn fresh(
             &artifact.native_inputs,
             &directory,
             &built.dependency_digests,
+            &built.toolchain,
         )?;
         Some((package, sdk))
     } else {

@@ -4,7 +4,7 @@ use std::process::Command;
 
 use rinzu_abi::target::Target;
 
-use crate::native_clang::TargetClang;
+use crate::native_clang::{ClangSelection, TargetClang};
 
 pub(crate) fn clang_target() -> Result<String, String> {
     if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
@@ -70,7 +70,7 @@ pub(crate) fn sysroot() -> Result<PathBuf, String> {
         .map_err(|error| error.to_string())
 }
 
-pub(crate) fn resolve_clang() -> Result<TargetClang, String> {
+pub(crate) fn select_clang() -> Result<ClangSelection, String> {
     let executable = PathBuf::from(query(&["--sdk", "macosx", "--find", "clang"])?)
         .canonicalize()
         .map_err(|error| error.to_string())?;
@@ -91,7 +91,7 @@ pub(crate) fn resolve_clang() -> Result<TargetClang, String> {
     if !os.status.success() || os_build.trim().is_empty() {
         return Err("cannot read OS build identity".into());
     }
-    let mut fingerprint = BTreeMap::from([
+    let mut settings = BTreeMap::from([
         ("target.os-build".to_owned(), os_build.trim().to_owned()),
         (
             "clang.identity".to_owned(),
@@ -101,44 +101,32 @@ pub(crate) fn resolve_clang() -> Result<TargetClang, String> {
             "clang.version".to_owned(),
             String::from_utf8(version.stdout).map_err(|error| error.to_string())?,
         ),
-        (
-            "clang.binary".to_owned(),
-            rinzu_bindgen::source_package::sha256(
-                &std::fs::read(&executable).map_err(|error| error.to_string())?,
-            ),
-        ),
         ("clang.target".to_owned(), clang_target()?),
         (
             "clang.sysroot".to_owned(),
             sysroot.to_string_lossy().into_owned(),
         ),
-        (
-            "clang.sdk".to_owned(),
-            rinzu_bindgen::source_package::sha256(
-                &std::fs::read(sdk_settings).map_err(|error| error.to_string())?,
-            ),
-        ),
+    ]);
+    let mut files = BTreeMap::from([
+        ("clang.binary".to_owned(), executable.clone()),
+        ("clang.sdk".to_owned(), sdk_settings),
     ]);
     for name in ["ld", "dyld_info"] {
         let path = PathBuf::from(query(&["--sdk", "macosx", "--find", name])?)
             .canonicalize()
             .map_err(|error| error.to_string())?;
-        fingerprint.insert(
+        settings.insert(
             format!("tool.identity:{name}"),
             path.to_string_lossy().into_owned(),
         );
-        fingerprint.insert(
-            format!("tool.binary:{name}"),
-            rinzu_bindgen::source_package::sha256(
-                &std::fs::read(path).map_err(|error| error.to_string())?,
-            ),
-        );
+        files.insert(format!("tool.binary:{name}"), path);
     }
-    Ok(TargetClang {
+    Ok(ClangSelection {
         executable,
         sysroot,
-        fingerprint,
         target: Target::Aarch64AppleDarwin,
+        settings,
+        files,
     })
 }
 

@@ -1,5 +1,5 @@
 //! Source SDK descriptor generation from the checked interface and native contract.
-use super::source_language_flags;
+use super::{compiler_digest, source_language_flags};
 use crate::native_contract::NativeContract;
 use rinzu_abi::target::Target;
 use rinzu_bindgen::source_package::{
@@ -11,21 +11,6 @@ use rinzu_compiler::ast::NativeBinding;
 use rinzu_compiler::{NativeCliInputs, ResolvedSdkPackage, SourceAbiType, SourceSdkInterface};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-
-pub(crate) fn compiler_digest() -> Result<String, String> {
-    static DIGEST: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
-    DIGEST
-        .get_or_init(|| {
-            std::env::current_exe()
-                .map_err(|error| error.to_string())
-                .and_then(|path| {
-                    std::fs::read(path)
-                        .map(|bytes| sha256(&bytes))
-                        .map_err(|error| error.to_string())
-                })
-        })
-        .clone()
-}
 
 fn abi_type(ty: &SourceAbiType) -> String {
     ty.canonical_name()

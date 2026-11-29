@@ -1,3 +1,4 @@
+use crate::native_clang::{BuildToolchain, TargetClang};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc::Receiver};
 use std::thread::ScopedJoinHandle;
@@ -13,6 +14,7 @@ pub struct BuiltNativePackages {
     pub explicit_link_inputs: std::collections::BTreeMap<String, String>,
     pub context_inputs: std::collections::BTreeMap<String, String>,
     pub input_snapshot: Option<crate::source_receipt::InputSnapshot>,
+    pub(crate) toolchain: Arc<BuildToolchain>,
 }
 
 struct Scratch {
@@ -77,6 +79,15 @@ impl BuiltNativePackages {
         crate::source_native_package::BuiltSourcePackage::verify_all(
             &self.source_packages,
             self.input_snapshot.as_ref(),
+            None,
+        )
+    }
+
+    pub(crate) fn verify_after_link(&self, toolchain: &TargetClang) -> Result<(), String> {
+        crate::source_native_package::BuiltSourcePackage::verify_all(
+            &self.source_packages,
+            self.input_snapshot.as_ref(),
+            Some(toolchain),
         )
     }
 
@@ -103,7 +114,10 @@ impl BuiltNativePackages {
             || own.is_some()
             || !artifact.native_inputs.is_empty()
         {
-            crate::native_clang::TargetClang::resolve()?.fingerprint
+            let toolchain = self.toolchain.resolve()?;
+            toolchain.verify_selection()?;
+            snapshot.merge(&toolchain.inputs)?;
+            toolchain.fingerprint.clone()
         } else {
             Default::default()
         };
@@ -126,8 +140,7 @@ impl BuiltNativePackages {
         }
         inputs.insert(
             "rinzu.compiler-binary".into(),
-            snapshot
-                .captured_digest(&std::env::current_exe().map_err(|error| error.to_string())?)?,
+            snapshot.record_compiler(None)?,
         );
         crate::source_receipt::fingerprint(
             manifest,
@@ -212,6 +225,7 @@ impl PreparedDependencies {
         let mut scratch = create_native_directory().map(|path| Scratch { path, keep: false });
         let jobs = native_jobs();
         let inputs = rinzu_compiler::NativeCliInputs::default();
+        let toolchain = Arc::new(BuildToolchain::default());
         let (packages, result, diagnostics) = std::thread::scope(|scope| {
             let early = if let (Ok(scratch), Ok(jobs), Some(package)) =
                 (&scratch, &jobs, first.filter(can_prepare_independently))
@@ -221,6 +235,7 @@ impl PreparedDependencies {
                 let selected = package.clone();
                 let root = &root;
                 let inputs = &inputs;
+                let toolchain = &toolchain;
                 std::thread::Builder::new()
                     .name("rinzu-sdk-early-source".into())
                     .stack_size(8 * 1024 * 1024)
@@ -232,6 +247,7 @@ impl PreparedDependencies {
                                 inputs,
                                 &output,
                                 &Default::default(),
+                                toolchain,
                             )
                         })
                     })
@@ -254,6 +270,7 @@ impl PreparedDependencies {
                     &scratch.path,
                     jobs,
                     early.as_ref(),
+                    &toolchain,
                 )
             });
             Some((packages, result, diagnostics))
@@ -355,6 +372,7 @@ pub(crate) fn build_artifact_with_dependencies(
             } else {
                 "Package"
             },
+            &built.toolchain,
         );
         match result {
             Ok(owner) => {
@@ -404,12 +422,14 @@ pub(crate) fn build_artifact_with_dependencies(
             })
         })
     {
+        let toolchain = built.toolchain.resolve()?;
         let result = crate::native_binding::ReferenceIndex::for_cli(
             &manifest.root,
             &artifact.native_inputs,
             &built.directory,
+            &toolchain,
         )
-        .and_then(|index| index.validate_link(&built.directory));
+        .and_then(|index| index.validate_link(&built.directory, &toolchain));
         if let Err(error) = result {
             let _ = std::fs::remove_dir_all(&built.directory);
             return Err(error);
@@ -452,6 +472,7 @@ pub fn build_unlocked(
 ) -> Result<BuiltNativePackages, String> {
     let path = create_native_directory()?;
     let mut scratch = Scratch { path, keep: false };
+    let toolchain = Arc::new(BuildToolchain::default());
     let result = build_into_directory(
         packages,
         application_root,
@@ -459,6 +480,7 @@ pub fn build_unlocked(
         &scratch.path,
         native_jobs()?,
         None,
+        &toolchain,
     )?;
     scratch.keep = true;
     Ok(result)
@@ -484,6 +506,7 @@ fn build_into_directory(
     directory: &Path,
     jobs: usize,
     early: Option<&EarlySdk<'_>>,
+    toolchain: &Arc<BuildToolchain>,
 ) -> Result<BuiltNativePackages, String> {
     let artifacts = Vec::new();
     let mut explicit_link_inputs = std::collections::BTreeMap::new();
@@ -554,6 +577,7 @@ fn build_into_directory(
                     inputs,
                     &outputs[index],
                     digests,
+                    toolchain,
                 )?
             };
             let digest = rinzu_bindgen::source_package::sha256(&built.artifact.expected_wire);
@@ -562,8 +586,13 @@ fn build_into_directory(
     )?;
     drop(packages_timing);
     if !inputs.is_empty() {
-        let index =
-            crate::native_binding::ReferenceIndex::for_cli(application_root, inputs, directory)?;
+        let clang = toolchain.resolve()?;
+        let index = crate::native_binding::ReferenceIndex::for_cli(
+            application_root,
+            inputs,
+            directory,
+            &clang,
+        )?;
         explicit_link_inputs = index.inputs;
     }
     Ok(BuiltNativePackages {
@@ -574,6 +603,7 @@ fn build_into_directory(
         explicit_link_inputs,
         context_inputs: Default::default(),
         input_snapshot: None,
+        toolchain: toolchain.clone(),
     })
 }
 

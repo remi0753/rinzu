@@ -50,7 +50,7 @@ pub fn save_to(packages: &[BuiltSourcePackage], destinations: &[&Path]) -> Resul
         Ok(())
     };
     let mut entries = Vec::new();
-    BuiltSourcePackage::verify_all(packages, None)?;
+    BuiltSourcePackage::verify_all(packages, None, None)?;
     for package in packages {
         let descriptor = validate_source_descriptor(&package.artifact.expected_wire)?;
         let directory_name = package_directory(&descriptor.interface.package.package);
@@ -339,6 +339,7 @@ mod tests {
             contract: source.join("source-package.h"),
             table: source.join("source-table.c"),
             input_snapshot: None,
+            toolchain: None,
             reference_check: None,
             owner_manifest: None,
             pending_early_cache: None,

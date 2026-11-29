@@ -1,4 +1,4 @@
-use super::{BuiltSourcePackage, facade_input_keys, interface, source_input_keys};
+use super::{BuiltSourcePackage, compiler_digest, facade_input_keys, source_input_keys};
 use crate::native_binding::{ReferenceCheck, ReferenceIndex, ReferenceProof};
 use crate::native_clang::TargetClang;
 use crate::source_package_cache;
@@ -10,6 +10,7 @@ use rinzu_codegen::source_package::SourcePackageArtifact;
 use rinzu_compiler::{NativeCliInputs, PackageKind, ResolvedSdkPackage};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const EVIDENCE: &str = "early-sdk-inputs.json";
 const DESCRIPTOR: &str = "source-package-v2.json";
@@ -77,10 +78,7 @@ impl EarlyCache {
         for tool in &manifest.native.config_tools {
             inputs_used.extend(crate::native_config::resolve(tool).ok()?.fingerprint);
         }
-        inputs_used.insert(
-            "rinzu.compiler-binary".into(),
-            interface::compiler_digest().ok()?,
-        );
+        inputs_used.insert("rinzu.compiler-binary".into(), compiler_digest().ok()?);
         let checked_key = crate::source_receipt::fingerprint(
             manifest,
             mode,
@@ -154,7 +152,7 @@ impl EarlyCache {
         package: &ResolvedSdkPackage,
         application_root: &Path,
         inputs: &NativeCliInputs,
-        toolchain: &TargetClang,
+        toolchain: &Arc<TargetClang>,
         directory: &Path,
         snapshot: &InputSnapshot,
     ) -> Option<BuiltSourcePackage> {
@@ -185,7 +183,7 @@ impl EarlyCache {
         package: &ResolvedSdkPackage,
         application_root: &Path,
         inputs: &NativeCliInputs,
-        toolchain: &TargetClang,
+        toolchain: &Arc<TargetClang>,
         directory: &Path,
         snapshot: &InputSnapshot,
     ) -> Result<BuiltSourcePackage, &'static str> {
@@ -279,8 +277,8 @@ impl EarlyCache {
         if !self.verify_images(&restored, toolchain.target, &plan) {
             return Err("native image or signature verification failed");
         }
-        snapshot
-            .verify()
+        toolchain
+            .verify_with_inputs(&snapshot)
             .map_err(|_| "input changed during restore")?;
         let fingerprint = build_inputs
             .get(rinzu_bindgen::compilation::DIGEST_KEY)
@@ -305,6 +303,7 @@ impl EarlyCache {
             contract: restored.join("source-package.h"),
             table: restored.join("source-table.c"),
             input_snapshot: Some(snapshot),
+            toolchain: Some(toolchain.clone()),
             reference_check: Some(reference),
             owner_manifest: Some(package.manifest.clone()),
             pending_early_cache: None,

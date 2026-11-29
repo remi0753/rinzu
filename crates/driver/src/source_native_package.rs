@@ -1,5 +1,6 @@
-use crate::native_clang::TargetClang;
+use crate::native_clang::{BuildToolchain, TargetClang};
 use crate::native_contract::validate_package_with_cache_inputs;
+use crate::source_receipt::InputSnapshot;
 use rinzu_abi::target::Target;
 use rinzu_bindgen::source_package::{
     SourceInterface, generate_source_package, generate_source_package_header, sha256,
@@ -9,11 +10,12 @@ use rinzu_compiler::ast::NativeBinding;
 use rinzu_compiler::{NativeCliInputs, ResolvedSdkPackage, SourceAbiType};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 mod early_cache;
 mod interface;
+pub(crate) use crate::source_receipt::compiler_digest;
 pub(crate) use early_cache::Pending as PendingEarlySdkCache;
-pub(crate) use interface::compiler_digest;
 
 #[derive(Clone)]
 pub struct BuiltSourcePackage {
@@ -21,7 +23,8 @@ pub struct BuiltSourcePackage {
     pub descriptor: PathBuf,
     pub contract: PathBuf,
     pub table: PathBuf,
-    pub input_snapshot: Option<crate::source_receipt::InputSnapshot>,
+    pub input_snapshot: Option<InputSnapshot>,
+    pub(crate) toolchain: Option<Arc<TargetClang>>,
     pub reference_check: Option<crate::native_binding::ReferenceCheck>,
     pub owner_manifest: Option<rinzu_compiler::Manifest>,
     pub pending_early_cache: Option<PendingEarlySdkCache>,
@@ -29,26 +32,41 @@ pub struct BuiltSourcePackage {
 
 impl BuiltSourcePackage {
     pub fn verify_inputs(&self) -> Result<(), String> {
-        Self::verify_all(std::slice::from_ref(self), None)
+        Self::verify_all(std::slice::from_ref(self), None, None)
     }
 
     pub fn verify_all(
         packages: &[Self],
-        additional: Option<&crate::source_receipt::InputSnapshot>,
+        additional: Option<&InputSnapshot>,
+        link_toolchain: Option<&TargetClang>,
     ) -> Result<(), String> {
-        let toolchain = packages
-            .iter()
-            .any(|package| package.reference_check.is_some())
-            .then(TargetClang::resolve)
-            .transpose()?;
-        crate::source_receipt::InputSnapshot::verify_all(
-            additional.into_iter().chain(
-                packages
-                    .iter()
-                    .filter_map(|package| package.input_snapshot.as_ref()),
-            ),
+        let toolchain = match link_toolchain {
+            Some(toolchain) => Some(toolchain),
+            None => packages
+                .iter()
+                .find(|package| package.reference_check.is_some())
+                .map(|package| {
+                    package
+                        .toolchain
+                        .as_deref()
+                        .ok_or("missing toolchain for source package verification")
+                })
+                .transpose()?,
+        };
+        if let Some(toolchain) = toolchain {
+            toolchain.verify_selection()?;
+        }
+        InputSnapshot::verify_all(
+            additional
+                .into_iter()
+                .chain(toolchain.map(|toolchain| &toolchain.inputs))
+                .chain(
+                    packages
+                        .iter()
+                        .filter_map(|package| package.input_snapshot.as_ref()),
+                ),
         )?;
-        if let Some(toolchain) = &toolchain {
+        if let Some(toolchain) = toolchain {
             crate::native_binding::ReferenceCheck::verify_all(
                 packages
                     .iter()
@@ -88,6 +106,7 @@ pub fn build(
         inputs,
         directory,
         &BTreeMap::new(),
+        &BuildToolchain::default(),
     )
 }
 
@@ -97,6 +116,7 @@ pub fn build_with_dependencies(
     inputs: &NativeCliInputs,
     directory: &Path,
     dependency_digests: &BTreeMap<String, String>,
+    build_toolchain: &BuildToolchain,
 ) -> Result<BuiltSourcePackage, String> {
     build_with_mode(
         package,
@@ -105,6 +125,7 @@ pub fn build_with_dependencies(
         directory,
         dependency_digests,
         "Package",
+        build_toolchain,
     )
 }
 
@@ -115,6 +136,7 @@ pub fn build_with_mode(
     directory: &Path,
     dependency_digests: &BTreeMap<String, String>,
     mode: &str,
+    build_toolchain: &BuildToolchain,
 ) -> Result<BuiltSourcePackage, String> {
     let _timing = rinzu_compiler::timing::span("native.package").detail(&package.manifest.name);
     let no_cli_inputs = NativeCliInputs::default();
@@ -144,11 +166,11 @@ pub fn build_with_mode(
         .iter()
         .map(|(path, bytes)| (package.manifest.root.join(path), bytes.clone()))
         .collect();
-    let mut input_snapshot =
-        crate::source_receipt::InputSnapshot::checked(&checked, &source.module_graph)?;
+    let mut input_snapshot = InputSnapshot::checked(&checked, &source.module_graph)?;
     input_snapshot.native(&package.manifest, inputs)?;
     crate::native_binding::validate_signatures(source)?;
-    let toolchain = TargetClang::resolve()?;
+    let toolchain = build_toolchain.resolve()?;
+    input_snapshot.merge(&toolchain.inputs)?;
     let linux = toolchain.target == Target::X86_64UnknownLinuxGnu;
     let has_native = source
         .signatures
@@ -527,9 +549,8 @@ pub fn build_with_mode(
                     if let Some(check) = &reference_inputs {
                         check.verify_with_toolchain(&toolchain)?;
                     }
-                    snapshot.verify()?;
-                    toolchain.verify()?;
                     crate::native_consumption::verify(&consumption)?;
+                    toolchain.verify_with_inputs(&snapshot)?;
                     let _hit = rinzu_compiler::timing::span("native.package.completed.hit")
                         .detail(&package.manifest.name);
                     std::fs::write(directory.join("source-cache-report.json"), serde_json::to_vec(&serde_json::json!({
@@ -547,6 +568,7 @@ pub fn build_with_mode(
                         contract: header_path,
                         table: table_path,
                         input_snapshot: Some(snapshot),
+                        toolchain: Some(toolchain.clone()),
                         reference_check: reference_inputs,
                         owner_manifest: Some(package.manifest.clone()),
                         pending_early_cache: pending_early(
@@ -753,8 +775,6 @@ pub fn build_with_mode(
         &toolchain.sysroot,
         &generated.descriptor.interface.package.build_inputs,
     )?;
-    input_snapshot.verify()?;
-    toolchain.verify()?;
     crate::native_consumption::verify(&consumption)?;
     let mut sealed_files = cache_files(&generated, &wrappers, &contract.header);
     if let Some(plan) = rinzu_bindgen::native_binding::NativeBindingPlan::decode(
@@ -781,9 +801,7 @@ pub fn build_with_mode(
         &generated.descriptor.interface.package.build_inputs,
         &sealed_files,
     )?;
-    if completed_cache.is_some() || pending_cache.is_some() {
-        input_snapshot.verify()?;
-    }
+    toolchain.verify_with_inputs(&input_snapshot)?;
     // These generations only accelerate future builds. Cache save/GC errors
     // leave the verified artifacts in directory available to this build.
     if let Some((cache, key)) = completed_cache {
@@ -817,6 +835,7 @@ pub fn build_with_mode(
         contract: header_path,
         table: table_path,
         input_snapshot: Some(input_snapshot),
+        toolchain: Some(toolchain),
         reference_check: reference_inputs,
         owner_manifest: Some(package.manifest.clone()),
         pending_early_cache,

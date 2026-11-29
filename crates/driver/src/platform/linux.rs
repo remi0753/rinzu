@@ -1,6 +1,5 @@
-use crate::native_clang::TargetClang;
+use crate::native_clang::{ClangSelection, TargetClang};
 use rinzu_abi::target::Target;
-use rinzu_bindgen::source_package::sha256;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -30,13 +29,7 @@ fn query(executable: &Path, arguments: &[&str]) -> Result<String, String> {
         .map_err(|error| error.to_string())
 }
 
-fn file_digest(path: &Path) -> Result<String, String> {
-    std::fs::read(path)
-        .map(|bytes| sha256(&bytes))
-        .map_err(|error| format!("read Linux toolchain input {}: {error}", path.display()))
-}
-
-pub(crate) fn resolve_clang() -> Result<TargetClang, String> {
+pub(crate) fn select_clang() -> Result<ClangSelection, String> {
     let target = Target::X86_64UnknownLinuxGnu;
     let executable = std::env::var_os("RINZU_CLANG")
         .map(PathBuf::from)
@@ -58,9 +51,8 @@ pub(crate) fn resolve_clang() -> Result<TargetClang, String> {
     let linker_binary = linker
         .canonicalize()
         .map_err(|error| format!("resolve ELF linker: {error}"))?;
-    let mut fingerprint = BTreeMap::from([
+    let settings = BTreeMap::from([
         ("clang.identity".into(), executable.display().to_string()),
-        ("clang.binary".into(), file_digest(&executable)?),
         ("clang.version".into(), query(&executable, &["--version"])?),
         ("clang.target".into(), target.triple().into()),
         ("clang.sysroot".into(), sysroot.display().to_string()),
@@ -73,8 +65,11 @@ pub(crate) fn resolve_clang() -> Result<TargetClang, String> {
             "tool.identity:ld".into(),
             linker_binary.display().to_string(),
         ),
-        ("tool.binary:ld".into(), file_digest(&linker_binary)?),
         ("clang.linker".into(), linker_path.display().to_string()),
+    ]);
+    let mut files = BTreeMap::from([
+        ("clang.binary".into(), executable.clone()),
+        ("tool.binary:ld".into(), linker_binary),
     ]);
     let sysroot_flag = format!("--sysroot={}", sysroot.display());
     for file in [
@@ -106,16 +101,14 @@ pub(crate) fn resolve_clang() -> Result<TargetClang, String> {
         let path = path.canonicalize().map_err(|error| {
             format!("resolve Linux startup or library input `{file}`: {error}; install the target C development toolchain")
         })?;
-        fingerprint.insert(
-            format!("link:external:{}", path.display()),
-            file_digest(&path)?,
-        );
+        files.insert(format!("link:external:{}", path.display()), path);
     }
-    Ok(TargetClang {
+    Ok(ClangSelection {
         executable,
         sysroot,
-        fingerprint,
         target,
+        settings,
+        files,
     })
 }
 

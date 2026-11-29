@@ -337,10 +337,12 @@ pub fn protect_outputs(
         ));
         std::fs::create_dir(&scratch).map_err(|error| error.to_string())?;
         let _temporary = crate::verify_capture::TemporaryDirectory(scratch.clone());
+        let toolchain = crate::native_clang::TargetClang::resolve()?;
         let index = crate::native_binding::ReferenceIndex::for_cli(
             &context.metadata.root,
             &context.artifact.native_inputs,
             &scratch,
+            &toolchain,
         )?;
         protected.extend(index.link_paths);
     }

@@ -1,4 +1,5 @@
 //! Deploy checked native images without retaining source/cache search paths.
+use crate::native_clang::BuildToolchain;
 use crate::source_native_package::BuiltSourcePackage;
 use object::{Object, ObjectSection};
 use rinzu_bindgen::native_binding::NativeBindingPlan;
@@ -204,17 +205,24 @@ fn collect(
 pub fn prepare(
     packages: &[BuiltSourcePackage],
     destination: &Path,
+    toolchain: &BuildToolchain,
 ) -> Result<Vec<BuiltSourcePackage>, String> {
     std::fs::create_dir_all(destination).map_err(|error| error.to_string())?;
+    if !packages.is_empty() {
+        BuiltSourcePackage::verify_all(packages, None, None)?;
+    }
     packages
         .iter()
         .enumerate()
-        .map(|(index, package)| deploy(package, &destination.join(index.to_string())))
+        .map(|(index, package)| deploy(package, &destination.join(index.to_string()), toolchain))
         .collect()
 }
 
-fn deploy(package: &BuiltSourcePackage, destination: &Path) -> Result<BuiltSourcePackage, String> {
-    package.verify_inputs()?;
+fn deploy(
+    package: &BuiltSourcePackage,
+    destination: &Path,
+    build_toolchain: &BuildToolchain,
+) -> Result<BuiltSourcePackage, String> {
     let descriptor = validate_source_descriptor(&package.artifact.expected_wire)?;
     let Some(mut plan) = NativeBindingPlan::decode(&descriptor.interface.package.build_inputs)?
     else {
@@ -374,7 +382,7 @@ fn deploy(package: &BuiltSourcePackage, destination: &Path) -> Result<BuiltSourc
         return Err("native initializer digest cannot be rewritten unambiguously".into());
     }
     wrappers = wrappers.replace(&previous, &digest);
-    let toolchain = crate::native_clang::TargetClang::resolve()?;
+    let toolchain = build_toolchain.resolve()?;
     interface.package.build_inputs.insert("native.deployment-v1".into(), serde_json::to_string(&serde_json::json!({"schema": "rinzu.native-deployment-v1", "images": recipe, "osDependencies": os, "compile": "-dynamiclib -O2 -Wall -Wextra -Werror -Wcast-function-type-strict -Wincompatible-function-pointer-types-strict -fno-builtin -fno-lto", "toolchain": toolchain.fingerprint, "tools": tools.0})).map_err(|error| error.to_string())?);
     let mut input: serde_json::Value =
         serde_json::from_str(&interface.package.build_inputs[rinzu_bindgen::compilation::KEY])
@@ -459,14 +467,13 @@ fn deploy(package: &BuiltSourcePackage, destination: &Path) -> Result<BuiltSourc
             .args(["--force", "--sign", "-", "--timestamp=none"])
             .arg(&library),
     )?;
-    toolchain.verify()?;
     tools.verify()?;
     for (path, image) in &images {
         if sha256(&std::fs::read(path).map_err(|error| error.to_string())?) != image.bytes {
             return Err("native dependency changed before deployment publication".into());
         }
     }
-    package.verify_inputs()?;
+    BuiltSourcePackage::verify_all(std::slice::from_ref(package), None, Some(&toolchain))?;
     files.insert(
         library_name.to_string_lossy().into_owned(),
         std::fs::read(&library).map_err(|error| error.to_string())?,

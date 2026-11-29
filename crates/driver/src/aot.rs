@@ -145,6 +145,7 @@ fn build_checked_layout(
     native_build.source_packages = crate::native_deployment::prepare(
         &native_build.source_packages,
         &native_build.directory.join("deployment"),
+        &native_build.toolchain,
     )?;
     let codegen = rinzu_compiler::timing::span("aot.codegen");
     let aot = if uses_source_async {
@@ -265,7 +266,7 @@ fn build_checked_layout(
     }
 
     let runtime_resources = rinzu_compiler::standard_library::resource_root()?;
-    let link_toolchain = crate::native_clang::TargetClang::resolve()?;
+    let link_toolchain = native_build.toolchain.resolve()?;
     let runtime = compile_runtime_shim(
         &link_toolchain,
         &runtime_resources,
@@ -339,8 +340,7 @@ fn build_checked_layout(
             "clang",
         )?;
     }
-    link_toolchain.verify()?;
-    native_build.verify_inputs()?;
+    native_build.verify_after_link(&link_toolchain)?;
     let mut saved: serde_json::Value =
         serde_json::from_slice(&fs::read(&metadata).map_err(|error| error.to_string())?)
             .map_err(|error| error.to_string())?;

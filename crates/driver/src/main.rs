@@ -295,6 +295,7 @@ fn run(mut arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
                     &artifact.native_inputs,
                     &directory,
                     &dependencies.dependency_digests,
+                    &dependencies.toolchain,
                 )?;
                 dependencies.context(&package.manifest, &artifact, Some(&built))?;
                 package_commands::check_sdk_lock(

@@ -437,6 +437,7 @@ impl ReferenceIndex {
         root: &Path,
         inputs: &NativeCliInputs,
         directory: &Path,
+        toolchain: &TargetClang,
     ) -> Result<Self, String> {
         let package = ResolvedSdkPackage {
             manifest: rinzu_compiler::Manifest {
@@ -454,14 +455,7 @@ impl ReferenceIndex {
             native_imports: Vec::new(),
             source: None,
         };
-        Self::prepare(
-            &package,
-            root,
-            inputs,
-            directory,
-            &TargetClang::resolve()?,
-            false,
-        )
+        Self::prepare(&package, root, inputs, directory, toolchain, false)
     }
     fn insert(&mut self, symbol: String, definition: Definition) {
         self.definitions
@@ -1296,7 +1290,7 @@ impl ReferenceIndex {
             provider.bundled = true;
             Some(provider)
         } else {
-            self.validate_link(directory)?;
+            self.validate_link(directory, toolchain)?;
             None
         };
         let mut plan = NativeBindingPlan {
@@ -1358,9 +1352,8 @@ impl ReferenceIndex {
         Ok(())
     }
 
-    pub fn validate_link(&self, directory: &Path) -> Result<(), String> {
+    pub fn validate_link(&self, directory: &Path, toolchain: &TargetClang) -> Result<(), String> {
         self.verify_inputs()?;
-        let toolchain = TargetClang::resolve()?;
         let name = toolchain.target.shared_library_name("explicit-inputs");
         let linux = toolchain.target == Target::X86_64UnknownLinuxGnu;
         let mut command = if linux {
