@@ -21,6 +21,7 @@ pub struct TargetClang {
     pub fingerprint: BTreeMap<String, String>,
     pub(crate) target: Target,
     pub(crate) inputs: InputSnapshot,
+    pub(crate) linux_link_files: BTreeMap<String, PathBuf>,
 }
 
 #[derive(Clone)]
@@ -30,6 +31,7 @@ pub(crate) struct ClangSelection {
     pub target: Target,
     pub settings: BTreeMap<String, String>,
     pub files: BTreeMap<String, PathBuf>,
+    pub linux_link_files: BTreeMap<String, PathBuf>,
 }
 
 fn select() -> Result<ClangSelection, String> {
@@ -77,6 +79,7 @@ impl TargetClang {
             target: selection.target,
             fingerprint,
             inputs,
+            linux_link_files: selection.linux_link_files,
         })
     }
 
@@ -97,6 +100,7 @@ impl TargetClang {
         if selection.executable != self.executable
             || selection.sysroot != self.sysroot
             || selection.target != self.target
+            || selection.linux_link_files != self.linux_link_files
         {
             return Err(changed().into());
         }
@@ -166,6 +170,7 @@ mod tests {
             target: Target::Aarch64AppleDarwin,
             settings: BTreeMap::from([("clang.target".into(), "arm64-apple-macos11".into())]),
             files: BTreeMap::from([("clang.binary".into(), executable.clone())]),
+            linux_link_files: BTreeMap::new(),
         };
         let toolchain = TargetClang::capture(selection.clone()).unwrap();
         let mut build_inputs = InputSnapshot::default();

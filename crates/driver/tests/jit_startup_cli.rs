@@ -770,7 +770,7 @@ async fn main() {
 
     let inserted = run(false);
     success(&inserted, b"45\n");
-    assert!(hit(&inserted, "compile async runtime source"));
+    precompiled_runtime(&inserted);
     assert!(phase(&inserted, "jit.frontend.cache.hit"));
     assert!(phase(&inserted, "jit.managed.cache.hit"));
     assert!(!phase(&inserted, "jit.managed.lower"));

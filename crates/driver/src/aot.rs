@@ -10,6 +10,7 @@ use rinzu_codegen::{
 use serde_json::json;
 
 mod equivalence;
+mod link;
 pub(crate) mod native_quality;
 pub(crate) mod runtime_archive;
 
@@ -77,6 +78,7 @@ fn build_checked_layout(
                 context.target
             )
         })?;
+    let link_driver = link::Driver::configured()?;
     let uses_source_async = rinzu_codegen::uses_async_runtime(&artifact.ir, target);
     if !target.supports_supplant()
         && artifact
@@ -251,24 +253,36 @@ fn build_checked_layout(
     }
 
     let link_toolchain = native_build.toolchain.resolve()?;
-    let mut linker = link_toolchain.executable_command();
-    linker.arg(&object);
-    linker.arg(&archive).arg(match target {
-        Target::Aarch64AppleDarwin => "-Wl,-dead_strip",
-        Target::X86_64UnknownLinuxGnu => "-Wl,--gc-sections",
-    });
-    for artifact in &native_build.artifacts {
-        linker.arg(&artifact.library);
-    }
-    // CLI native inputs have already been linked into their verified provider.
-    // Linking them into the executable again lets dyld coalesce a weak symbol
-    // to a second copy outside the binding plan's selected image.
-    if uses_source_async {
-        linker.arg("-pthread");
-    }
-    if supplant {
-        linker.args(["-framework", "CoreFoundation"]);
-    }
+    let mut plan = {
+        let _timing = rinzu_compiler::timing::span("aot.link.plan");
+        link::Plan::new(
+            link_driver,
+            &link_toolchain,
+            link::Inputs {
+                object: &object,
+                runtime: &archive,
+                legacy: &native_build.artifacts,
+                async_runtime: uses_source_async,
+                supplant,
+                native_verification: !aot.native_call_plans.is_empty()
+                    || !native_imports.is_empty()
+                    || !file_read_keys.is_empty(),
+            },
+            &executable,
+        )
+        .map_err(|error| {
+            crate::cli_diagnostics::stage_failure(
+                Some(&executable),
+                "AOT link planning",
+                None,
+                &error,
+            )
+        })?
+    };
+    native_build
+        .input_snapshot
+        .get_or_insert_with(Default::default)
+        .merge(&plan.system_inputs)?;
     if uses_source_async && (source_file_read(artifact) || !file_read_keys.is_empty()) {
         let data = manifest.root.join("data");
         let destination = with_suffix(&executable, ".resources").join("data");
@@ -280,27 +294,7 @@ fn build_checked_layout(
                 .map_err(|error| format!("create AOT resource directory: {error}"))?;
         }
     }
-    if !native_build.artifacts.is_empty() {
-        linker.arg("-Wl,-rpath,@executable_path");
-    }
-    if target == Target::X86_64UnknownLinuxGnu {
-        crate::platform::linux::link_runtime_libraries(&mut linker);
-        if !aot.native_call_plans.is_empty()
-            || !native_imports.is_empty()
-            || !file_read_keys.is_empty()
-        {
-            linker.args(["-lcrypto", "-ldl"]);
-        }
-    }
-    {
-        let _timing = rinzu_compiler::timing::span("aot.link");
-        crate::cli_diagnostics::tool_output(
-            linker.arg("-o").arg(&executable).output(),
-            Some(&executable),
-            "AOT linking",
-            "clang",
-        )?;
-    }
+    plan.execute(&executable)?;
     native_build.verify_after_link(&link_toolchain)?;
     runtime_archive::verify(&archive)?;
     match fs::remove_file(&shim) {
@@ -317,6 +311,7 @@ fn build_checked_layout(
         serde_json::from_slice(&fs::read(&metadata).map_err(|error| error.to_string())?)
             .map_err(|error| error.to_string())?;
     saved["aotToolchain"] = json!(link_toolchain.fingerprint);
+    saved["aotLinkPlan"] = plan.receipt();
     saved["aotRuntime"] = runtime_archive::receipt(target);
     saved["nativeDeployments"] = json!(native_build.source_packages.iter().map(|package| {
         let descriptor = rinzu_bindgen::source_package::validate_source_descriptor(&package.artifact.expected_wire)?;

@@ -85,7 +85,8 @@ static inline void *counted_calloc(size_t n, size_t size) {
     // The private constructor entry reuses the production hash function.
     // Count calls at that entry independently from index relocation.
     let hash_probe = r#"
-#include "rinzu/managed_composite.h"
+#define RINZU_RUNTIME_IMPLEMENTATION
+#include "runtime.h"
 static inline int counted_hash(rinzu_managed_data_t *data, size_t type,
                                rinzu_managed_slot_t slot, uint64_t *hash) {
   if (measuring) hashes++;
@@ -108,6 +109,8 @@ static inline int counted_hash(rinzu_managed_data_t *data, size_t type,
             "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread", "-I",
         ])
         .arg(manifest.join("../../include"))
+        .arg("-iquote")
+        .arg(manifest.join("src/aot"))
         .arg(root.join("probe.c"))
         .arg(root.join("fixture.o"))
         .arg(manifest.join("../runtime/src/standalone_interrupt.c"))

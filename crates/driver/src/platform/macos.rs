@@ -127,6 +127,7 @@ pub(crate) fn select_clang() -> Result<ClangSelection, String> {
         target: Target::Aarch64AppleDarwin,
         settings,
         files,
+        linux_link_files: BTreeMap::new(),
     })
 }
 

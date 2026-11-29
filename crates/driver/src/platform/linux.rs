@@ -72,6 +72,7 @@ pub(crate) fn select_clang() -> Result<ClangSelection, String> {
         ("tool.binary:ld".into(), linker_binary),
     ]);
     let sysroot_flag = format!("--sysroot={}", sysroot.display());
+    let mut linux_link_files = BTreeMap::new();
     for file in [
         "Scrt1.o",
         "crti.o",
@@ -101,7 +102,8 @@ pub(crate) fn select_clang() -> Result<ClangSelection, String> {
         let path = path.canonicalize().map_err(|error| {
             format!("resolve Linux startup or library input `{file}`: {error}; install the target C development toolchain")
         })?;
-        files.insert(format!("link:external:{}", path.display()), path);
+        files.insert(format!("link:external:{}", path.display()), path.clone());
+        linux_link_files.insert(file.to_owned(), path);
     }
     Ok(ClangSelection {
         executable,
@@ -109,6 +111,7 @@ pub(crate) fn select_clang() -> Result<ClangSelection, String> {
         target,
         settings,
         files,
+        linux_link_files,
     })
 }
 
@@ -162,6 +165,10 @@ pub(crate) fn configure_shared(toolchain: &TargetClang, command: &mut Command, s
         ]);
 }
 
-pub(crate) fn link_runtime_libraries(command: &mut Command) {
-    command.arg("-lm");
+pub(crate) fn aot_file<'a>(toolchain: &'a TargetClang, name: &str) -> Result<&'a Path, String> {
+    toolchain
+        .linux_link_files
+        .get(name)
+        .map(PathBuf::as_path)
+        .ok_or_else(|| format!("no configured GNU/Linux link input `{name}`"))
 }

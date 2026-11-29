@@ -28,13 +28,17 @@ impl Fixture {
         }
     }
     fn cli(&self, args: &[&std::ffi::OsStr]) -> Output {
-        platform::bounded_tool(
-            Command::new(frozen_cli::path())
-                .args(args)
-                .current_dir(&self.0)
-                .env("RINZU_CACHE_DIR", self.0.join("cache"))
-                .env("RINZU_COMPILE_TIMINGS", "1"),
-        )
+        platform::bounded_tool(&mut self.command(args))
+    }
+
+    fn command(&self, args: &[&std::ffi::OsStr]) -> Command {
+        let mut command = Command::new(frozen_cli::path());
+        command
+            .args(args)
+            .current_dir(&self.0)
+            .env("RINZU_CACHE_DIR", self.0.join("cache"))
+            .env("RINZU_COMPILE_TIMINGS", "1");
+        command
     }
 }
 impl Drop for Fixture {
@@ -81,22 +85,26 @@ fn bundle_reuses_checked_inputs_and_the_static_runtime_after_source_changes() {
         )
         .unwrap();
     };
-    let bundle = |name| {
+    let bundle = |name, linker| {
         let output = f.0.join(name);
-        let build = f.cli(&[
-            "bundle".as_ref(),
-            package.as_os_str(),
-            "--output".as_ref(),
-            output.as_os_str(),
-        ]);
+        let build = platform::bounded_tool(
+            f.command(&[
+                "bundle".as_ref(),
+                package.as_os_str(),
+                "--output".as_ref(),
+                output.as_os_str(),
+            ])
+            .env("RINZU_AOT_LINKER", linker),
+        );
         assert!(build.status.success(), "{build:?}");
+        assert!(timed(&build, "aot.link", Some(linker)));
         platform::success(&f.cli(&["bundle-verify".as_ref(), output.as_os_str()]));
         (output, build)
     };
 
     write_source("before");
     platform::success(&f.cli(&["check".as_ref(), package.as_os_str()]));
-    let (_, first) = bundle("First.app");
+    let (_, first) = bundle("First.app", "clang");
     assert!(timed(&first, "jit.frontend.cache.hit", None));
     let archive_dir = f.0.join("cache/aot-runtime/aarch64-apple-darwin");
     let archive = fs::read_dir(&archive_dir)
@@ -108,11 +116,17 @@ fn bundle_reuses_checked_inputs_and_the_static_runtime_after_source_changes() {
         .join("librinzu_aot.a");
     let original = fs::read(&archive).unwrap();
     let modified = fs::metadata(&archive).unwrap().modified().unwrap();
-    let (_, second) = bundle("Second.app");
+    let (direct_app, second) = bundle("Second.app", "direct");
     assert!(timed(&second, "jit.frontend.cache.hit", None));
+    let moved = f.0.join("Moved.app");
+    fs::rename(direct_app, &moved).unwrap();
+    platform::success(&f.cli(&["bundle-verify".as_ref(), moved.as_os_str()]));
+    let run = platform::bounded(&mut Command::new(moved.join("Contents/MacOS/cache_app")));
+    platform::success(&run);
+    assert_eq!(run.stdout, b"before\n");
 
     write_source("after");
-    let (changed, third) = bundle("Changed.app");
+    let (changed, third) = bundle("Changed.app", "clang");
     assert!(timed(&third, "jit.frontend.cache.miss", None));
     for build in [&first, &second, &third] {
         assert!(timed(build, "aot.runtime_archive", None));

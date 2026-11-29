@@ -14,6 +14,8 @@ xcode-select --install
 
 On x86_64 Linux, install Clang, an ELF linker, and the development files for glibc, GCC, and OpenSSL. The AOT and compiled JIT runtimes use OpenSSL to verify native SDKs. On Debian 13, install `libssl-dev`, `libacl1-dev`, `libcurl4-openssl-dev`, `libsqlite3-dev`, and `libsdl2-dev` to build all available standard and official SDKs. Keep their corresponding runtime libraries available when launching the generated applications.
 
+Rinzu uses Clang as the default AOT link driver. Set `RINZU_AOT_LINKER=direct` to invoke the system linker directly for `rinzu build` and `rinzu bundle`. The build metadata records the link command in `aotLinkPlan`.
+
 Use rustup to install Rust. The repository's `rust-toolchain.toml` selects the required toolchain and components.
 
 ```sh

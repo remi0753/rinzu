@@ -66,6 +66,54 @@ fn build(program: &Path, cache: &Path, source: &Path, output: &Path) -> Output {
 }
 
 #[test]
+fn clang_and_direct_link_the_same_object_and_runtime() {
+    let scratch = scratch::Scratch::new("rinzu-link-plan");
+    let root = scratch.path();
+    let entry = root.join("main.rinzu");
+    let cache = root.join("cache");
+    let binary = root.join("app");
+    fs::write(&entry, MANAGED).unwrap();
+    let mut reference = None;
+    for driver in ["clang", "direct"] {
+        success(
+            cli(frozen_cli::path(), &cache)
+                .env("RINZU_AOT_LINKER", driver)
+                .arg("build")
+                .arg(&entry)
+                .arg("--output")
+                .arg(&binary)
+                .output()
+                .unwrap(),
+        );
+        let object = fs::read(binary.with_extension("o")).unwrap();
+        let metadata: serde_json::Value =
+            serde_json::from_slice(&fs::read(binary.with_extension("metadata.json")).unwrap())
+                .unwrap();
+        let plan = &metadata["aotLinkPlan"];
+        assert_eq!(plan["driver"], driver);
+        assert!(plan["arguments"].as_array().unwrap().iter().any(|arg| {
+            arg.as_str()
+                .is_some_and(|arg| arg.ends_with("/librinzu_aot.a"))
+        }));
+        let relocated = root.join(format!("{driver}-relocated"));
+        fs::rename(&binary, &relocated).unwrap();
+        let run = success(
+            Command::new(relocated)
+                .env("RINZU_GC_STRESS", "1")
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(run.stdout, b"Label(text: \"second\", values: [1, 2, 3])\n");
+        let input = (object, metadata["aotRuntime"].clone());
+        if let Some(reference) = &reference {
+            assert_eq!(&input, reference);
+        } else {
+            reference = Some(input);
+        }
+    }
+}
+
+#[test]
 fn two_apps_use_the_same_verified_runtime_from_a_toolchain_bundle() {
     let scratch = scratch::Scratch::new("rinzu-static-runtime");
     let root = scratch.path();
