@@ -7,29 +7,34 @@
 
 static int rinzu_aot_async_run(int argc, char **argv, int64_t (*entry)(void *), const char *label,
                                uint64_t file, uint32_t start, uint32_t end) {
-#ifndef RINZU_JIT_FUNCTION_COUNT
+#ifndef RINZU_PRECOMPILED_JIT
   rinzu_standalone_interrupt_normalize();
 #endif
   RINZU_AOT_RESOURCE_STARTUP();
-  rinzu_aot_source_native_startup();
+  rinzu_aot_start_native();
   rinzu_report_begin();
   RinzuContext context = {0};
   RinzuAsyncState async = {0};
   context.data.program_argc = argc;
   context.data.program_argv = argv;
   rinzu_async_init(&async.runtime);
+#ifdef RINZU_AOT_TEST_TASK_LIMIT
+  async.runtime.main_task_limit = RINZU_AOT_TEST_TASK_LIMIT;
+#endif
   async.executable = argv[0];
   context.async = &async;
   async.root = &context;
   async.runtime.admission_hook = rinzu_aot_async_admission;
   async.runtime.admission_context = &async;
+#ifdef RINZU_PRECOMPILED_JIT
+  async.runtime.record_evidence = rinzu_jit_options->record_evidence;
+#else
   async.runtime.record_evidence = getenv("RINZU_TRANSPORT_EVIDENCE") != NULL;
+#endif
 #ifdef RINZU_AOT_HAS_SUPPLANT
   rinzu_aot_supplant_init(&async);
 #endif
-#ifdef RINZU_AOT_STATIC_RUNTIME
   context.explicit_shutdown = &async.explicit_shutdown;
-#endif
   context.domain_polls = &async.polls;
   rinzu_continuation_init_root(&async.root_continuation);
   context.shared_data = &context.data;
@@ -41,9 +46,9 @@ static int rinzu_aot_async_run(int argc, char **argv, int64_t (*entry)(void *), 
   context.data.future_due = rinzu_aot_future_due;
   rinzu_child_init(&async.children);
   async.runtime.scope = &async.children;
-#ifdef RINZU_JIT_FUNCTION_COUNT
-  context.cancel_after = rinzu_jit_cancel_after;
-  context.shutdown_after = rinzu_jit_shutdown_after;
+#ifdef RINZU_PRECOMPILED_JIT
+  context.cancel_after = rinzu_jit_options->cancel_after;
+  context.shutdown_after = rinzu_jit_options->shutdown_after;
 #else
   const char *cancel = getenv("RINZU_CANCEL_AFTER_POLLS");
   if (cancel)

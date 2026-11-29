@@ -1,6 +1,9 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
+#[path = "support/source_platform.rs"]
+#[allow(dead_code)]
+mod platform;
 use std::path::Path;
 use std::process::{Command, Output};
 #[path = "fixtures/native_thread_sdk/setup.rs"]
@@ -47,27 +50,9 @@ fn baseline(output: &Output, calls: usize, callbacks: usize) {
 }
 
 fn sanitizer(app: &Path, name: &str) -> std::path::PathBuf {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let path = app.join("build").join(name);
     success(
-        &Command::new("clang")
-            .args([
-                "-std=c11",
-                "-O1",
-                "-g",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pthread",
-                "-fsanitize=address,undefined",
-                "-fno-omit-frame-pointer",
-            ])
-            .arg(app.join("build/thread_app.o"))
-            .arg(app.join("build/thread_app.runtime.c"))
-            .arg(manifest.join("../runtime/src/callback_entry.c"))
-            .arg(manifest.join("../runtime/src/callback_template.S"))
-            .arg("-I")
-            .arg(manifest.join("../../include"))
+        &platform::sanitizer_command(&app.join("build/thread_app"))
             .arg("-o")
             .arg(&path)
             .output()

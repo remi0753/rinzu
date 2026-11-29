@@ -5,6 +5,6 @@ RINZU_PROGRAM_API rinzu_owner_transition_t *rinzu_context_transitions(RinzuConte
   rinzu_owner_transition_init(owner);
   return owner;
 }
-static size_t rinzu_context_native_roots(RinzuContext *context) {
+RINZU_PROGRAM_API size_t rinzu_context_native_roots(RinzuContext *context) {
   return rinzu_managed_native_root_count(rinzu_context_data(context), &context->roots);
 }

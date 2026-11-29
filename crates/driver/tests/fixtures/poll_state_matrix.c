@@ -19,9 +19,6 @@ typedef struct {
   Events events;
 } Pending;
 typedef struct {
-  int explicit_shutdown;
-} Async;
-typedef struct {
   _Atomic int cancel_requested;
 } Worker;
 typedef struct {
@@ -30,7 +27,7 @@ typedef struct {
   unsigned callback_depth;
   Pending pending;
   Source source;
-  Async *async;
+  const int *explicit_shutdown;
   Worker *worker;
 } RinzuContext;
 static uint64_t atomic_reads;
@@ -99,7 +96,7 @@ int main(int argc, char **argv) {
     for (unsigned pi = 0; pi < 5; ++pi)
       for (unsigned ci = 0; ci < 5; ++ci)
         for (unsigned si = 0; si < 5; ++si) {
-          Async a = {.explicit_shutdown = !!(flags & 512)};
+          int shutdown = !!(flags & 512);
           Worker w;
           atomic_init(&w.cancel_requested, !!(flags & 128));
           RinzuContext c;
@@ -114,7 +111,7 @@ int main(int argc, char **argv) {
           c.callback_depth = (flags & 16) ? 2 : 0;
           c.pending.current.primary = (flags & 32) ? 9 : 0;
           c.worker = (flags & 64) ? &w : NULL;
-          c.async = (flags & 256) ? &a : NULL;
+          c.explicit_shutdown = (flags & 256) ? &shutdown : NULL;
           c.source = (Source){31, 57, 79, 1};
           RinzuContext old = c, live = c;
           uint64_t op = starts[pi], lp = starts[pi];

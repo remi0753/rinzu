@@ -51,16 +51,28 @@ fn prepared_wide_and_generic_records_keep_callback_worker_and_snapshot_contracts
         std::fs::write(root.join(name), text).unwrap();
     }
     let app = root.join("app");
+    let entry = app.join("src/main.rinzu");
+    std::fs::write(
+        &entry,
+        "import prepared; fn main() { if prepared.exercise() != 42 { panic(\"wrong\"); } }",
+    )
+    .unwrap();
     success(&cli(&app, "build"));
-    let runtime = std::fs::read_to_string(app.join("build/prepared_record_app.runtime.c")).unwrap();
-    assert!(runtime.contains("rinzu_native_receive_record_prepared(\n"));
-    assert!(runtime.contains("data->schema != &rinzu_program_schema"));
-    assert_eq!(
-        runtime
-            .matches("static inline int rinzu_native_receive_record_")
-            .count(),
-        1
+    let binary = app.join("build/prepared_record_app");
+    assert!(!binary.with_extension("runtime.c").exists());
+    success(
+        &Command::new(&binary)
+            .env("RINZU_GC_STRESS", "1")
+            .output()
+            .unwrap(),
     );
+    std::fs::write(
+        &entry,
+        include_str!("fixtures/prepared_record_sdk/main.rinzu"),
+    )
+    .unwrap();
+    success(&cli(&app, "build"));
+    assert!(!app.join("build/prepared_record_app.runtime.c").exists());
     for stress in ["0", "1"] {
         let output = Command::new(app.join("build/prepared_record_app"))
             .env("RINZU_GC_STRESS", stress)

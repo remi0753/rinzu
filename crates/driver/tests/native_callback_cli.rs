@@ -7,6 +7,9 @@ mod faults;
 mod fixture;
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
+#[path = "support/source_platform.rs"]
+#[allow(dead_code)]
+mod platform;
 
 fn cli(app: &Path, command: &str) -> Output {
     Command::new(frozen_cli::path())
@@ -153,8 +156,8 @@ fn generic_callback_sdk_rejects_token_misuse_closed_entries_and_copy_faults_befo
         success(&cli(&app, "build"));
         let aot = app.join("build/callback_app");
         let sanitizer = root.join(format!("{name}-sanitized"));
-        let native = Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src");
-        let linked = Command::new("clang")
+        let mut compiler = Command::new("clang");
+        compiler
             .args([
                 "-std=c11",
                 "-O1",
@@ -163,16 +166,9 @@ fn generic_callback_sdk_rejects_token_misuse_closed_entries_and_copy_faults_befo
                 "-fno-omit-frame-pointer",
                 "-pthread",
             ])
-            .arg(aot.with_file_name("callback_app.o"))
-            .arg(aot.with_file_name("callback_app.runtime.c"))
-            .arg(native.join("callback_entry.c"))
-            .arg(native.join("callback_template.S"))
-            .arg("-I")
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include"))
-            .arg("-o")
-            .arg(&sanitizer)
-            .output()
-            .unwrap();
+            .arg(aot.with_extension("o"));
+        platform::link_aot_runtime(&mut compiler, &aot);
+        let linked = compiler.arg("-o").arg(&sanitizer).output().unwrap();
         success(&linked);
         // Startup's bundle reference is executable-relative.
         let bundle = root.join("callback_app.source-packages");

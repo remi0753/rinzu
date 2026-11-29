@@ -1,6 +1,10 @@
-/* Appended to the production generated runtime. Waits/yields/resumes use its
-   actual private continuation functions, with native-only task dependencies. */
+/* Exercise private continuations with native-only task dependencies. */
 #include <assert.h>
+#define RINZU_AOT_NO_SUPPLANT 1
+#define main rinzu_linked_example_main
+#include "../../src/aot/runtime.c"
+#include "../../src/aot/async_runtime.c"
+#undef main
 static rinzu_async_future_t *model_wanted[3];
 static pthread_mutex_t model_gate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t model_changed = PTHREAD_COND_INITIALIZER;

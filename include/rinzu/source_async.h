@@ -149,7 +149,7 @@ struct rinzu_async_future {
   rinzu_native_completion_t *native_completion;
   int native_notified;
   rinzu_async_future_t *completion_next;
-#ifdef RINZU_AOT_STATIC_RUNTIME
+#ifdef RINZU_DESCRIPTOR_RUNTIME
   /* Immutable linked descriptor, set before the Worker can be admitted. */
   const struct rinzu_aot_async_call *aot_worker;
 #endif

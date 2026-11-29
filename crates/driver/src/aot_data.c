@@ -64,7 +64,7 @@ static int64_t rinzu_data_failure(RinzuContext *context, int64_t code, const cha
   rinzu_aot_throw_error(context, error);
   return 0;
 }
-static int64_t rinzu_aot_record_busy(RinzuContext *context) {
+RINZU_PROGRAM_API int64_t rinzu_aot_record_busy(RinzuContext *context) {
   return rinzu_data_failure(context, 4, "native record is already in use", "");
 }
 static int64_t rinzu_text_operation(RinzuContext *context, rinzu_managed_data_t *data,

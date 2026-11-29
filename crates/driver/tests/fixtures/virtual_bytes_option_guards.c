@@ -1,5 +1,8 @@
-/* Included after the static runtime, with its main renamed. */
 #include <assert.h>
+#include "virtual_bytes_option_alloc.h"
+#define main c06_runtime_main
+#include "../../src/aot/runtime.c"
+#undef main
 typedef struct {
   RinzuContext *context;
   size_t option;

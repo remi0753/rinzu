@@ -6,7 +6,6 @@ use anyhow::{Context, Result, ensure};
 use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, UserFuncName, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage};
-use cranelift_object::ObjectModule;
 use rinzu_compiler::{DataOperation, IrModule};
 use rinzu_runtime::data::display::DisplayType;
 use rinzu_runtime::value::ValueType;
@@ -47,6 +46,12 @@ impl Record for u64 {
     }
 }
 
+impl<const N: usize> Record for [u8; N] {
+    fn write(&self, output: &mut Records, offset: usize) {
+        output.bytes[offset..offset + N].copy_from_slice(self);
+    }
+}
+
 impl Record for DataAddress {
     fn write(&self, output: &mut Records, offset: usize) {
         if let Some(id) = self.0 {
@@ -84,8 +89,10 @@ macro_rules! c_records {
     )*};
 }
 
+mod native;
+
 c_records! {
-    struct App(136) {
+    struct App(176) {
         size: u32,
         abi: u32,
         functions: DataAddress,
@@ -104,6 +111,11 @@ c_records! {
         async_calls: DataAddress,
         async_runtime: DataAddress,
         start: CodeAddress,
+        native: DataAddress,
+        native_api: DataAddress,
+        supplant: DataAddress,
+        file_read: CodeAddress,
+        timer: CodeAddress,
     }
     struct Function(32) {
         address: CodeAddress,
@@ -214,12 +226,12 @@ enum DisplayKind {
     Error,
 }
 
-struct Emitter<'a> {
-    module: &'a mut ObjectModule,
+struct Emitter<'a, M> {
+    module: &'a mut M,
     strings: HashMap<String, DataAddress>,
 }
 
-impl Emitter<'_> {
+impl<M: Module> Emitter<'_, M> {
     fn import_code(
         &mut self,
         name: &str,
@@ -467,19 +479,40 @@ impl Emitter<'_> {
     }
 }
 
-pub(super) fn emit(
-    module: &mut ObjectModule,
+pub(super) fn emit<M: Module>(
+    module: &mut M,
     ir: &IrModule,
     schema: &DataSchema,
     code: &HashMap<String, FunctionInfo>,
     metadata: &BaselineAotObject,
     source_async: bool,
+    native: Option<&crate::aot_native::NativeAot>,
+    native_stubs: &std::collections::BTreeMap<String, FuncId>,
     compile: &mut CompileEvidence,
-) -> Result<()> {
+) -> Result<DataId> {
     let mut emitter = Emitter {
         module,
         strings: HashMap::new(),
     };
+    let uses_file_read = native.is_some_and(|native| !native.file_read_keys.is_empty())
+        || uses_async_service(ir, rinzu_compiler::RuntimeFunction::ReadResourceSize);
+    let uses_timer = uses_async_service(ir, rinzu_compiler::RuntimeFunction::Sleep);
+    let supplant =
+        if native.is_some_and(|native| native.calls.iter().any(|call| call.supplant.is_some())) {
+            ensure!(source_async, "supplant requires the async runtime");
+            DataAddress(Some(emitter.module.declare_data(
+                "rinzu_aot_supplant_api",
+                Linkage::Import,
+                false,
+                false,
+            )?))
+        } else {
+            DataAddress::default()
+        };
+    let (native, native_api) = native
+        .map(|native| emitter.native(native, code, native_stubs, compile))
+        .transpose()?
+        .unwrap_or_default();
     let catalog = crate::error_sources::catalog(ir);
     let mut sources = Vec::new();
     for (file, positions) in &catalog.positions {
@@ -579,6 +612,15 @@ pub(super) fn emit(
         &[types::I32, pointer, pointer],
         types::I32,
     )?;
+    let mut service = |used, name| {
+        if source_async && used {
+            emitter.import_code(name, &[pointer, types::I64], types::I64)
+        } else {
+            Ok(CodeAddress::default())
+        }
+    };
+    let file_read = service(uses_file_read, "rinzu_baseline_async_file")?;
+    let timer = service(uses_timer, "rinzu_baseline_async_timer")?;
     let app = App {
         size: size_of::<App>() as u32,
         abi: crate::AOT_APP_ABI_VERSION,
@@ -598,16 +640,37 @@ pub(super) fn emit(
         async_calls,
         async_runtime,
         start,
+        native,
+        native_api,
+        supplant,
+        file_read,
+        timer,
     };
     let symbol = format!("rinzu_app_v{}", crate::AOT_APP_ABI_VERSION);
     let id = emitter
         .module
         .declare_data(&symbol, Linkage::Export, false, false)?;
-    emitter.define(id, &[app])
+    emitter.define(id, &[app])?;
+    Ok(id)
 }
 
-fn emit_adapter(
-    module: &mut ObjectModule,
+fn uses_async_service(ir: &IrModule, service: rinzu_compiler::RuntimeFunction) -> bool {
+    ir.functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .any(|block| {
+            block.operations.iter().any(|operation| {
+                matches!(
+                    &operation.kind,
+                    rinzu_compiler::OperationKind::SourceNativeCall { signature, .. }
+                        if signature.binding == rinzu_compiler::ast::NativeBinding::Runtime(service)
+                )
+            })
+        })
+}
+
+fn emit_adapter<M: Module>(
+    module: &mut M,
     callee: &FunctionInfo,
     evidence: &mut CompileEvidence,
 ) -> Result<FuncId> {

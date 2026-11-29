@@ -79,7 +79,7 @@ static void record_test_entry(void) {{
 }
 
 fn instrumented(app: &Path, sanitized: bool) -> PathBuf {
-    let mut runtime = std::fs::read_to_string(app.join("build/record_app.runtime.c")).unwrap();
+    let mut runtime = platform::native_probe_source(&app.join("build/record_app"));
     for (variable, call) in [
         (
             "RINZU_TEST_PREPARE_BUDGET",
@@ -145,6 +145,7 @@ static int rinzu_test_aligned(void **pointer,size_t alignment,size_t size) {{
         .arg(manifest.join("../runtime/src/callback_template.S"))
         .arg("-I")
         .arg(manifest.join("../../include"));
+    platform::link_static_native_probe(&mut clang);
     if sanitized {
         clang.args(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]);
     }

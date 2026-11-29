@@ -91,10 +91,6 @@ pub struct AotDataType {
 pub struct BaselineAotObject {
     pub target: Target,
     pub object: Vec<u8>,
-    /// Whole synchronous functions compiled with the generated C runtime.
-    pub c_function_source: String,
-    pub c_functions: Vec<String>,
-    pub c_fallbacks: BTreeMap<String, String>,
     pub entry_index: usize,
     pub entry_symbol: String,
     pub functions: Vec<AotFunctionMetadata>,
@@ -134,6 +130,7 @@ pub struct CompiledAsyncJit {
     pub(crate) module: Option<cranelift_jit::JITModule>,
     pub(crate) audit: std::sync::Arc<crate::jit_memory::JitMemoryAudit>,
     pub symbols: BTreeMap<String, usize>,
+    pub application: Option<usize>,
     pub compile: CompileEvidence,
     pub executable_mappings: usize,
     pub executable_bytes: usize,
@@ -401,6 +398,7 @@ pub fn emit_baseline_aot_object_for_target(
         entry,
         native_imports,
         clif::AotMode::Baseline,
+        None,
     )
 }
 
@@ -414,13 +412,29 @@ pub fn emit_sync_aot_object_for_target(
         !uses_async_runtime(module, target) && module.source_native_signatures.is_empty(),
         "static AOT runtime requires pure synchronous Rinzu"
     );
+    emit_static_sync_aot_object_for_target(target, module, entry, &HashMap::new(), |_| Ok(None))
+}
+
+/// Emit synchronous AOT code with optional native call and deployment tables.
+pub fn emit_static_sync_aot_object_for_target(
+    target: Target,
+    module: &IrModule,
+    entry: &str,
+    native_imports: &HashMap<String, u64>,
+    plan: impl Fn(&BaselineAotObject) -> Result<Option<crate::aot_native::NativeAot>, String>,
+) -> Result<BaselineAotObject> {
+    ensure!(
+        !uses_async_runtime(module, target),
+        "static synchronous AOT cannot use async runtime operations"
+    );
     crate::ensure_scalar_backend(module, true)?;
     clif::emit_aot(
         target,
         module,
         entry,
-        &HashMap::new(),
+        native_imports,
         clif::AotMode::SyncDescriptor,
+        Some(&plan),
     )
 }
 
@@ -434,13 +448,27 @@ pub fn emit_static_async_aot_object_for_target(
         uses_async_runtime(module, target) && module.source_native_signatures.is_empty(),
         "static async AOT requires pure Rinzu with async runtime operations"
     );
+    emit_static_async_native_aot_object_for_target(target, module, entry, &HashMap::new(), |_| {
+        Ok(None)
+    })
+}
+
+/// Emit async AOT code with optional native call and deployment tables.
+pub fn emit_static_async_native_aot_object_for_target(
+    target: Target,
+    module: &IrModule,
+    entry: &str,
+    native_imports: &HashMap<String, u64>,
+    plan: impl Fn(&BaselineAotObject) -> Result<Option<crate::aot_native::NativeAot>, String>,
+) -> Result<BaselineAotObject> {
     crate::ensure_source_async_backend(module)?;
     clif::emit_aot(
         target,
         module,
         entry,
-        &HashMap::new(),
+        native_imports,
         clif::AotMode::AsyncDescriptor,
+        Some(&plan),
     )
 }
 
@@ -469,43 +497,8 @@ pub fn uses_async_runtime(module: &IrModule, target: Target) -> bool {
         })
 }
 
-/// Emit real source async calls with private Future records and typed Worker
-/// transport. The linked runtime owns pending completion and Origin adoption.
-pub fn emit_source_async_aot_object(
-    module: &IrModule,
-    entry: &str,
-    native_imports: &HashMap<String, u64>,
-) -> Result<BaselineAotObject> {
-    let target = Target::host().ok_or_else(|| anyhow!("unsupported async AOT host"))?;
-    emit_source_async_aot_object_for_target(target, module, entry, native_imports)
-}
-
-pub fn emit_source_async_aot_object_for_target(
-    target: Target,
-    module: &IrModule,
-    entry: &str,
-    native_imports: &HashMap<String, u64>,
-) -> Result<BaselineAotObject> {
-    crate::ensure_source_async_backend(module)?;
-    ensure!(
-        target.supports_supplant()
-            || !module
-                .source_native_signatures
-                .iter()
-                .any(|signature| signature.is_supplant),
-        "native supplant is unavailable for {}",
-        target.triple()
-    );
-    clif::emit_aot(target, module, entry, native_imports, clif::AotMode::Async)
-}
-
-/// Build the runtime tables for the C-JIT. Object bytes, C definitions and
-/// code-emission evidence are empty; JIT compilation supplies the actual code.
-pub fn emit_source_async_aot_plans(
-    module: &IrModule,
-    entry: &str,
-    _native_imports: &HashMap<String, u64>,
-) -> Result<BaselineAotObject> {
+/// Gather checked entry, type and native metadata for a descriptor-based JIT.
+pub fn source_async_jit_plans(module: &IrModule, entry: &str) -> Result<BaselineAotObject> {
     crate::ensure_source_async_backend(module)?;
     let target = Target::host().ok_or_else(|| anyhow!("unsupported async JIT host"))?;
     ensure!(

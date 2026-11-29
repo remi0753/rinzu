@@ -1,6 +1,9 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
+#[path = "support/source_platform.rs"]
+#[allow(dead_code)]
+mod platform;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 #[path = "fixtures/native_userdata_sdk/setup.rs"]
@@ -19,7 +22,7 @@ fn replace(source: String, needle: &str, replacement: &str) -> String {
     source.replace(needle, replacement)
 }
 fn instrument(app: &Path, sanitized: bool) -> PathBuf {
-    let mut runtime = std::fs::read_to_string(app.join("build/userdata_app.runtime.c")).unwrap();
+    let mut runtime = platform::native_probe_source(&app.join("build/userdata_app"));
     runtime = replace(
         runtime,
         "call->userdata_scope = rinzu_userdata_enter(rinzu_context_userdata(context), data);\n      break;",
@@ -48,8 +51,8 @@ fn instrument(app: &Path, sanitized: bool) -> PathBuf {
     );
     runtime = replace(
         runtime,
-        "  rinzu_aot_source_native_startup();",
-        "  rinzu_aot_source_native_startup(); if (pthread_once(&rinzu_program_schema_once,rinzu_init_program_schema)) _Exit(90); rinzu_test_baseline_count=rinzu_test_count; rinzu_test_baseline_bytes=rinzu_test_bytes;",
+        "  rinzu_aot_start_native();",
+        "  rinzu_aot_start_native(); rinzu_test_baseline_count=rinzu_test_count; rinzu_test_baseline_bytes=rinzu_test_bytes;",
     );
     runtime = replace(
         runtime,
@@ -73,6 +76,7 @@ fn instrument(app: &Path, sanitized: bool) -> PathBuf {
         .arg(manifest.join("../runtime/src/callback_template.S"))
         .arg("-I")
         .arg(manifest.join("../../include"));
+    platform::link_static_native_probe(&mut clang);
     if sanitized {
         clang.args(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]);
     }

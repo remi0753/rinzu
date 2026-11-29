@@ -3,7 +3,6 @@
 #[cfg(feature = "test-allocation-probe")]
 pub mod allocation_probe;
 mod baseline;
-mod c_lowering;
 mod clif;
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
@@ -57,6 +56,7 @@ mod task_error_origin;
 #[path = "../test-support/library.rs"]
 mod test_library;
 
+pub mod aot_native;
 mod async_dispatch;
 pub use async_dispatch::{AsyncDispatch, async_dispatch};
 #[cfg(feature = "test-c-lowering-probe")]
@@ -64,9 +64,8 @@ pub use baseline::inspect_source_async_clif;
 pub use baseline::{
     AotDataType, AotFunctionMetadata, BaselineAotObject, BaselineFailure, BaselineOptions,
     BaselineRun, emit_baseline_aot_object, emit_baseline_aot_object_for_target,
-    emit_baseline_aot_object_with_native_bindings, emit_source_async_aot_object,
-    emit_source_async_aot_object_for_target, emit_source_async_aot_plans, run_baseline_jit,
-    run_baseline_jit_with_arguments, run_baseline_jit_with_native_packages,
+    emit_baseline_aot_object_with_native_bindings, emit_static_sync_aot_object_for_target,
+    run_baseline_jit, run_baseline_jit_with_arguments, run_baseline_jit_with_native_packages,
     run_baseline_jit_with_options, run_baseline_jit_with_package_bindings,
     run_baseline_jit_with_startup, uses_async_runtime,
 };
@@ -74,8 +73,13 @@ pub use baseline::{
     all(target_os = "macos", target_arch = "aarch64"),
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
 ))]
-pub use baseline::{CompiledAsyncJit, compile_source_async_jit, prepare_source_async_jit};
-pub use baseline::{emit_static_async_aot_object_for_target, emit_sync_aot_object_for_target};
+pub use baseline::{
+    CompiledAsyncJit, compile_source_async_jit, prepare_source_async_jit, source_async_jit_plans,
+};
+pub use baseline::{
+    emit_static_async_aot_object_for_target, emit_static_async_native_aot_object_for_target,
+    emit_sync_aot_object_for_target,
+};
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
@@ -102,7 +106,7 @@ pub use native_resources::{CallbackPoolEvidence, NativeProcessEvidence};
 /// Private generated object/runtime contract; public native ABI versions are separate.
 pub const BASELINE_RUNTIME_ABI_REVISION: &str = "rinzu-baseline-0.5-r191";
 /// Internal object descriptor version for the precompiled AOT runtime.
-pub const AOT_APP_ABI_VERSION: u32 = 3;
+pub const AOT_APP_ABI_VERSION: u32 = 5;
 
 /// Private macOS arm64 C Context contract; generated C asserts this field offset.
 pub const C_CONTEXT_PENDING_PRIMARY_OFFSET: i32 = 208;

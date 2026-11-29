@@ -1,19 +1,5 @@
 use rinzu_runtime::resource_accounting::{Attribution, Category};
 
-pub(crate) fn c_string(text: &str) -> String {
-    let mut result = String::from("\"");
-    for byte in text.bytes() {
-        match byte {
-            b'"' => result.push_str("\\\""),
-            b'\\' => result.push_str("\\\\"),
-            32..=126 => result.push(byte as char),
-            _ => result.push_str(&format!("\\{byte:03o}")),
-        }
-    }
-    result.push('"');
-    result
-}
-
 pub(crate) fn native_end(evidence: rinzu_codegen::SourceNativeCallEvidence) -> Vec<Category> {
     let row = |id, unit, live, allocated, released, subset| Category {
         id,

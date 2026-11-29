@@ -1,5 +1,6 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use super::equivalence::{diagnostic_signature, parse_line, parse_resource_numbers};
+use super::test_platform as platform;
 use super::*;
 use rinzu_codegen::BaselineOptions;
 use std::process::Command;
@@ -237,21 +238,7 @@ fn source_native_data_aot_matches_values_errors_roots_signed_and_sanitized() {
     check(&built.executable, &source, None);
     let sanitize = |built: &AotBuild| {
         let binary = with_suffix(&built.executable, ".sanitized");
-        let output = Command::new("clang")
-            .args([
-                "-std=c11",
-                "-O1",
-                "-g",
-                "-fsanitize=address,undefined",
-                "-fno-omit-frame-pointer",
-                "-pthread",
-            ])
-            .arg(&built.object)
-            .arg(with_suffix(&built.executable, ".runtime.c"))
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src/callback_entry.c"))
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src/callback_template.S"))
-            .arg("-I")
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include"))
+        let output = platform::sanitizer_command(&built.executable)
             .arg("-o")
             .arg(&binary)
             .output()
@@ -385,21 +372,7 @@ fn source_native_record_aot_matches_layout_values_errors_roots_signed_and_saniti
     check(&built.executable, &source, None);
     let sanitize = |built: &AotBuild| {
         let binary = with_suffix(&built.executable, ".sanitized");
-        let output = Command::new("clang")
-            .args([
-                "-std=c11",
-                "-O1",
-                "-g",
-                "-fsanitize=address,undefined",
-                "-fno-omit-frame-pointer",
-                "-pthread",
-            ])
-            .arg(&built.object)
-            .arg(with_suffix(&built.executable, ".runtime.c"))
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src/callback_entry.c"))
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src/callback_template.S"))
-            .arg("-I")
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include"))
+        let output = platform::sanitizer_command(&built.executable)
             .arg("-o")
             .arg(&binary)
             .output()
@@ -534,20 +507,7 @@ fn source_native_opaque_aot_matches_worker_values_error_cleanup_and_sanitizers()
 
     let sanitize = |built: &AotBuild| {
         let binary = with_suffix(&built.executable, ".sanitized");
-        let output = Command::new("clang")
-            .args([
-                "-O1",
-                "-g",
-                "-fsanitize=address,undefined",
-                "-fno-omit-frame-pointer",
-                "-pthread",
-            ])
-            .arg(&built.object)
-            .arg(with_suffix(&built.executable, ".runtime.c"))
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src/callback_entry.c"))
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src/callback_template.S"))
-            .arg("-I")
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include"))
+        let output = platform::sanitizer_command(&built.executable)
             .arg("-o")
             .arg(&binary)
             .output()
@@ -917,22 +877,7 @@ fn source_native_length_plans_match_real_aot_workers_signed_images_and_sanitizer
         fs::rename(&saved, &path).unwrap();
     }
     let sanitized = built.executable.parent().unwrap().join("sanitized");
-    let native = Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src");
-    let linked = Command::new("clang")
-        .args([
-            "-std=c11",
-            "-O1",
-            "-g",
-            "-fsanitize=address,undefined",
-            "-fno-omit-frame-pointer",
-            "-pthread",
-            "-I",
-        ])
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include"))
-        .arg(&built.object)
-        .arg(with_suffix(&built.executable, ".runtime.c"))
-        .arg(native.join("callback_entry.c"))
-        .arg(native.join("callback_template.S"))
+    let linked = platform::sanitizer_command(&built.executable)
         .arg("-o")
         .arg(&sanitized)
         .output()
@@ -1122,27 +1067,14 @@ fn seeded_composite_workers_repeat_on_real_jit_aot_heaps_and_under_sanitizers() 
                 source,
             ))
             .unwrap();
-            let object =
-                emit_source_async_aot_object(&artifact.ir, "main", &HashMap::new()).unwrap();
-            let plan = async_aot_plan(&artifact, &object).unwrap().unwrap();
-            fs::write(directory.join("program.o"), &object.object).unwrap();
-            fs::write(
-                directory.join("runtime.c"),
-                runtime_shim(&object, &[], Some(&plan), &[]),
+            let object = rinzu_codegen::emit_static_async_aot_object_for_target(
+                Target::host().unwrap(),
+                &artifact.ir,
+                "main",
             )
             .unwrap();
-            let compile = Command::new("clang")
-                .args([
-                    "-std=c11",
-                    "-O1",
-                    "-g",
-                    "-fsanitize=address,undefined",
-                    "-pthread",
-                    "-I",
-                ])
-                .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include"))
-                .arg(directory.join("runtime.c"))
-                .arg(directory.join("program.o"))
+            fs::write(directory.join("program.o"), &object.object).unwrap();
+            let compile = platform::sanitizer_command(&directory.join("program"))
                 .arg("-o")
                 .arg(directory.join("program"))
                 .output()
@@ -1215,24 +1147,24 @@ fn seeded_composite_workers_repeat_on_real_jit_aot_heaps_and_under_sanitizers() 
 
 #[test]
 fn async_wait_cycle_diagnoses_actual_continuation_dependencies_before_resume_or_cleanup() {
-    // The appended C fixture supplies every task and the actual main. Keep
-    // the unused generated entry empty so unrelated worker cleanup blocks
-    // do not introduce unreferenced labels under this fixture's -Werror.
     let artifact = rinzu_compiler::compile_source(&rinzu_compiler::SourceFile::new(
         rinzu_compiler::FileId(1),
         "wait-cycle.rinzu",
         "async fn main(){}",
     ))
     .unwrap();
-    let object = emit_source_async_aot_object(&artifact.ir, "main", &HashMap::new()).unwrap();
-    let plan = async_aot_plan(&artifact, &object).unwrap().unwrap();
-    let mut source = runtime_shim(&object, &[], Some(&plan), &[])
-        .replace("int main(", "int unused_source_main(");
-    source.push_str(include_str!("../../tests/fixtures/async_wait_cycle.c"));
+    let object = rinzu_codegen::emit_static_async_aot_object_for_target(
+        Target::host().unwrap(),
+        &artifact.ir,
+        "main",
+    )
+    .unwrap();
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/async_wait_cycle.c");
+    let support =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src/standalone_interrupt.c");
     let root = std::env::temp_dir().join(format!("rinzu-async-wait-model-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("program.o"), &object.object).unwrap();
-    fs::write(root.join("runtime.c"), source).unwrap();
     for sanitized in [false, true] {
         let binary = root.join(if sanitized { "sanitized" } else { "signed" });
         let mut clang = Command::new("clang");
@@ -1241,7 +1173,8 @@ fn async_wait_cycle_diagnoses_actual_continuation_dependencies_before_resume_or_
                 "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-pthread", "-I",
             ])
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include"))
-            .arg(root.join("runtime.c"))
+            .arg(&model)
+            .arg(&support)
             .arg(root.join("program.o"));
         if sanitized {
             clang.args(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]);
@@ -1314,20 +1247,22 @@ fn unrelated_result_pin_survives_future_zero_gc_and_consuming_await() {
         "async fn main() {}",
     ))
     .unwrap();
-    let object = emit_source_async_aot_object(&artifact.ir, "main", &HashMap::new()).unwrap();
-    let plan = async_aot_plan(&artifact, &object).unwrap().unwrap();
-    let mut source = runtime_shim(&object, &[], Some(&plan), &[])
-        .replace("int main(", "int unused_source_main(");
-    source.push_str(include_str!(
-        "../../tests/fixtures/async_result_pin_identity.c"
-    ));
+    let object = rinzu_codegen::emit_static_async_aot_object_for_target(
+        Target::host().unwrap(),
+        &artifact.ir,
+        "main",
+    )
+    .unwrap();
+    let model =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/async_result_pin_identity.c");
+    let support =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src/standalone_interrupt.c");
     let directory = std::env::temp_dir().join(format!(
         "rinzu-async-result-pin-identity-{}",
         std::process::id()
     ));
     fs::create_dir_all(&directory).unwrap();
     fs::write(directory.join("program.o"), &object.object).unwrap();
-    fs::write(directory.join("runtime.c"), source).unwrap();
     for flags in [
         vec!["-O2", "-Wall", "-Wextra", "-Werror"],
         vec!["-O1", "-g", "-fsanitize=address,undefined"],
@@ -1336,7 +1271,8 @@ fn unrelated_result_pin_survives_future_zero_gc_and_consuming_await() {
             .args(["-std=c11", "-pthread", "-I"])
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include"))
             .args(flags)
-            .arg(directory.join("runtime.c"))
+            .arg(&model)
+            .arg(&support)
             .arg(directory.join("program.o"))
             .arg("-o")
             .arg(directory.join("program"))
@@ -1369,57 +1305,22 @@ fn typed_worker_faults_and_late_returns_settle_actual_heaps_and_native_allocatio
         include_str!("../../tests/fixtures/typed_worker_resources.rinzu"),
     ))
     .unwrap();
-    let object = emit_source_async_aot_object(&artifact.ir, "main", &HashMap::new()).unwrap();
-    let plan = async_aot_plan(&artifact, &object).unwrap().unwrap();
-    let worker = |name: &str| {
-        let index = object
-            .functions
-            .iter()
-            .find(|entry| entry.name == name)
-            .unwrap()
-            .index;
-        plan.dispatch.workers.get_key_value(&index).unwrap()
-    };
-    let mut source = String::from(
-        r#"
-#include <assert.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <stdatomic.h>
-static _Atomic size_t model_native_live;
-static void *model_calloc(size_t count, size_t size) {
-  void *memory = calloc(count,size); if (memory) atomic_fetch_add(&model_native_live,1); return memory;
-}
-static inline void *model_malloc(size_t size) {
-  void *memory = malloc(size); if (memory) atomic_fetch_add(&model_native_live,1); return memory;
-}
-static void model_free(void *memory) {
-  if (memory) { assert(atomic_fetch_sub(&model_native_live,1)); free(memory); }
-}
-#define calloc model_calloc
-#define malloc model_malloc
-#define free model_free
-"#,
-    );
-    source.push_str(
-        &runtime_shim(&object, &[], Some(&plan), &[])
-            .replace("int main(", "int unused_source_main("),
-    );
-    source.push_str(&format!(
-            "\n#define MODEL_ECHO {}\n#define MODEL_ECHO_RUN rinzu_worker_run_{}\n#define MODEL_EXPANDED {}\n#define MODEL_OBSERVED {}\n#define MODEL_PACKET_TYPE {}\n",
-            worker("echo").0, worker("echo").0, worker("expanded").0,
-            worker("observed").0, worker("echo").1.parameters[0].ty
-        ));
-    source.push_str(include_str!(
-        "../../tests/fixtures/typed_worker_resources.c"
-    ));
+    let object = rinzu_codegen::emit_static_async_aot_object_for_target(
+        Target::host().unwrap(),
+        &artifact.ir,
+        "main",
+    )
+    .unwrap();
+    let model =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed_worker_resources.c");
+    let support =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src/standalone_interrupt.c");
     let directory = std::env::temp_dir().join(format!(
         "rinzu-typed-worker-resources-{}",
         std::process::id()
     ));
     fs::create_dir_all(&directory).unwrap();
     fs::write(directory.join("program.o"), &object.object).unwrap();
-    fs::write(directory.join("runtime.c"), source).unwrap();
     for flags in [
         vec!["-O2", "-Wall", "-Wextra", "-Werror"],
         vec!["-O1", "-g", "-fsanitize=address,undefined"],
@@ -1428,7 +1329,8 @@ static void model_free(void *memory) {
             .args(["-std=c11", "-pthread", "-I"])
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include"))
             .args(flags)
-            .arg(directory.join("runtime.c"))
+            .arg(&model)
+            .arg(&support)
             .arg(directory.join("program.o"))
             .arg("-o")
             .arg(directory.join("program"))
@@ -1498,26 +1400,14 @@ fn typed_worker_heap_transport_runs_under_address_and_undefined_sanitizers() {
             },
         )
         .unwrap();
-        let object = emit_source_async_aot_object(&artifact.ir, "main", &HashMap::new()).unwrap();
-        let plan = async_aot_plan(&artifact, &object).unwrap().unwrap();
-        fs::write(directory.join("program.o"), &object.object).unwrap();
-        fs::write(
-            directory.join("runtime.c"),
-            runtime_shim(&object, &[], Some(&plan), &[]),
+        let object = rinzu_codegen::emit_static_async_aot_object_for_target(
+            Target::host().unwrap(),
+            &artifact.ir,
+            "main",
         )
         .unwrap();
-        let compile = Command::new("clang")
-            .args([
-                "-std=c11",
-                "-O1",
-                "-g",
-                "-fsanitize=address,undefined",
-                "-pthread",
-                "-I",
-            ])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include"))
-            .arg(directory.join("runtime.c"))
-            .arg(directory.join("program.o"))
+        fs::write(directory.join("program.o"), &object.object).unwrap();
+        let compile = platform::sanitizer_command(&directory.join("program"))
             .arg("-o")
             .arg(directory.join("program"))
             .output()

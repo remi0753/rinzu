@@ -387,23 +387,8 @@ async fn main(){let result=await spawn execute();if result!=2220 {panic("invalid
     }
     assert!(cancelled_after_callbacks);
     let aot = crate::aot::build_package(&root, None).unwrap();
-    let native = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src");
     let sanitized = aot.executable.with_extension("sanitized");
-    let output = Command::new("clang")
-        .args([
-            "-std=c11",
-            "-O1",
-            "-g",
-            "-fsanitize=address,undefined",
-            "-fno-omit-frame-pointer",
-            "-pthread",
-        ])
-        .arg(&aot.object)
-        .arg(aot.executable.with_extension("runtime.c"))
-        .arg(native.join("callback_entry.c"))
-        .arg(native.join("callback_template.S"))
-        .arg("-I")
-        .arg(native.join("../../../include"))
+    let output = crate::aot::test_platform::sanitizer_command(&aot.executable)
         .arg("-o")
         .arg(&sanitized)
         .output()

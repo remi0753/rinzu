@@ -1,6 +1,9 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
+#[path = "support/source_platform.rs"]
+#[allow(dead_code)]
+mod platform;
 #[path = "../../compiler/test-support/source_edit.rs"]
 mod source_edit;
 use source_edit::ReplaceChecked;
@@ -8,8 +11,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 #[path = "fixtures/native_supplant_sdk/setup.rs"]
 mod fixture;
-#[path = "fixtures/native_supplant_sdk/preparation.rs"]
-mod preparation;
 
 fn success(output: &Output) {
     assert!(output.status.success(), "{output:?}");
@@ -44,29 +45,9 @@ fn baseline(output: &Output) {
     );
 }
 fn sanitizer(app: &Path) -> PathBuf {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let binary = app.join("build/supplants-sanitized");
     success(
-        &Command::new("clang")
-            .args([
-                "-std=c11",
-                "-O1",
-                "-g",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pthread",
-                "-fsanitize=address,undefined",
-                "-fno-omit-frame-pointer",
-            ])
-            .arg(app.join("build/supplant_app.o"))
-            .arg(app.join("build/supplant_app.runtime.c"))
-            .arg(manifest.join("../runtime/src/callback_entry.c"))
-            .arg(manifest.join("../runtime/src/callback_template.S"))
-            .arg(manifest.join("../runtime/src/owner_dispatcher.c"))
-            .args(["-framework", "CoreFoundation"])
-            .arg("-I")
-            .arg(manifest.join("../../include"))
+        &platform::sanitizer_command(&app.join("build/supplant_app"))
             .arg("-o")
             .arg(&binary)
             .output()
@@ -333,32 +314,25 @@ fn supplant_cancellation_and_result_error_gates_settle_before_restart_or_outer_f
 }
 
 fn prepare_fault_binary(app: &Path, sanitized: bool) -> PathBuf {
-    let source = std::fs::read_to_string(app.join("build/supplant_app.runtime.c")).unwrap();
-    let source = preparation::instrument(source);
-    let path = app.join(if sanitized {
-        "build/supplant-prepare-sanitized.c"
+    let app_binary = app.join("build/supplant_app");
+    let binary = app.join(if sanitized {
+        "build/supplant-prepare-sanitized"
     } else {
-        "build/supplant-prepare.c"
+        "build/supplant-prepare"
     });
-    let binary = path.with_extension("");
-    std::fs::write(&path, source).unwrap();
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut command = Command::new("clang");
-    command
-        .args([
-            "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-pthread",
-        ])
-        .arg(app.join("build/supplant_app.o"))
-        .arg(path)
-        .arg(manifest.join("../runtime/src/callback_entry.c"))
-        .arg(manifest.join("../runtime/src/callback_template.S"))
-        .arg(manifest.join("../runtime/src/owner_dispatcher.c"))
-        .args(["-framework", "CoreFoundation"])
-        .arg("-I")
-        .arg(manifest.join("../../include"));
-    if sanitized {
-        command.args(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]);
-    }
+    let mut command = if sanitized {
+        platform::sanitizer_command(&app_binary)
+    } else {
+        let mut command = platform::clang();
+        command
+            .args([
+                "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-pthread",
+            ])
+            .arg(app_binary.with_extension("o"));
+        platform::link_aot_runtime(&mut command, &app_binary);
+        command
+    };
+    command.arg("-DRINZU_AOT_PREPARATION_TESTING");
     success(&command.arg("-o").arg(&binary).output().unwrap());
     binary
 }

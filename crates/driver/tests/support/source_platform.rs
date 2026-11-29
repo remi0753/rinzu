@@ -17,24 +17,6 @@ pub fn clang() -> Command {
     native::clang()
 }
 
-pub fn link_runtime(command: &mut Command) {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let runtime = manifest.join("../runtime");
-    command
-        .arg(runtime.join("src/callback_entry.c"))
-        .arg(native::callback_template(&runtime));
-    if cfg!(target_os = "linux") {
-        command
-            .arg(runtime.join("src/arch/x86_64/continuation.S"))
-            .args(["-fPIE", "-pie", "-Wl,-z,noexecstack", "-lm"]);
-    } else {
-        command
-            .arg(runtime.join("src/owner_dispatcher.c"))
-            .args(["-framework", "CoreFoundation"]);
-    }
-    command.arg("-I").arg(manifest.join("../../include"));
-}
-
 pub fn link_static_aot_support(command: &mut Command) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     command
@@ -48,6 +30,7 @@ pub fn link_static_aot_support(command: &mut Command) {
     }
 }
 
+#[allow(dead_code)]
 pub fn link_static_aot(command: &mut Command) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     command
@@ -57,8 +40,82 @@ pub fn link_static_aot(command: &mut Command) {
     link_static_aot_support(command);
 }
 
-pub fn sanitize(binary: &Path) -> PathBuf {
-    let sanitized = binary.with_file_name("source-sanitized");
+fn app_imports(binary: &Path, name: &str) -> bool {
+    use object::{Object, ObjectSymbol};
+    let bytes = std::fs::read(binary.with_extension("o")).unwrap();
+    let app = object::File::parse(bytes.as_slice()).unwrap();
+    app.symbols().any(|symbol| {
+        symbol.is_undefined()
+            && symbol
+                .name()
+                .is_ok_and(|symbol| symbol.trim_start_matches('_') == name)
+    })
+}
+
+pub fn link_aot_runtime(command: &mut Command, binary: &Path) {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let uses_native = app_imports(binary, "rinzu_aot_native_api");
+    command.arg(manifest.join("src/aot/runtime.c"));
+    link_static_aot_support(command);
+    if app_imports(binary, "rinzu_aot_run_async") || (uses_native && cfg!(target_os = "macos")) {
+        command.arg(manifest.join("src/aot/async_runtime.c"));
+    }
+    if app_imports(binary, "rinzu_aot_json_operation") {
+        command.arg(manifest.join("src/aot/json_runtime.c"));
+    }
+    if uses_native {
+        command.arg(manifest.join("src/aot/native_runtime.c"));
+        let runtime = manifest.join("../runtime");
+        command
+            .arg(runtime.join("src/callback_entry.c"))
+            .arg(native::callback_template(&runtime));
+        if cfg!(target_os = "linux") {
+            command.args(["-D_GNU_SOURCE", "-lcrypto", "-ldl"]);
+        } else {
+            command
+                .arg(runtime.join("src/owner_dispatcher.c"))
+                .args(["-framework", "CoreFoundation"]);
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub fn native_probe_source(binary: &Path) -> String {
+    let common = include_str!("../../src/aot/runtime.c");
+    let native = include_str!("../../src/aot/native_runtime.c").replace(
+        "#include \"../aot_source_native.c\"",
+        include_str!("../../src/aot_source_native.c"),
+    );
+    let (common, async_source) = if app_imports(binary, "rinzu_aot_run_async") {
+        let async_source = include_str!("../../src/aot/async_runtime.c").replace(
+            "#include \"../aot_async_main.c\"",
+            include_str!("../../src/aot_async_main.c"),
+        );
+        (common.to_owned(), async_source)
+    } else {
+        (
+            common.replace(
+                "#include \"../aot_sync_main.c\"",
+                include_str!("../../src/aot_sync_main.c"),
+            ),
+            String::new(),
+        )
+    };
+    format!("#define RINZU_AOT_NO_SUPPLANT 1\n{common}\n{async_source}\n{native}")
+}
+
+#[allow(dead_code)]
+pub fn link_static_native_probe(command: &mut Command) {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    command
+        .arg("-iquote")
+        .arg(manifest.join("src/aot"))
+        .arg("-iquote")
+        .arg(manifest.join("src"));
+    link_static_aot_support(command);
+}
+
+pub fn sanitizer_command(binary: &Path) -> Command {
     let mut compiler = clang();
     compiler
         .args([
@@ -68,24 +125,18 @@ pub fn sanitize(binary: &Path) -> PathBuf {
             "-Wall",
             "-Wextra",
             "-Werror",
-            // Generated runtime retains labels for unreachable IR blocks.
-            "-Wno-unused-label",
             "-pthread",
             "-fsanitize=address,undefined",
             "-fno-omit-frame-pointer",
         ])
         .arg(binary.with_extension("o"));
-    let shim = binary.with_extension("runtime.c");
-    if shim.is_file() {
-        compiler.arg(shim);
-        link_runtime(&mut compiler);
-        if cfg!(target_os = "linux") {
-            // The generated source-package loader verifies and opens SDK images.
-            compiler.args(["-lcrypto", "-ldl"]);
-        }
-    } else {
-        link_static_aot(&mut compiler);
-    }
+    link_aot_runtime(&mut compiler, binary);
+    compiler
+}
+
+pub fn sanitize(binary: &Path) -> PathBuf {
+    let sanitized = binary.with_file_name("source-sanitized");
+    let mut compiler = sanitizer_command(binary);
     success(&bounded_tool(compiler.arg("-o").arg(&sanitized)));
     for extension in ["source-packages", "resources"] {
         if !binary.with_extension(extension).exists() {

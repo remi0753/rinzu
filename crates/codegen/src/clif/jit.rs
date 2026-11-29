@@ -21,6 +21,7 @@ pub struct PreparedAsyncJit {
     audit: Arc<crate::jit_memory::JitMemoryAudit>,
     compile: CompileEvidence,
     externals: Arc<OnceLock<BTreeMap<String, usize>>>,
+    application: Option<cranelift_module::DataId>,
 }
 
 impl AsyncJitCompiler {
@@ -63,6 +64,7 @@ impl AsyncJitCompiler {
                 code_size: 0,
             },
             externals,
+            application: None,
         })
     }
 
@@ -110,7 +112,6 @@ impl AsyncJitCompiler {
                 false,
                 &mut prepared.compile,
                 None,
-                None,
             )?;
         }
         let reused = module.reused() - reused_stubs;
@@ -139,6 +140,54 @@ impl AsyncJitCompiler {
 }
 
 impl PreparedAsyncJit {
+    /// Add the application's data and dispatch adapters to the unpublished image.
+    /// The managed-code cache remains independent of native deployment paths.
+    pub fn describe_application(
+        &mut self,
+        ir: &IrModule,
+        metadata: &crate::BaselineAotObject,
+        native: Option<&crate::aot_native::NativeAot>,
+    ) -> Result<()> {
+        ensure!(
+            self.application.is_none(),
+            "async JIT app already has a descriptor"
+        );
+        let module = &mut self.module;
+        let functions = declare_managed_functions(module, ir, Linkage::Export)?;
+        let mut signatures: Vec<_> = ir
+            .source_native_signatures
+            .iter()
+            .filter(|signature| !signature.is_async)
+            .collect();
+        signatures.sort_by(|a, b| a.name.cmp(&b.name));
+        let signature = native_abi::stub_signature(module);
+        let mut stubs = BTreeMap::new();
+        for (index, native) in signatures
+            .iter()
+            .enumerate()
+            .filter(|(_, native)| native.is_supplant)
+        {
+            let id = module.declare_function(
+                &format!("rinzu_source_native_{index}"),
+                Linkage::Export,
+                &signature,
+            )?;
+            stubs.insert(native.name.clone(), id);
+        }
+        self.application = Some(app_descriptor::emit(
+            module,
+            ir,
+            &crate::data_schema::DataSchema::new(ir)?,
+            &functions,
+            metadata,
+            true,
+            native,
+            &stubs,
+            &mut self.compile,
+        )?);
+        Ok(())
+    }
+
     pub fn publish(
         mut self,
         external_symbols: BTreeMap<String, usize>,
@@ -175,10 +224,14 @@ impl PreparedAsyncJit {
                 )
             })
             .collect();
+        let application = self
+            .application
+            .map(|id| self.module.get_finalized_data(id).0 as usize);
         Ok(CompiledAsyncJit {
             module: Some(self.module),
             audit: self.audit,
             symbols,
+            application,
             compile: self.compile,
             executable_mappings: memory.executable_mappings,
             executable_bytes: memory.executable_bytes,

@@ -474,13 +474,6 @@ fn parameter_count(function: &IrFunction) -> Result<usize> {
     Ok(indexes.len())
 }
 
-#[derive(Default)]
-struct CFunctions {
-    source: String,
-    names: Vec<String>,
-    fallbacks: BTreeMap<String, String>,
-}
-
 #[cfg(all(
     feature = "test-c-lowering-probe",
     target_os = "macos",
@@ -511,7 +504,6 @@ pub(crate) fn inspect_clif(ir: &IrModule) -> Result<Vec<(String, String)>> {
             true,
             &mut compile,
             Some(&mut rows),
-            None,
         )?;
     }
     Ok(rows)

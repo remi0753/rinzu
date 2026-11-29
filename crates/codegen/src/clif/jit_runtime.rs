@@ -165,7 +165,6 @@ pub(crate) fn run(
             false,
             &mut compile,
             None,
-            None,
         )?;
         code_sizes.insert(function_index, code_size);
     }

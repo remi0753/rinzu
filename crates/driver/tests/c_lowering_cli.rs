@@ -6,7 +6,7 @@ mod vectors;
 use std::process::Command;
 
 #[test]
-fn c_functions_preserve_canonical_signed_unsigned_and_bool_boundaries() {
+fn cranelift_preserves_canonical_signed_unsigned_and_bool_boundaries_in_async_aot() {
     let directory = std::env::temp_dir().join(format!("rinzu-c-functions-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let source = directory.join("main.rinzu");
@@ -38,13 +38,9 @@ fn c_functions_preserve_canonical_signed_unsigned_and_bool_boundaries() {
     let metadata: serde_json::Value =
         serde_json::from_slice(&std::fs::read(directory.join("program.metadata.json")).unwrap())
             .unwrap();
-    let selected = metadata["cLowering"]["functions"].as_array().unwrap();
-    for name in ["compare0_0", "compare3_0", "compare7_5", "compare8_0"] {
-        assert!(
-            selected.iter().any(|v| v == name),
-            "missing {name}: {selected:?}"
-        );
-    }
+    assert_eq!(metadata["cLowering"]["functions"], serde_json::json!([]));
+    assert_eq!(metadata["cLowering"]["sourceBytes"], 0);
+    assert!(!program.with_extension("runtime.c").exists());
     for trace in ["0", "1"] {
         let output = Command::new(&program)
             .env("RINZU_GC_STRESS", "1")

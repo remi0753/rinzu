@@ -8,9 +8,11 @@ use rinzu_runtime::failure::SourcePosition;
 pub(crate) enum AotMode {
     Baseline,
     SyncDescriptor,
-    Async,
     AsyncDescriptor,
 }
+
+type NativePlanner<'a> =
+    dyn Fn(&BaselineAotObject) -> Result<Option<crate::aot_native::NativeAot>, String> + 'a;
 
 pub(crate) fn emit_async_plans(
     target: Target,
@@ -24,7 +26,7 @@ pub(crate) fn emit_async_plans(
         &crate::data_schema::DataSchema::new(ir)?,
         &crate::function_reference::ReferenceTargets::new(ir)?,
         crate::native_call::NativeCallPlans::new(ir)?.records,
-        true,
+        false,
     )
 }
 
@@ -34,9 +36,9 @@ pub(crate) fn emit_aot(
     entry: &str,
     native_imports: &HashMap<String, u64>,
     mode: AotMode,
+    plan_native: Option<&NativePlanner<'_>>,
 ) -> Result<BaselineAotObject> {
-    let source_async = matches!(mode, AotMode::Async | AotMode::AsyncDescriptor);
-    let c_backend = mode == AotMode::Async && target == Target::Aarch64AppleDarwin;
+    let source_async = mode == AotMode::AsyncDescriptor;
     let descriptor = matches!(mode, AotMode::SyncDescriptor | AotMode::AsyncDescriptor);
     let isa = isa::aot_isa(target)?;
     let builder = ObjectBuilder::new(isa, "rinzu-baseline-aot", default_libcall_names())
@@ -49,8 +51,7 @@ pub(crate) fn emit_aot(
         true,
         uses_direct_c_context(target),
     )?;
-    // C-lowered definitions live in the companion translation unit. The
-    // descriptor instead reaches private managed code through relocations.
+    // The descriptor reaches private managed code through relocations.
     let linkage = if descriptor {
         Linkage::Local
     } else {
@@ -71,7 +72,6 @@ pub(crate) fn emit_aot(
         stack_map_entry_count: 0,
         code_size: 0,
     };
-    let mut c_output = CFunctions::default();
     for (function_index, function) in module_ir.functions.iter().enumerate() {
         define_function(
             &mut module,
@@ -83,10 +83,13 @@ pub(crate) fn emit_aot(
             true,
             &mut compile,
             None,
-            c_backend.then_some(&mut c_output),
         )?;
     }
     if descriptor {
+        let native = plan_native
+            .map(|plan| plan(&result).map_err(anyhow::Error::msg))
+            .transpose()?
+            .flatten();
         app_descriptor::emit(
             &mut module,
             module_ir,
@@ -94,6 +97,8 @@ pub(crate) fn emit_aot(
             &functions,
             &result,
             source_async,
+            native.as_ref(),
+            &runtime_functions.native_stubs,
             &mut compile,
         )?;
     }
@@ -102,9 +107,6 @@ pub(crate) fn emit_aot(
         .emit()
         .context("emit baseline AOT object bytes")?;
     ensure!(!result.object.is_empty(), "baseline AOT object is empty");
-    result.c_function_source = c_output.source;
-    result.c_functions = c_output.names;
-    result.c_fallbacks = c_output.fallbacks;
     result.compile = compile;
     Ok(result)
 }
@@ -156,9 +158,6 @@ fn program_metadata(
     Ok(BaselineAotObject {
         target,
         object: Vec::new(),
-        c_function_source: String::new(),
-        c_functions: Vec::new(),
-        c_fallbacks: BTreeMap::new(),
         entry_index: entry.index,
         entry_symbol: entry.symbol.clone(),
         functions,

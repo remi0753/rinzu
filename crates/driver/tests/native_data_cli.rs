@@ -8,6 +8,9 @@ mod fixture;
 
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
+#[path = "support/source_platform.rs"]
+#[allow(dead_code)]
+mod platform;
 
 fn cli(app: &Path, command: &str) -> Output {
     Command::new(frozen_cli::path())
@@ -127,7 +130,7 @@ fn assert_copy_fault(output: &Output, kind: i32) {
 }
 
 fn instrumented(app: &Path, sanitized: bool) -> PathBuf {
-    let runtime = std::fs::read_to_string(app.join("build/buffer_app.runtime.c")).unwrap();
+    let runtime = platform::native_probe_source(&app.join("build/buffer_app"));
     let string = "int status = rinzu_managed_receive_string(data, input, &received);";
     let bytes = "} else\n      rinzu_managed_receive_bytes(data, description->result_length, input, &received);";
     let error = "rinzu_failure_fail(&context->pending, status == RINZU_NATIVE_NULL_STRING ? 8 : 9,\n                           context->source);\n        return 0;";
@@ -176,6 +179,7 @@ static void *rinzu_test_realloc(void *pointer, size_t size) {{ return rinzu_test
         .arg(manifest.join("../runtime/src/callback_template.S"))
         .arg("-I")
         .arg(manifest.join("../../include"));
+    platform::link_static_native_probe(&mut command);
     if sanitized {
         command.args(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]);
     }

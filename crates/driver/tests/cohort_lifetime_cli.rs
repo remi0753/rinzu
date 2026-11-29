@@ -348,7 +348,6 @@ fn instrument(root: &Path, original: &Path, sanitized: bool) -> PathBuf {
         ])
         .arg(root.join("cohort/observer.h"))
         .arg(original.with_extension("o"))
-        .arg(original.with_extension("runtime.c"))
         .arg(root.join("cohort/relay.c"));
     compiler.arg(if cfg!(target_os = "linux") {
         "-rdynamic"
@@ -358,10 +357,7 @@ fn instrument(root: &Path, original: &Path, sanitized: bool) -> PathBuf {
     if sanitized {
         compiler.args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]);
     }
-    platform::link_runtime(&mut compiler);
-    if cfg!(target_os = "linux") {
-        compiler.args(["-lcrypto", "-ldl"]);
-    }
+    platform::link_aot_runtime(&mut compiler, &original);
     platform::success(&platform::bounded_tool(compiler.arg("-o").arg(&binary)));
     for extension in ["source-packages", "resources"] {
         if original.with_extension(extension).exists() {

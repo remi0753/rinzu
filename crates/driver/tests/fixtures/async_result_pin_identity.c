@@ -1,6 +1,10 @@
-/* Appended to the production generated runtime. A physical native return
-   owns a strong pin independently of any Future until its Owner settles it. */
+/* A physical native return owns its own strong pin until settlement. */
 #include <assert.h>
+#define RINZU_AOT_NO_SUPPLANT 1
+#define main rinzu_linked_example_main
+#include "../../src/aot/runtime.c"
+#include "../../src/aot/async_runtime.c"
+#undef main
 
 static int pin_identity_case(int consume, unsigned identity) {
   RinzuAsyncState async = {0};
@@ -56,6 +60,7 @@ static int pin_identity_case(int consume, unsigned identity) {
   return 0;
 }
 int main(void) {
+  assert(!rinzu_aot_init_program_schema());
   for (unsigned identity = 0; identity < 2; ++identity)
     for (int consume = 0; consume < 2; ++consume) {
       int status = pin_identity_case(consume, identity);
@@ -63,5 +68,6 @@ int main(void) {
         return status;
     }
   puts("ASYNC_RESULT_PIN_IDENTITY=4:baseline");
+  rinzu_value_schema_dispose(&rinzu_program_schema);
   return 0;
 }

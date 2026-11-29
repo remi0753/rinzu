@@ -7,6 +7,9 @@ mod faults;
 mod fixture;
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
+#[path = "support/source_platform.rs"]
+#[allow(dead_code)]
+mod platform;
 
 fn cli(app: &Path, command: &str) -> Output {
     Command::new(frozen_cli::path())
@@ -114,7 +117,6 @@ fn sdk_owned_copy_oom_after_actual_callback_return_is_fatal_on_source_jit_worker
     fixture::create(&root);
     std::fs::write(root.join("returns/api.c"), faults::source()).unwrap();
     let app = root.join("app");
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     for (name, main) in [
         (
             "jit",
@@ -133,27 +135,19 @@ fn sdk_owned_copy_oom_after_actual_callback_return_is_fatal_on_source_jit_worker
         success(&cli(&app, "build"));
         let binary = app.join("build/return_app");
         let sanitized = app.join(format!("build/{name}-copy-sanitized"));
-        success(
-            &Command::new("clang")
-                .args([
-                    "-std=c11",
-                    "-O1",
-                    "-g",
-                    "-pthread",
-                    "-fsanitize=address,undefined",
-                    "-fno-omit-frame-pointer",
-                ])
-                .arg(app.join("build/return_app.o"))
-                .arg(app.join("build/return_app.runtime.c"))
-                .arg(manifest.join("../runtime/src/callback_entry.c"))
-                .arg(manifest.join("../runtime/src/callback_template.S"))
-                .arg("-I")
-                .arg(manifest.join("../../include"))
-                .arg("-o")
-                .arg(&sanitized)
-                .output()
-                .unwrap(),
-        );
+        let mut compiler = Command::new("clang");
+        compiler
+            .args([
+                "-std=c11",
+                "-O1",
+                "-g",
+                "-pthread",
+                "-fsanitize=address,undefined",
+                "-fno-omit-frame-pointer",
+            ])
+            .arg(binary.with_extension("o"));
+        platform::link_aot_runtime(&mut compiler, &binary);
+        success(&compiler.arg("-o").arg(&sanitized).output().unwrap());
         for backend in ["run", "aot", "sanitized"] {
             let mut command = if backend == "run" {
                 let mut command = Command::new(frozen_cli::path());

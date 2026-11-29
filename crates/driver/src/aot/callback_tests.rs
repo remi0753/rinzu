@@ -318,22 +318,7 @@ fn callback_buffers_aot_survive_worker_exit_and_normal_runtime_shutdown() {
 
 pub(super) fn sanitized(built: &AotBuild) -> PathBuf {
     let binary = with_suffix(&built.executable, ".sanitized");
-    let native = Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src");
-    let output = Command::new("clang")
-        .args([
-            "-std=c11",
-            "-O1",
-            "-g",
-            "-fsanitize=address,undefined",
-            "-fno-omit-frame-pointer",
-            "-pthread",
-        ])
-        .arg(&built.object)
-        .arg(with_suffix(&built.executable, ".runtime.c"))
-        .arg(native.join("callback_entry.c"))
-        .arg(native.join("callback_template.S"))
-        .arg("-I")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include"))
+    let output = super::test_platform::sanitizer_command(&built.executable)
         .arg("-o")
         .arg(&binary)
         .output()

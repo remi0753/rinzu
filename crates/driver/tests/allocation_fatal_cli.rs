@@ -1,6 +1,9 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
+#[path = "support/source_platform.rs"]
+#[allow(dead_code)]
+mod platform;
 use std::path::Path;
 use std::process::{Command, Output};
 #[path = "fixtures/native_callback_return_sdk/faults.rs"]
@@ -124,7 +127,7 @@ fn startup_and_worker_os_memory_failure_is_fatal_but_missing_artifact_and_admiss
     std::fs::write(root.join("returns/api.c"), faults::source()).unwrap();
     let app = root.join("app");
     success(&cli(&app, "build"));
-    let runtime = std::fs::read_to_string(app.join("build/return_app.runtime.c")).unwrap();
+    let runtime = platform::native_probe_source(&app.join("build/return_app"));
     let prelude = r#"
 #include <stdio.h>
 #include <stdlib.h>
@@ -173,6 +176,7 @@ static int memory_thread(pthread_t *thread,const pthread_attr_t *attributes,void
             .arg(manifest.join("../runtime/src/callback_template.S"))
             .arg("-I")
             .arg(manifest.join("../../include"));
+        platform::link_static_native_probe(&mut command);
         if sanitized {
             command.args(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]);
         }

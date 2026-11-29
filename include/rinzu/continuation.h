@@ -22,6 +22,7 @@ _Static_assert(offsetof(rinzu_continuation_registers_t, d) == 120, "continuation
 void rinzu_continuation_switch(rinzu_continuation_registers_t *,
                                const rinzu_continuation_registers_t *);
 void rinzu_continuation_bootstrap(void);
+#ifndef RINZU_CONTINUATION_DECLARATIONS_ONLY
 __asm__(".text\n.p2align 2\n"
         "_rinzu_continuation_switch:\n"
         "stp x19, x20, [x0, #0]\n"
@@ -53,6 +54,7 @@ __asm__(".text\n.p2align 2\n"
         "ret\n"
         "_rinzu_continuation_bootstrap:\n"
         "mov x0, x19\nblr x20\nbrk #0\n");
+#endif
 static inline void rinzu_continuation_arch_check(void) {}
 static inline void rinzu_continuation_arch_init(rinzu_continuation_registers_t *registers,
                                                 void (*run)(void *), void *context) {

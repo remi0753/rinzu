@@ -10,7 +10,6 @@
 #ifndef RINZU_NATIVE_CALLBACK_EVENT
 #define RINZU_NATIVE_CALLBACK_EVENT(kind, symbol) ((void)0)
 #endif
-/* RINZU_JIT_SHARED_BEGIN */
 enum {
   RINZU_NATIVE_SCALAR,
   RINZU_NATIVE_STRING,
@@ -71,11 +70,7 @@ typedef struct {
   RinzuCallbackBufferConstant buffer;
   const char *symbol;
 } RinzuNativeTarget;
-/* RINZU_JIT_SHARED_END */
-/* SOURCE_NATIVE_PLANS */
-#ifdef RINZU_TOOLING_PLANS
-#include RINZU_TOOLING_PLANS
-#endif
+#include "aot/native_tables.h"
 typedef struct {
   RinzuContext *owner;
   const RinzuNativeCallbackPlan *plan;
@@ -132,10 +127,6 @@ static const unsigned char *rinzu_native_return_copy(uint64_t scope, const unsig
   atomic_fetch_add(&rinzu_native_evidence.return_metadata, sizeof(rinzu_callback_return_node_t));
   return result;
 }
-/* SOURCE_NATIVE_STARTUP */
-#ifdef RINZU_TOOLING_STARTUP
-#include RINZU_TOOLING_STARTUP
-#endif
 void rinzu_baseline_leave_dispatch(void *raw);
 static uint64_t rinzu_native_callback_fallback(const RinzuManagedCallback *callback) {
   if (!callback->target.has_fallback)
@@ -350,7 +341,6 @@ static size_t rinzu_native_call_array(size_t *size, size_t count, size_t width, 
   *size = offset + count * width;
   return offset;
 }
-static int64_t rinzu_aot_record_busy(RinzuContext *context);
 /* Reservations keep identities only. Copy after all argument evaluation, at
    the actual entry preparation, without retaining any movable payload slots. */
 static int rinzu_native_prepare_records(RinzuContext *context, RinzuNativeCall *call) {

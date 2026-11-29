@@ -22,6 +22,9 @@
 #ifndef RINZU_RESOURCE_PRODUCER
 #define RINZU_RESOURCE_PRODUCER "c-aot"
 #endif
+#ifndef RINZU_RESOURCE_HAS_SUPPLANT
+#define RINZU_RESOURCE_HAS_SUPPLANT 0
+#endif
 
 /* One sampler per runtime image, joined before image/code retirement. The
  * sampler reads copied counter snapshots, never Domain or queue pointers. */
@@ -212,50 +215,55 @@ static inline int rinzu_resource_write_snapshot(const char *phase) {
   rinzu_resource_retained("callback_normal", "bytes", returns.normal_bytes, NULL);
   rinzu_resource_retained("callback_fallback", "bytes", returns.fallback_bytes, NULL);
   rinzu_resource_retained("callback_return_metadata", "bytes", returns.metadata_bytes, NULL);
-#ifdef RINZU_AOT_HAS_SOURCE_NATIVE
-  rinzu_callback_stats_t pool = rinzu_callback_entry_stats();
-  rinzu_resource_row(
-      "callback_control", "runtime-image", "bytes", "measured", pool.control_bytes,
-      pool.control_bytes + pool.released_control_bytes, pool.released_control_bytes, 0, 7,
-      "Full controls plus permanent RW reservation; proof retires full controls", NULL, NULL);
-  rinzu_resource_retained("callback_tombstone", "bytes", pool.tombstone_bytes, "callback_control");
-  rinzu_resource_retained("callback_rx", "bytes", pool.virtual_bytes, NULL);
-  rinzu_resource_retained("callback_block_metadata", "bytes", pool.block_metadata_bytes, NULL);
-  rinzu_resource_retained("callback_entries", "count", pool.entries, NULL);
-  rinzu_resource_retained("callback_retired_entries", "count", pool.retired_entries,
-                          "callback_entries");
-  rinzu_resource_retained("callback_retired_slots", "bytes", pool.retired_slot_bytes,
-                          "callback_control");
-  rinzu_resource_row("callback_in_flight", "runtime-image", "count", "measured", pool.in_flight, 0,
-                     0, 0, 1, "Admitted invocations until physical return", NULL, NULL);
-  if (!strcmp(phase, "end")) {
-    rinzu_resource_row("native_calls_run", "run", "count", "measured",
-                       atomic_load(&rinzu_native_evidence.live_calls),
-                       atomic_load(&rinzu_native_evidence.prepared),
-                       atomic_load(&rinzu_native_evidence.released) +
-                           atomic_load(&rinzu_native_evidence.abandoned),
-                       0, 7, "Completed native call ledger; subset of image observation",
-                       "native_calls", NULL);
-    rinzu_resource_row("native_copy_run", "run", "bytes", "measured", 0,
-                       atomic_load(&rinzu_native_evidence.copied_bytes), 0, 0, 2,
-                       "Completed source native conversion evidence; SDK internal copies excluded",
-                       "native_copy", NULL);
+#ifdef RINZU_RESOURCE_NATIVE_STATS
+  rinzu_aot_native_resource_t native;
+  int has_pool = RINZU_RESOURCE_NATIVE_STATS(&native);
+  if (has_pool) {
+    rinzu_callback_stats_t pool = native.pool;
+    rinzu_resource_row(
+        "callback_control", "runtime-image", "bytes", "measured", pool.control_bytes,
+        pool.control_bytes + pool.released_control_bytes, pool.released_control_bytes, 0, 7,
+        "Full controls plus permanent RW reservation; proof retires full controls", NULL, NULL);
+    rinzu_resource_retained("callback_tombstone", "bytes", pool.tombstone_bytes,
+                            "callback_control");
+    rinzu_resource_retained("callback_rx", "bytes", pool.virtual_bytes, NULL);
+    rinzu_resource_retained("callback_block_metadata", "bytes", pool.block_metadata_bytes, NULL);
+    rinzu_resource_retained("callback_entries", "count", pool.entries, NULL);
+    rinzu_resource_retained("callback_retired_entries", "count", pool.retired_entries,
+                            "callback_entries");
+    rinzu_resource_retained("callback_retired_slots", "bytes", pool.retired_slot_bytes,
+                            "callback_control");
+    rinzu_resource_row("callback_in_flight", "runtime-image", "count", "measured", pool.in_flight,
+                       0, 0, 0, 1, "Admitted invocations until physical return", NULL, NULL);
+    if (!strcmp(phase, "end")) {
+      rinzu_resource_row("native_calls_run", "run", "count", "measured", native.live_calls,
+                         native.prepared, native.released, 0, 7,
+                         "Completed native call ledger; subset of image observation",
+                         "native_calls", NULL);
+      rinzu_resource_row(
+          "native_copy_run", "run", "bytes", "measured", 0, native.copied_bytes, 0, 0, 2,
+          "Completed source native conversion evidence; SDK internal copies excluded",
+          "native_copy", NULL);
+    }
   }
 #else
-  static const char *pool_ids[] = {"callback_control", "callback_tombstone",
-                                   "callback_rx",      "callback_block_metadata",
-                                   "callback_entries", "callback_in_flight"};
-  for (unsigned index = 0; index < sizeof pool_ids / sizeof *pool_ids; ++index)
-    rinzu_resource_row(pool_ids[index], "runtime-image", index < 4 ? "bytes" : "count",
-                       "unsupported", 0, 0, 0, 0, 0,
-                       "Callback pool not linked into this runtime image", NULL, NULL);
-  rinzu_resource_row("callback_retired_entries", "runtime-image", "count", "unsupported", 0, 0, 0,
-                     0, 0, "Callback pool not linked into this runtime image", "callback_entries",
-                     NULL);
-  rinzu_resource_row("callback_retired_slots", "runtime-image", "bytes", "unsupported", 0, 0, 0, 0,
-                     0, "Callback pool not linked into this runtime image", "callback_control",
-                     NULL);
+  int has_pool = 0;
 #endif
+  if (!has_pool) {
+    static const char *pool_ids[] = {"callback_control", "callback_tombstone",
+                                     "callback_rx",      "callback_block_metadata",
+                                     "callback_entries", "callback_in_flight"};
+    for (unsigned index = 0; index < sizeof pool_ids / sizeof *pool_ids; ++index)
+      rinzu_resource_row(pool_ids[index], "runtime-image", index < 4 ? "bytes" : "count",
+                         "unsupported", 0, 0, 0, 0, 0,
+                         "Callback pool not linked into this runtime image", NULL, NULL);
+    rinzu_resource_row("callback_retired_entries", "runtime-image", "count", "unsupported", 0, 0, 0,
+                       0, 0, "Callback pool not linked into this runtime image", "callback_entries",
+                       NULL);
+    rinzu_resource_row("callback_retired_slots", "runtime-image", "bytes", "unsupported", 0, 0, 0,
+                       0, 0, "Callback pool not linked into this runtime image", "callback_control",
+                       NULL);
+  }
   rinzu_userdata_process_stats_t userdata = rinzu_userdata_process_stats();
   rinzu_resource_retained("userdata_identity", "bytes", userdata.token_bytes, NULL);
   rinzu_resource_retained("userdata_closed", "bytes", 0, "userdata_identity");
@@ -270,11 +278,7 @@ static inline int rinzu_resource_write_snapshot(const char *phase) {
   rinzu_resource_unlock();
   int foreign_known = 0;
   if (!strcmp(phase, "end")) {
-#ifndef RINZU_AOT_HAS_SUPPLANT
-    foreign_known = 1; /* This image did not create a foreign queue. */
-#else
-    foreign_known = rinzu_resource_foreign_known;
-#endif
+    foreign_known = !RINZU_RESOURCE_HAS_SUPPLANT || rinzu_resource_foreign_known;
   }
   if (foreign_known) {
     rinzu_resource_row("foreign_queue", "run", "bytes", "measured", rinzu_resource_foreign_bytes, 0,

@@ -1,15 +1,32 @@
 #ifndef RINZU_AOT_APP_H
 #define RINZU_AOT_APP_H
 
+#include "rinzu/callback_entry.h"
 #include "rinzu/display.h"
 #include "rinzu/json.h"
 #include "rinzu/managed_data.h"
 
 /* Private 64-bit little-endian object ABI. See codegen/src/clif/app_descriptor.rs.
  * All pointers refer to immutable, linker-relocated app data or code. */
-#define RINZU_AOT_APP_ABI 3
+#define RINZU_AOT_APP_ABI 5
 
 struct RinzuContext;
+struct RinzuAsyncState;
+struct rinzu_async_future;
+struct rinzu_aot_native;
+
+typedef struct {
+  rinzu_callback_stats_t pool;
+  size_t live_calls, prepared, released, copied_bytes;
+} rinzu_aot_native_resource_t;
+
+typedef struct {
+  int (*valid)(const struct rinzu_aot_native *);
+  void (*startup)(void);
+  int (*baseline)(void);
+  void (*evidence)(void);
+  void (*resource)(rinzu_aot_native_resource_t *);
+} rinzu_aot_native_api_t;
 
 typedef struct {
   void (*address)(void);
@@ -31,7 +48,18 @@ typedef struct rinzu_aot_async_call {
 typedef struct {
   void (*observe)(void *, const rinzu_failure_t *);
   int64_t (*task_control)(void *, int64_t, int64_t);
+  void *(*callback_parent_scope)(struct RinzuContext *);
+  void *(*callback_enter_scope)(struct RinzuContext *, void *);
+  void (*callback_leave_scope)(struct RinzuContext *, void *);
+  void (*native_event)(void *, int);
 } rinzu_aot_async_api_t;
+
+typedef struct {
+  void (*init)(struct RinzuAsyncState *);
+  void (*finish)(struct RinzuAsyncState *);
+  int (*drive)(struct RinzuContext *);
+  int (*cancel)(struct RinzuContext *, struct rinzu_async_future *);
+} rinzu_aot_supplant_api_t;
 
 typedef struct {
   const uint32_t *errors;
@@ -59,9 +87,19 @@ typedef struct {
   const rinzu_aot_async_call_t *async_calls;
   const rinzu_aot_async_api_t *async_runtime;
   int (*start)(int, char **, const rinzu_aot_function_t *);
+  const struct rinzu_aot_native *native;
+  const rinzu_aot_native_api_t *native_api;
+  const rinzu_aot_supplant_api_t *supplant;
+  int64_t (*file_read)(void *, int64_t);
+  int64_t (*timer)(void *, int64_t);
 } rinzu_aot_app_t;
 
-extern const rinzu_aot_app_t rinzu_app_v3;
+#ifdef RINZU_PRECOMPILED_JIT
+extern __attribute__((visibility("hidden"))) const rinzu_aot_app_t *rinzu_jit_application;
+#define rinzu_app_v5 (*rinzu_jit_application)
+#else
+extern const rinzu_aot_app_t rinzu_app_v5;
+#endif
 extern const rinzu_aot_async_api_t rinzu_aot_async_api;
 
 #define RINZU_LAYOUT(type, size, alignment)                                                        \
@@ -69,7 +107,7 @@ extern const rinzu_aot_async_api_t rinzu_aot_async_api;
 #define RINZU_OFFSET(type, field, offset)                                                          \
   _Static_assert(offsetof(type, field) == (offset), #type "." #field " offset")
 
-RINZU_LAYOUT(rinzu_aot_app_t, 136, 8);
+RINZU_LAYOUT(rinzu_aot_app_t, 176, 8);
 RINZU_OFFSET(rinzu_aot_app_t, abi, 4);
 RINZU_OFFSET(rinzu_aot_app_t, functions, 8);
 RINZU_OFFSET(rinzu_aot_app_t, type_count, 56);
@@ -78,6 +116,10 @@ RINZU_OFFSET(rinzu_aot_app_t, json, 104);
 RINZU_OFFSET(rinzu_aot_app_t, async_calls, 112);
 RINZU_OFFSET(rinzu_aot_app_t, async_runtime, 120);
 RINZU_OFFSET(rinzu_aot_app_t, start, 128);
+RINZU_OFFSET(rinzu_aot_app_t, native, 136);
+RINZU_OFFSET(rinzu_aot_app_t, native_api, 144);
+RINZU_OFFSET(rinzu_aot_app_t, supplant, 152);
+RINZU_OFFSET(rinzu_aot_app_t, file_read, 160);
 RINZU_LAYOUT(rinzu_aot_async_call_t, 48, 8);
 RINZU_OFFSET(rinzu_aot_async_call_t, kind, 28);
 RINZU_OFFSET(rinzu_aot_async_call_t, invoke, 32);

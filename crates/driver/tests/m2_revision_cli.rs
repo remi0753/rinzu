@@ -6,6 +6,9 @@ use std::process::Command;
 mod checked_entry;
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
+#[path = "support/source_platform.rs"]
+#[allow(dead_code)]
+mod platform;
 
 #[test]
 fn native_compiled_jit_collects_unbound_and_child_errors_and_matches_aot() {
@@ -149,25 +152,8 @@ async fn main() {
     let output = Command::new(&binary).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, expected);
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let sanitized = root.join("build/public_display_sanitized");
-    let compiled = Command::new("clang")
-        .args([
-            "-std=c11",
-            "-O1",
-            "-g",
-            "-Werror",
-            "-pthread",
-            "-fsanitize=address,undefined",
-            "-fno-omit-frame-pointer",
-        ])
-        .arg(binary.with_extension("o"))
-        .arg(binary.with_extension("runtime.c"))
-        .arg(manifest.join("../runtime/src/callback_entry.c"))
-        .arg(manifest.join("../runtime/src/callback_template.S"))
-        .arg(manifest.join("../runtime/src/owner_dispatcher.c"))
-        .args(["-framework", "CoreFoundation", "-I"])
-        .arg(manifest.join("../../include"))
+    let compiled = platform::sanitizer_command(&binary)
         .arg("-o")
         .arg(&sanitized)
         .output()

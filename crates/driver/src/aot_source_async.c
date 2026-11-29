@@ -7,89 +7,11 @@
 #include <stddef.h>
 #include <time.h>
 
-/* RINZU_JIT_SHARED_BEGIN */
-/* Private AOT source runtime; native physical entry points use their own ABI. */
-enum {
-  RINZU_EVENT_TASK_START,
-  RINZU_EVENT_TASK_SUCCESS,
-  RINZU_EVENT_TASK_FAILURE,
-  RINZU_EVENT_TASK_CANCELLED,
-  RINZU_EVENT_AWAIT_WORKER,
-  RINZU_EVENT_AWAIT_FILE,
-  RINZU_EVENT_AWAIT_TIMER,
-  RINZU_EVENT_AWAIT_ASYNC,
-  RINZU_EVENT_AWAIT_READY,
-  RINZU_EVENT_NATIVE_ENTER,
-  RINZU_EVENT_NATIVE_LEAVE,
-  RINZU_EVENT_CALLBACK_ENTER,
-  RINZU_EVENT_CALLBACK_LEAVE,
-  RINZU_EVENT_AWAIT_SUPPLANT
-};
-typedef struct RinzuAsyncEvent {
-  unsigned kind;
-  uint64_t future, scope;
-  struct RinzuAsyncEvent *next;
-} RinzuAsyncEvent;
-typedef struct RinzuFutureAdmission {
-  uint64_t future, parent_task, ordinal;
-  struct RinzuFutureAdmission *next;
-} RinzuFutureAdmission;
-typedef struct RinzuAwaitedValue {
-  unsigned kind;
-  uint64_t bits, scope, future;
-  struct RinzuAwaitedValue *next;
-} RinzuAwaitedValue;
-typedef struct RinzuAsyncResultRoot {
-  /* Optional handle: zero is a strong physical-return pin, not Future ID 0. */
-  uint64_t future_handle;
-  rinzu_managed_roots_t roots;
-  rinzu_managed_root_set_t entry;
-  struct RinzuAsyncResultRoot *next;
-} RinzuAsyncResultRoot;
-typedef struct RinzuTaskScope {
-  uint64_t identity, depth, cleanup_region;
-  rinzu_child_scope_t body, cleanup;
-  rinzu_child_scope_t *parent;
-  int cleaning, allow_cancel;
-  struct RinzuTaskScope *previous;
-} RinzuTaskScope;
-#ifdef RINZU_AOT_HAS_SUPPLANT
-typedef struct RinzuSupplant RinzuSupplant;
+#ifndef RINZU_AOT_TRACE_PRODUCER
+#define RINZU_AOT_TRACE_PRODUCER "rinzu-aot"
 #endif
-typedef struct RinzuCompletionTurn {
-  uint64_t identity;
-  RinzuAsyncTask *task;
-  rinzu_child_scope_t *scope;
-  rinzu_ready_work_t *ready;
-  struct RinzuCompletionTurn *next, *previous;
-  int settled;
-} RinzuCompletionTurn;
-struct RinzuAsyncTask {
-  RinzuContext context;
-  rinzu_continuation_t continuation;
-  rinzu_child_scope_t children;
-  rinzu_async_future_t *future;
-  rinzu_async_future_t *waiting;
-  RinzuCompletionTurn completion_turn;
-  int waiting_for_completion;
-  rinzu_async_ready_waiter_t readiness;
-  rinzu_wait_dependency_t *wait_dependency;
-  rinzu_source_position_t function_source;
-  const char *function_label;
-  int64_t index;
-  uint64_t *arguments;
-  size_t count;
-  size_t result_type;
-  RinzuAsyncResultRoot *result_root;
-  struct RinzuAsyncTask *next, *previous;
-  struct RinzuAsyncTask *ready_next, *ready_previous;
-  int ready_queued;
-  /* This bottom frame and its typed root slots have exactly the task lifetime.
-     Completed Future result roots remain independently allocated. */
-  rinzu_managed_frame_t argument_frame;
-  uint64_t argument_storage[];
-};
-/* RINZU_JIT_SHARED_END */
+
+#include "aot/async_state.h"
 #ifdef RINZU_AOT_HAS_SUPPLANT
 static int rinzu_aot_supplant_drive(RinzuContext *);
 static int rinzu_aot_supplant_cancel(RinzuContext *, rinzu_async_future_t *);
@@ -125,42 +47,7 @@ static void rinzu_aot_async_detach_argument_frame(RinzuAsyncTask *task) {
     rinzu_failure_fatal();
   roots->free_frames = task->argument_frame.previous;
 }
-/* RINZU_JIT_SHARED_BEGIN */
-struct RinzuAsyncState {
-  rinzu_async_runtime_t runtime;
-  rinzu_async_future_t *retired_evidence;
-  rinzu_child_scope_t children;
-  const char *executable;
-  RinzuAsyncEvent *events, *events_tail;
-  RinzuFutureAdmission *admissions, *admissions_tail;
-  RinzuAwaitedValue *values, *values_tail;
-  RinzuContext *root;
-  RinzuAsyncTask *tasks;
-  RinzuAsyncTask *ready_head, *ready_tail;
-  RinzuCompletionTurn *completion_head, *completion_tail;
-  size_t ready_count;
-  unsigned ready_order;
-  RinzuAsyncResultRoot *result_roots;
-  size_t next_future_gc;
-  size_t peak_future_records, gc_retired_futures;
-  rinzu_continuation_t root_continuation;
-  rinzu_activity_t *root_activity;
-  rinzu_source_position_t root_source;
-  const char *root_label;
-  rinzu_continuation_accounting_t continuations;
-  uint64_t polls;
-  size_t started_workers, started_files, started_timers, started_native_completions;
-  int first_await_seen, explicit_shutdown;
-  int exit_status;
-  size_t first_await_workers, first_await_files;
-#ifdef RINZU_AOT_HAS_SUPPLANT
-  rinzu_supplant_t supplant_gate;
-  RinzuSupplant *supplants, *active_supplant;
-  rinzu_foreign_queue_t *foreign_queue;
-  rinzu_owner_dispatcher_t *dispatcher;
-#endif
-};
-/* RINZU_JIT_SHARED_END */
+
 enum { RINZU_TASK_READY_ASCENDING = 1, RINZU_TASK_READY_DESCENDING = 2 };
 static int rinzu_aot_async_runnable(const RinzuAsyncTask *task) {
   return !task->continuation.running &&
@@ -225,7 +112,12 @@ static void rinzu_aot_async_waiter_ready(rinzu_async_ready_waiter_t *waiter) {
     rinzu_failure_fatal();
   rinzu_aot_async_queue_ready(task);
 }
-RINZU_PROGRAM_API void rinzu_aot_async_event(void *raw, unsigned kind, uint64_t future) {
+#ifdef RINZU_AOT_HAS_SUPPLANT
+RINZU_AOT_ASYNC_INTERNAL
+#else
+RINZU_PROGRAM_API
+#endif
+void rinzu_aot_async_event(void *raw, unsigned kind, uint64_t future) {
   RinzuAsyncState *state = ((RinzuContext *)raw)->async;
   if (!state || !state->runtime.record_evidence)
     return;
@@ -258,13 +150,6 @@ RINZU_PROGRAM_API void rinzu_aot_async_admission(rinzu_async_future_t *future, v
     state->admissions = entry;
   state->admissions_tail = entry;
 }
-static RinzuAsyncState *rinzu_aot_async_state(RinzuContext *context) {
-  if (!context->async)
-    rinzu_failure_fatal();
-  rinzu_async_owner(&context->async->runtime);
-  return context->async;
-}
-#ifdef RINZU_AOT_HAS_SOURCE_NATIVE
 static void *rinzu_aot_callback_parent_scope(RinzuContext *context) {
   return context->async ? rinzu_aot_async_state(context)->runtime.scope : NULL;
 }
@@ -294,14 +179,6 @@ static void rinzu_aot_callback_leave_scope(RinzuContext *context, void *scope) {
   state->runtime.callback_admission -= 1;
   state->runtime.scope = scope;
 }
-#endif
-#ifndef RINZU_AOT_STATIC_RUNTIME
-static int rinzu_aot_async_cancelled(RinzuContext *context) {
-  return context->cancel_requested ||
-         (context->worker &&
-          atomic_load_explicit(&context->worker->cancel_requested, memory_order_acquire));
-}
-#endif
 RINZU_PROGRAM_API void rinzu_aot_async_credit_evidence(RinzuAsyncState *state) {
   if (!state->runtime.record_evidence)
     return;
@@ -402,7 +279,8 @@ static RinzuAsyncTask *rinzu_aot_async_task(RinzuAsyncState *state,
     rinzu_failure_fatal();
   return task;
 }
-static void rinzu_aot_async_release_result(RinzuAsyncState *state, RinzuAsyncResultRoot *root) {
+RINZU_AOT_ASYNC_INTERNAL void rinzu_aot_async_release_result(RinzuAsyncState *state,
+                                                             RinzuAsyncResultRoot *root) {
   RinzuAsyncResultRoot **cursor = &state->result_roots;
   while (*cursor && *cursor != root)
     cursor = &(*cursor)->next;
@@ -620,9 +498,7 @@ int64_t rinzu_baseline_async_call(void *raw, int64_t index, const uint64_t *argu
   task->future = future;
   task->index = index;
   task->context.async = state;
-#ifdef RINZU_AOT_STATIC_RUNTIME
   task->context.explicit_shutdown = &state->explicit_shutdown;
-#endif
   task->context.task = task;
   task->context.shared_data = rinzu_context_data(context);
   task->context.domain_polls = &state->polls;
@@ -649,7 +525,6 @@ int64_t rinzu_baseline_async_call(void *raw, int64_t index, const uint64_t *argu
   rinzu_aot_async_queue_ready(task);
   return (int64_t)rinzu_async_handle(future);
 }
-#ifdef RINZU_AOT_HAS_FILE_READ
 static void rinzu_aot_read_file(rinzu_async_future_t *future) {
   errno = 0;
   FILE *file = fopen((const char *)future->native_payload, "rb");
@@ -682,7 +557,7 @@ static void rinzu_aot_read_file(rinzu_async_future_t *future) {
   } else
     future->result_slot = size;
 }
-RINZU_PROGRAM_API int64_t rinzu_baseline_async_file(void *raw, int64_t string) {
+int64_t rinzu_baseline_async_file(void *raw, int64_t string) {
   RinzuContext *context = raw;
   RinzuAsyncState *state = rinzu_aot_async_state(context);
   rinzu_managed_value_t *path =
@@ -728,8 +603,6 @@ RINZU_PROGRAM_API int64_t rinzu_baseline_async_file(void *raw, int64_t string) {
   }
   return (int64_t)rinzu_async_handle(future);
 }
-#endif
-#ifdef RINZU_AOT_HAS_TIMER
 static void rinzu_aot_wait_timer(rinzu_async_future_t *future) {
   int64_t milliseconds;
   memcpy(&milliseconds, future->native_payload, sizeof(milliseconds));
@@ -744,7 +617,7 @@ static void rinzu_aot_wait_timer(rinzu_async_future_t *future) {
   /* Unit has no managed payload. The common helper publishes physical_done,
      readiness and a wake only after the actual deadline/return. */
 }
-static int64_t rinzu_baseline_async_timer(void *raw, int64_t milliseconds) {
+int64_t rinzu_baseline_async_timer(void *raw, int64_t milliseconds) {
   RinzuContext *context = raw;
   RinzuAsyncState *state = rinzu_aot_async_state(context);
   if (milliseconds < 0) {
@@ -771,7 +644,6 @@ static int64_t rinzu_baseline_async_timer(void *raw, int64_t milliseconds) {
   }
   return (int64_t)rinzu_async_handle(future);
 }
-#endif
 int64_t rinzu_baseline_async_service(void *raw, int64_t service, int64_t argument) {
   if (service == 3 || service == 4 || service == 5) {
     RinzuContext *context = raw;
@@ -811,14 +683,10 @@ int64_t rinzu_baseline_async_service(void *raw, int64_t service, int64_t argumen
     state->started_native_completions++;
     return (int64_t)rinzu_async_handle(future);
   }
-#ifdef RINZU_AOT_HAS_FILE_READ
-  if (service == 1)
-    return rinzu_baseline_async_file(raw, argument);
-#endif
-#ifdef RINZU_AOT_HAS_TIMER
-  if (service == 2)
-    return rinzu_baseline_async_timer(raw, argument);
-#endif
+  if (service == 1 && rinzu_app_v5.file_read)
+    return rinzu_app_v5.file_read(raw, argument);
+  if (service == 2 && rinzu_app_v5.timer)
+    return rinzu_app_v5.timer(raw, argument);
   (void)raw;
   (void)argument;
   (void)service;
@@ -953,20 +821,20 @@ static RinzuAsyncTask *rinzu_aot_dispatcher_ready_task(RinzuAsyncState *state, u
       ready = task;
   return ready;
 }
-static int rinzu_aot_dispatcher_ready(void *raw, unsigned lane) {
+RINZU_AOT_ASYNC_INTERNAL int rinzu_aot_dispatcher_ready(void *raw, unsigned lane) {
   RinzuAsyncState *state = raw;
   rinzu_async_owner(&state->runtime);
   return rinzu_aot_dispatcher_ready_task(state, lane) != NULL ||
          (lane == 1 && (rinzu_async_has_completion(&state->runtime) || state->completion_head));
 }
-static int rinzu_aot_dispatcher_can_enter(void *raw) {
+RINZU_AOT_ASYNC_INTERNAL int rinzu_aot_dispatcher_can_enter(void *raw) {
   RinzuAsyncState *state = raw;
   rinzu_async_owner(&state->runtime);
   rinzu_owner_transition_t *owner = rinzu_context_transitions(state->root);
   return !state->root->callback_depth &&
          (owner->state == RINZU_OWNER_MANAGED || owner->state == RINZU_OWNER_NATIVE_SAFE);
 }
-static int rinzu_aot_dispatcher_step(void *raw, unsigned lane) {
+RINZU_AOT_ASYNC_INTERNAL int rinzu_aot_dispatcher_step(void *raw, unsigned lane) {
   RinzuAsyncState *state = raw;
   rinzu_async_owner(&state->runtime);
   RinzuContext *root = state->root;
@@ -985,7 +853,7 @@ static int rinzu_aot_dispatcher_step(void *raw, unsigned lane) {
     rinzu_owner_callback_leave(scope);
   return did;
 }
-static void rinzu_aot_completion_wake(void *raw) {
+RINZU_AOT_ASYNC_INTERNAL void rinzu_aot_completion_wake(void *raw) {
   rinzu_foreign_wake(raw);
 }
 #endif
@@ -1007,11 +875,6 @@ static void rinzu_aot_control_interrupt(RinzuContext *context, rinzu_async_futur
     (void)rinzu_async_cancel(future);
   }
 }
-#ifndef RINZU_AOT_STATIC_RUNTIME
-static int rinzu_aot_async_root_shutdown(RinzuContext *context) {
-  return context->async && context->async->explicit_shutdown;
-}
-#endif
 int64_t rinzu_baseline_task_control(void *raw, int64_t kind, int64_t handle) {
   RinzuContext *context = raw;
   RinzuAsyncState *state = rinzu_aot_async_state(context);
@@ -1152,7 +1015,8 @@ static void rinzu_aot_async_wait_completion_turn(RinzuContext *context, uint64_t
     }
   } while (turn->task);
 }
-static void rinzu_aot_async_wait(RinzuContext *context, rinzu_async_future_t *future) {
+RINZU_AOT_ASYNC_INTERNAL void rinzu_aot_async_wait(RinzuContext *context,
+                                                   rinzu_async_future_t *future) {
   if (context->task) {
     context->task->waiting = future;
     RinzuAsyncTask *task = context->task;
@@ -1527,7 +1391,8 @@ RINZU_PROGRAM_API void rinzu_aot_async_print(RinzuAsyncState *state, int baselin
     first = 0;
     free(value);
   }
-  printf("\nRINZU_TRACE={\"schema\":\"rinzu.event-trace\",\"version\":1,\"producer\":\"rinzu-aot\","
+  printf("\nRINZU_TRACE={\"schema\":\"rinzu.event-trace\",\"version\":1,\"producer\":"
+         "\"" RINZU_AOT_TRACE_PRODUCER "\","
          "\"context\":{\"resume-domain\":\"main\",\"resources\":\"%s\"},\"events\":[",
          baseline ? "baseline" : "leaked");
   unsigned long long sequence = 0;

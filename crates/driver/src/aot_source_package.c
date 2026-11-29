@@ -16,7 +16,6 @@
 #ifndef RINZU_SOURCE_DLOPEN
 #define RINZU_SOURCE_DLOPEN dlopen
 #endif
-/* RINZU_JIT_SHARED_BEGIN */
 typedef struct {
   unsigned char key[32];
   const char *symbol;
@@ -38,7 +37,6 @@ typedef struct {
   int check_digest;
   unsigned char digest[32];
 } RinzuNativeSlot;
-/* RINZU_JIT_SHARED_END */
 static _Noreturn void rinzu_source_package_failure(void) {
   static const char message[] = "rinzu: invalid source package artifact during AOT startup\n";
   (void)write(STDERR_FILENO, message, sizeof message - 1);

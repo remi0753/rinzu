@@ -1,6 +1,9 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
+#[path = "support/source_platform.rs"]
+#[allow(dead_code)]
+mod platform;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 #[path = "fixtures/native_callback_return_sdk/faults.rs"]
@@ -21,12 +24,11 @@ fn replace(source: String, needle: &str, replacement: &str) -> String {
     source.replace(needle, replacement)
 }
 fn instrument(app: &Path, sanitized: bool) -> PathBuf {
-    let mut source = std::fs::read_to_string(app.join("build/return_app.runtime.c")).unwrap();
+    let mut source = platform::native_probe_source(&app.join("build/return_app"));
     source = replace(
         source,
-        "#include \"rinzu/callback_return.h\"",
+        "#ifndef RINZU_NATIVE_CALL_EVENT",
         r#"
-#include "rinzu/callback_return.h"
 static const unsigned char *rinzu_test_return_copy(const unsigned char *input,size_t prefix,size_t length,unsigned string,unsigned fallback) {
   const char *kind=getenv("RINZU_TEST_RETURN_KIND");
   const char *phase=getenv("RINZU_TEST_RETURN_PHASE");
@@ -40,6 +42,7 @@ static const unsigned char *rinzu_test_return_copy(const unsigned char *input,si
   return result;
 }
 #define rinzu_callback_return_buffer_copy rinzu_test_return_copy
+#ifndef RINZU_NATIVE_CALL_EVENT
 "#,
     );
     source = replace(
@@ -71,7 +74,7 @@ uint64_t result=0;
     source = replace(
         source,
         "  rinzu_aot_source_native_startup();",
-        "  rinzu_aot_source_native_startup();if(pthread_once(&rinzu_program_schema_once,rinzu_init_program_schema))_Exit(90);rinzu_test_baseline_count=rinzu_test_count;rinzu_test_baseline_bytes=rinzu_test_bytes;",
+        "  rinzu_aot_source_native_startup();rinzu_test_baseline_count=rinzu_test_count;rinzu_test_baseline_bytes=rinzu_test_bytes;",
     );
     source = replace(
         source,
@@ -102,6 +105,7 @@ puts("PASS callback return allocation baseline contains process buffers only");r
         .arg(manifest.join("../runtime/src/callback_template.S"))
         .arg("-I")
         .arg(manifest.join("../../include"));
+    platform::link_static_native_probe(&mut command);
     if sanitized {
         command.args(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]);
     }

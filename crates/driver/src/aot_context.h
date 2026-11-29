@@ -36,7 +36,5 @@ typedef struct RinzuContext {
 #ifdef RINZU_AOT_SYNC_EXIT_STATUS
   int exit_status;
 #endif
-#ifdef RINZU_AOT_STATIC_RUNTIME
   const int *explicit_shutdown;
-#endif
 } RinzuContext;

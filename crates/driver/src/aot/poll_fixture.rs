@@ -1,5 +1,5 @@
 pub(super) fn source() -> String {
-    let runtime = include_str!("../aot_source_async.c");
+    let runtime = include_str!("runtime.c");
     let helpers = ["rinzu_aot_async_cancelled", "rinzu_aot_async_root_shutdown"]
         .map(|name| c_function(runtime, name))
         .join("\n");

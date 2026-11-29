@@ -12,7 +12,7 @@ On macOS, install Apple's command-line development tools.
 xcode-select --install
 ```
 
-On x86_64 Linux, install Clang, an ELF linker, and the development files for glibc and GCC. Linux native SDK loading uses OpenSSL. On Debian 13, install `libssl-dev`, `libacl1-dev`, `libcurl4-openssl-dev`, `libsqlite3-dev`, and `libsdl2-dev` to build all available standard and official SDKs. Keep their corresponding runtime libraries available when launching the generated applications.
+On x86_64 Linux, install Clang, an ELF linker, and the development files for glibc, GCC, and OpenSSL. The AOT and compiled JIT runtimes use OpenSSL to verify native SDKs. On Debian 13, install `libssl-dev`, `libacl1-dev`, `libcurl4-openssl-dev`, `libsqlite3-dev`, and `libsdl2-dev` to build all available standard and official SDKs. Keep their corresponding runtime libraries available when launching the generated applications.
 
 Use rustup to install Rust. The repository's `rust-toolchain.toml` selects the required toolchain and components.
 

@@ -18,16 +18,11 @@ DATABASE = (
 ).resolve()
 LLVM_MAJOR = 21
 EXTENSIONS = {".c", ".h", ".m", ".cpp", ".mm"}
-JIT_UNITS = ("compiled-async.runtime.c", "compiled-async.program.c")
-JIT_HEADER = "compiled-async.shared.h"
-MARKERS = {
-    "SOURCE_NATIVE_RECORD_LAYOUTS": "RINZU_TOOLING_RECORD_LAYOUTS",
-    "SOURCE_NATIVE_PLANS": "RINZU_TOOLING_PLANS",
-    "SOURCE_NATIVE_STARTUP": "RINZU_TOOLING_STARTUP",
-    "JIT_ENTRY_COUNTS": None,
+POLL_MARKERS = {
     "CURRENT_ASYNC_HELPERS": "RINZU_TOOLING_POLL_ASYNC_HELPERS",
     "CURRENT_POLL_BODY": "RINZU_TOOLING_POLL_BODY",
 }
+AOT_UNITS = ("runtime.c", "async_runtime.c", "native_runtime.c", "json_runtime.c")
 MACOS_ONLY = (
     "crates/driver/src/aot_supplant.c",
     "crates/driver/tests/fixtures/native_capsule_sdk",
@@ -128,17 +123,51 @@ def included_header_contexts(target):
     socket = ROOT / "sdk/socket/native/src"
     metadata = io / f"file_metadata_{platform}.h"
     readiness = socket / f"readiness_{platform}.h"
-    return {
+    contexts = {
         io / "file_metadata.h": (io / "whole_file.c", metadata, io / "file_metadata.h"),
         metadata: (io / "whole_file.c", metadata),
         readiness: (socket / "socket.c", readiness),
     }
 
+    aot = ROOT / "crates/driver/src/aot"
+    common = aot / "runtime.c"
+    async_runtime = aot / "async_runtime.c"
+    native = aot / "native_runtime.c"
+    context_flags = {}
+
+    def include(consumer, *fragments):
+        for fragment in fragments:
+            contexts[aot.parent / fragment] = (consumer, aot.parent / fragment)
+
+    include(common, "aot_arguments.c", "aot_collections.c", "aot_control.c", "aot_data.c",
+            "aot_error_trace.c", "aot_errors.c", "aot_report.c", "aot_return.c",
+            "aot_safepoint.c", "aot_stdio.c", "aot_sync_main.c", "aot_transition.c",
+            "aot_userdata.c", "aot_value_ops.c")
+    include(async_runtime, "aot_async_main.c", "aot_source_async.c", "aot_typed_worker.c")
+    include(native, "aot_source_native.c", "aot_source_package.c", "aot_supplant.c")
+    include(aot / "json_runtime.c", "aot_json.c")
+    runtime_header = aot / "runtime.h"
+    contexts.update({
+        runtime_header: (common, runtime_header),
+        aot / "app.h": (common, runtime_header, aot / "app.h"),
+        aot / "data_ops.h": (common, runtime_header, aot / "data_ops.h"),
+        aot.parent / "aot_context.h": (common, runtime_header, aot.parent / "aot_context.h"),
+        aot / "async_state.h": (async_runtime, aot.parent / "aot_source_async.c", aot / "async_state.h"),
+        aot / "native_tables.h": (native, aot.parent / "aot_source_native.c", aot / "native_tables.h"),
+        aot / "jit_runtime.c": (common, aot / "jit_runtime.c"),
+        aot / "jit_options.h": (common, runtime_header, aot / "jit_options.h"),
+        aot / "preparation_probe.h": (common, runtime_header, aot / "preparation_probe.h"),
+    })
+    for file in (aot / "jit_runtime.c", aot / "jit_options.h"):
+        context_flags[file] = ["-DRINZU_PRECOMPILED_JIT=1"]
+    context_flags[aot / "preparation_probe.h"] = ["-DRINZU_AOT_PREPARATION_TESTING=1"]
+    return contexts, context_flags
+
 
 def prefix_before_include(file, included):
     source = file.read_text()
     match = re.search(
-        r'^[ \t]*#include "' + re.escape(included.name) + r'"[ \t]*$',
+        r'^[ \t]*#include "' + r'(?:[^"\n]*/)?' + re.escape(included.name) + r'"[ \t]*$',
         source,
         flags=re.MULTILINE,
     )
@@ -188,7 +217,7 @@ def format_files(paths, write=False):
 
 def fragment_match(template, source):
     """Locate a real generated fragment, retaining the generator's substitutions."""
-    parts = re.split(r"/\* (" + "|".join(MARKERS) + r") \*/", template)
+    parts = re.split(r"/\* (" + "|".join(POLL_MARKERS) + r") \*/", template)
     expression = re.escape(parts[0])
     for marker, text in zip(parts[1::2], parts[2::2]):
         expression += rf"(?P<{marker}>.*?)" + re.escape(text)
@@ -201,17 +230,6 @@ def entry(file, flags, compiler="clang"):
         "file": str(file),
         "arguments": [compiler, *flags, "-c", str(file)],
     }
-
-
-def source_location(source, offset, unit):
-    file, line = str(unit), 1
-    for text in source[:offset].splitlines(keepends=True):
-        directive = re.fullmatch(r'#line (\d+) "([^"]+)"\n?', text)
-        if directive:
-            line, file = int(directive[1]), directive[2]
-        else:
-            line += text.count("\n")
-    return file, line
 
 
 def compilation_database(driver=None):
@@ -241,88 +259,13 @@ def compilation_database(driver=None):
     for option, value in zip(sdl_arguments[::2], sdl_arguments[1::2]):
         if option in {"-I", "-D", "-F"}:
             sdl_flags.extend([option, value])
-    guard_names = json.loads((DATABASE / "fixture-sources.json").read_text())
-    sources = {
-        DATABASE / name: (DATABASE / name).read_text()
-        for name in [
-            "source-platform.runtime.c",
-            "compiled-async.c",
-            "async-wait.c",
-            "typed-worker.c",
-            "json.runtime.c",
-            *JIT_UNITS,
-            JIT_HEADER,
-            *guard_names,
-        ]
-    }
     files = compilation_files(target)
-    included_headers = included_header_contexts(target)
-    fragments = [file for file in files if file.parent == ROOT / "crates/driver/src"]
-    fragments += [
-        ROOT / "crates/driver/tests/fixtures" / name
-        for name in ["async_wait_cycle.c", "typed_worker_resources.c", *guard_names]
-    ]
+    included_headers, context_flags = included_header_contexts(target)
+    poll_fixture = ROOT / "crates/driver/tests/fixtures/poll_state_matrix.c"
+    poll_unit = DATABASE / poll_fixture.name
     commands, units, contexts = [], [], {}
-    # clangd parses the original fragment after a generated prefix. Conditional
-    # includes supply the same schema/plan substitutions as the real generator.
-    # clang-tidy analyzes the complete generated TU, including its static callees.
-    for file in fragments:
-        template = file.read_text()
-        candidates = sources.items()
-        if file.name in {"compiled_async_shared.h", "compiled_async_program.h"}:
-            candidates = [(DATABASE / JIT_HEADER, sources[DATABASE / JIT_HEADER])]
-        for unit, source in candidates:
-            match = fragment_match(template, source)
-            if match:
-                break
-        else:
-            raise RuntimeError(
-                f"no generated compile context for {file.relative_to(ROOT)}"
-            )
-        directory = DATABASE / "contexts" / file.relative_to(ROOT)
-        directory.mkdir(parents=True, exist_ok=True)
-        prefix = directory / "prefix.h"
-        # A prefix extracted from the generated header opens its outer guard.
-        # Close that guard while retaining its declarations for clangd.
-        prefix.write_text(
-            source[: match.start()] + ("\n#endif\n" if unit.name == JIT_HEADER else "")
-        )
-        # Later fragments consume these globals. The complete TU still checks
-        # unused variables; the editor's prefix-only view cannot do that.
-        extra = [
-            "-include",
-            str(prefix),
-            "-Wno-undefined-internal",
-            "-Wno-unused-variable",
-        ]
-        for marker, replacement in match.groupdict().items():
-            macro = MARKERS[marker]
-            if macro:
-                header = directory / f"{marker}.h"
-                header.write_text(replacement)
-                extra.append(f'-D{macro}="{header}"')
-            else:
-                extra += [
-                    f"-D{name}={value}"
-                    for name, value in re.findall(
-                        r"#define (RINZU_JIT_\w+) (\d+)", replacement
-                    )
-                ]
-        commands.append(
-            entry(file, flags + extra, compiler)
-        )
-        if unit.name == JIT_HEADER:
-            commands.append(
-                entry(
-                    file, flags + extra + ["-DRINZU_RUNTIME_IMPLEMENTATION=1"], compiler
-                )
-            )
-            contexts[str(file)] = [str(DATABASE / name) for name in JIT_UNITS]
-        else:
-            contexts[str(file)] = [str(unit)]
-
     for file in files:
-        if file in fragments or file in included_headers:
+        if file == poll_fixture or file in included_headers:
             continue
         extra = ["-I", str(file.parent)]
         if file.suffix == ".cpp" and (
@@ -408,9 +351,12 @@ def compilation_database(driver=None):
             entry(
                 file,
                 consumer_flags
+                + context_flags.get(file, [])
+                + [option for directory in dict.fromkeys(ancestor.parent for ancestor in chain)
+                   for option in ("-iquote", str(directory))]
                 + [
                     "-x",
-                    "c-header",
+                    "c-header" if file.suffix == ".h" else "c",
                     "-include",
                     str(prefix),
                     "-Wno-undefined-internal",
@@ -421,71 +367,41 @@ def compilation_database(driver=None):
         )
         contexts[str(file)] = [str(consumer)]
 
-    # Map generated lines back to the source templates so CLI diagnostics name
-    # editable files. Keep substituted code in the TU rather than mocking it.
-    for unit, source in sources.items():
-        if unit.name in {*JIT_UNITS, JIT_HEADER}:
-            source = (DATABASE / f"mapped-{unit.name}").read_text()
-        for file in fragments:
-            template = file.read_text()
-            # Some templates occur inside another template's substituted marker.
-            # Re-match the current text to retain both mappings and valid offsets.
-            match = fragment_match(template, source)
-            if not match:
-                continue
-            parts = re.split(r"/\* (" + "|".join(MARKERS) + r") \*/", template)
-            mapped = f'#line 1 "{file}"\n{parts[0]}'
-            line = 1 + parts[0].count("\n")
-            for marker, text in zip(parts[1::2], parts[2::2]):
-                generated_file, generated_line = source_location(
-                    source, match.start(marker), unit
-                )
-                mapped += (
-                    f'\n#line {generated_line} "{generated_file}"\n{match.group(marker)}'
-                    f'\n#line {line} "{file}"\n{text}'
-                )
-                line += text.count("\n")
-            generated_file, generated_line = source_location(source, match.end(), unit)
-            mapped += f'\n#line {generated_line} "{generated_file}"\n'
-            source = source[: match.start()] + mapped + source[match.end() :]
-        output = DATABASE / f"lint-{unit.name}"
-        if unit.name in JIT_UNITS:
-            source = source.replace(
-                f'#include "{JIT_HEADER}"', f'#include "lint-{JIT_HEADER}"'
-            )
-        output.write_text(source)
-        if unit.name == JIT_HEADER:
-            continue
-        # Split templates retain #line origins even after linkage/declarations
-        # change. A scoped lint must include every actual consumer, while
-        # clangd can keep its one complete prefix for the original fragment.
-        origins = set(re.findall(r'^#line \d+ "([^"]+)"$', source, flags=re.MULTILINE))
-        if unit.name in JIT_UNITS:
-            origins.update(
-                re.findall(
-                    r'^#line \d+ "([^"]+)"$',
-                    (DATABASE / f"mapped-{JIT_HEADER}").read_text(),
-                    flags=re.MULTILINE,
-                )
-            )
-        for file in origins & contexts.keys():
-            if str(unit) not in contexts[file]:
-                contexts[file].append(str(unit))
-        commands.append(
-            entry(
-                output,
-                [flag for flag in flags if flag != "-Wno-unused-function"],
-                compiler,
-            )
-        )
-        units.append(str(output))
-        contexts = {
-            file: [
-                str(output) if context == str(unit) else context
-                for context in consumers
-            ]
-            for file, consumers in contexts.items()
-        }
+    # Check the fixed AOT translation units in their shared-image mode as well.
+    aot = ROOT / "crates/driver/src/aot"
+    for name in AOT_UNITS:
+        source = aot / name
+        unit = DATABASE / f"jit-{name}"
+        unit.write_text(f'#define RINZU_PRECOMPILED_JIT 1\n#include "{source}"\n')
+        commands.append(entry(unit, flags, compiler))
+        units.append(str(unit))
+        contexts.setdefault(str(source), [str(source)]).append(str(unit))
+        for consumers in contexts.values():
+            if str(source) in consumers and str(unit) not in consumers:
+                consumers.append(str(unit))
+
+    common = aot / "runtime.c"
+    probe = DATABASE / "probe-runtime.c"
+    probe.write_text(f'#define RINZU_AOT_PREPARATION_TESTING 1\n#include "{common}"\n')
+    commands.append(entry(probe, flags, compiler))
+    units.append(str(probe))
+    for name in ("jit_runtime.c", "jit_options.h"):
+        contexts[str(aot / name)] = [str(DATABASE / "jit-runtime.c")]
+    contexts[str(aot / "preparation_probe.h")] = [str(probe)]
+
+    # clangd resolves the selected poll code in its model context.
+    match = fragment_match(poll_fixture.read_text(), poll_unit.read_text())
+    if not match:
+        raise RuntimeError(f"missing poll model context for {poll_fixture}")
+    poll_flags = []
+    for marker, body in match.groupdict().items():
+        header = DATABASE / f"{marker}.h"
+        header.write_text(body)
+        poll_flags.append(f'-D{POLL_MARKERS[marker]}="{header}"')
+    commands.append(entry(poll_fixture, flags + poll_flags, compiler))
+    commands.append(entry(poll_unit, flags, compiler))
+    units.append(str(poll_unit))
+    contexts[str(poll_fixture)] = [str(poll_unit)]
     (DATABASE / "compile_commands.json").write_text(
         json.dumps(commands, indent=2) + "\n"
     )

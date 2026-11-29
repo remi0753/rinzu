@@ -120,10 +120,18 @@ fn machine_code_counts(output: &Output, phase: &str) -> (u64, u64) {
     )
 }
 
-fn runtime_links(output: &Output) -> usize {
-    timing_records(output)
-        .filter(|record| record["phase"] == "jit.runtime.link")
-        .count()
+fn precompiled_runtime(output: &Output) {
+    assert!(phase(output, "jit.runtime.install"));
+    assert!(phase(output, "jit.runtime.dlopen"));
+    assert!(phase(output, "jit.descriptor"));
+    for phase_name in [
+        "jit.runtime.generate",
+        "jit.runtime.clang",
+        "jit.runtime.link",
+    ] {
+        assert!(!phase(output, phase_name), "{phase_name}");
+    }
+    assert!(!hit(output, "compile async runtime source"));
 }
 
 #[test]
@@ -251,7 +259,7 @@ fn parallel_sdk_dependencies_preserve_descriptor_bytes_and_execution_order() {
 }
 
 #[test]
-fn compiled_runtime_cache_preserves_observation_managed_edits_and_resource_reports() {
+fn precompiled_runtime_preserves_observation_managed_edits_and_resource_reports() {
     let fixture = Fixture::new();
     let run = |arguments: &[&str], timings| {
         // Cargo's test runner adds this override for the Rust toolchain.
@@ -265,10 +273,8 @@ fn compiled_runtime_cache_preserves_observation_managed_edits_and_resource_repor
     std::fs::write(&source, "import model;import rinzu.stdio;import rinzu.timer;fn adjustment()->Int{return 0;}async fn main(){try{await rinzu.timer.sleep(1);rinzu.stdio.writeLine(model.answer()+adjustment());}catch errors{panic(\"native call failed\");}}").unwrap();
     let cold = run(&[], true);
     success(&cold, b"42\n");
-    assert!(!hit(&cold, "compile async runtime source"));
-    assert_eq!(runtime_links(&cold), 1);
+    precompiled_runtime(&cold);
     assert!(phase(&cold, "jit.frontend.cache.store"));
-    assert!(phase(&cold, "jit.runtime.exact.store"));
     assert!(phase(&cold, "jit.managed.cache.store"));
     assert!(phase(&cold, "jit.managed.function-cache.store"));
     let (cold_functions, reused) = machine_code_counts(&cold, "jit.managed.lower");
@@ -284,8 +290,6 @@ fn compiled_runtime_cache_preserves_observation_managed_edits_and_resource_repor
     let warm = run(&[], true);
     success(&warm, b"42\n");
     assert!(phase(&warm, "jit.frontend.cache.hit"));
-    assert!(phase(&warm, "jit.runtime.exact.hit"));
-    assert!(phase(&warm, "jit.runtime.cache.codesign"));
     assert!(phase(&warm, "jit.managed.cache.hit"));
     assert!(!phase(&warm, "jit.managed.function-cache.lookup"));
     assert!(!phase(&warm, "jit.managed.lower"));
@@ -299,14 +303,7 @@ fn compiled_runtime_cache_preserves_observation_managed_edits_and_resource_repor
     assert_eq!(audit["executable_mappings"], audit["icache_flushes"]);
     assert_eq!(audit["rwx_mappings"], 0);
     assert!(!phase(&warm, "frontend"));
-    assert!(!phase(&warm, "jit.runtime.generate"));
-    assert!(!hit(&warm, "compile async runtime source"));
-    assert_eq!(
-        runtime_links(&warm),
-        0,
-        "{}",
-        String::from_utf8_lossy(&warm.stderr)
-    );
+    precompiled_runtime(&warm);
     let generation = std::fs::read_dir(fixture.0.join("cache/jit-code-v1"))
         .unwrap()
         .next()
@@ -317,7 +314,6 @@ fn compiled_runtime_cache_preserves_observation_managed_edits_and_resource_repor
     std::fs::write(&machine, b"partial machine code").unwrap();
     let repaired_code = run(&[], true);
     success(&repaired_code, b"42\n");
-    assert!(phase(&repaired_code, "jit.runtime.exact.hit"));
     assert!(phase(&repaired_code, "jit.managed.cache.miss"));
     assert_eq!(
         machine_code_counts(&repaired_code, "jit.managed.lower"),
@@ -340,9 +336,7 @@ fn compiled_runtime_cache_preserves_observation_managed_edits_and_resource_repor
     success(&traced, b"42\n");
     assert!(phase(&traced, "jit.frontend.cache.hit"));
     assert!(phase(&traced, "jit.managed.cache.hit"));
-    assert!(!phase(&traced, "jit.runtime.exact.hit"));
-    assert!(hit(&traced, "compile async runtime source"));
-    assert_eq!(runtime_links(&traced), 1);
+    precompiled_runtime(&traced);
     std::fs::write(
         &source,
         std::fs::read_to_string(&source)
@@ -352,7 +346,7 @@ fn compiled_runtime_cache_preserves_observation_managed_edits_and_resource_repor
     .unwrap();
     let edited = run(&[], true);
     success(&edited, b"43\n");
-    assert_eq!(runtime_links(&edited), 0);
+    precompiled_runtime(&edited);
     assert!(phase(&edited, "frontend"));
     assert!(!phase(&edited, "jit.frontend.cache.hit"));
     assert!(!phase(&edited, "jit.managed.cache.hit"));
@@ -372,28 +366,15 @@ fn compiled_runtime_cache_preserves_observation_managed_edits_and_resource_repor
     ];
     let first_report = run(&arguments, true);
     success(&first_report, b"43\n");
-    assert_eq!(runtime_links(&first_report), 1);
+    precompiled_runtime(&first_report);
     let reported = run(&arguments, true);
     success(&reported, b"43\n");
     assert!(phase(&reported, "jit.frontend.cache.hit"));
-    assert!(phase(&reported, "jit.runtime.exact.hit"));
     assert!(phase(&reported, "jit.managed.cache.hit"));
-    assert_eq!(runtime_links(&reported), 0);
+    precompiled_runtime(&reported);
     assert!(Path::new(&report).is_file());
-    for entry in std::fs::read_dir(fixture.0.join("cache/jit-runtime-v1")).unwrap() {
-        std::fs::write(
-            entry.unwrap().path().join("compiled-async.dylib"),
-            b"bad runtime image",
-        )
-        .unwrap();
-    }
-    let rebuilt = run(&arguments, true);
-    success(&rebuilt, b"43\n");
-    assert_eq!(runtime_links(&rebuilt), 1);
-    let recovered = run(&arguments, true);
-    success(&recovered, b"43\n");
-    assert_eq!(runtime_links(&recovered), 0);
-    assert!(phase(&recovered, "jit.runtime.exact.hit"));
+    assert!(!fixture.0.join("cache/jit-runtime-v1").exists());
+    assert!(!fixture.0.join("cache/jit-run-runtime-v2").exists());
 
     let extra_source = fixture.0.join("sdk/src/extra.rinzu");
     std::fs::write(&extra_source, "fn").unwrap();
@@ -480,8 +461,6 @@ fn compiled_runtime_cache_preserves_observation_managed_edits_and_resource_repor
     for name in [
         "jit.frontend.cache.store",
         "jit.managed.cache.store",
-        "jit.runtime.cache.store",
-        "jit.runtime.exact.store",
         "native.package.early.store",
     ] {
         assert!(
@@ -585,8 +564,6 @@ fn long_running_main_commits_before_waiting_and_hits_after_sigterm_restart() {
         "jit.frontend.cache.store",
         "jit.managed.cache.store",
         "jit.managed.function-cache.store",
-        "jit.runtime.cache.store",
-        "jit.runtime.exact.store",
     ] {
         assert!(
             records
@@ -595,13 +572,7 @@ fn long_running_main_commits_before_waiting_and_hits_after_sigterm_restart() {
             "{phase} was not committed before Main waited: {records:#?}"
         );
     }
-    for namespace in [
-        "jit-frontend-v1",
-        "jit-code-v1",
-        "jit-functions-v1",
-        "jit-runtime-v1",
-        "jit-run-runtime-v2",
-    ] {
+    for namespace in ["jit-frontend-v1", "jit-code-v1", "jit-functions-v1"] {
         assert_eq!(
             std::fs::read_dir(fixture.0.join("cache").join(namespace))
                 .unwrap()
@@ -622,7 +593,7 @@ fn long_running_main_commits_before_waiting_and_hits_after_sigterm_restart() {
     for phase in [
         "jit.frontend.cache.hit",
         "jit.managed.cache.hit",
-        "jit.runtime.exact.hit",
+        "jit.runtime.install",
     ] {
         assert!(
             records.iter().any(|event| event["phase"] == phase),

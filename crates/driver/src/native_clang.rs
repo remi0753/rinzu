@@ -80,11 +80,6 @@ impl TargetClang {
         })
     }
 
-    pub fn verify(&self) -> Result<(), String> {
-        self.verify_selection()?;
-        self.inputs.verify()
-    }
-
     pub(crate) fn verify_with_inputs(&self, inputs: &InputSnapshot) -> Result<(), String> {
         self.verify_selection()?;
         InputSnapshot::verify_all([&self.inputs, inputs])

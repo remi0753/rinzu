@@ -1,6 +1,5 @@
 #include <stdarg.h>
 #include <fcntl.h>
-#ifdef RINZU_AOT_BUFFERED_REPORT
 /* Reports are assembled on Main. Diagnostic emitters use raw stderr writes;
  * a FILE lock cannot protect a multi-part report from those writes. Publish
  * the report only after every emitter and physical Worker has returned. */
@@ -49,6 +48,10 @@ RINZU_PROGRAM_API int rinzu_report_printf(const char *format, ...) {
   return length;
 }
 RINZU_PROGRAM_API int rinzu_report_flush(void) {
+#ifdef RINZU_PRECOMPILED_JIT
+  rinzu_report_active = 0;
+  return 0;
+#else
   const char *path = getenv("RINZU_EVIDENCE_OUTPUT");
   if (path && fflush(NULL))
     _Exit(86);
@@ -72,11 +75,5 @@ RINZU_PROGRAM_API int rinzu_report_flush(void) {
   rinzu_report_length = rinzu_report_capacity = 0;
   rinzu_report_active = 0;
   return failed != 0;
-}
-#else
-/* Compiled JIT already captures reports in its per-image native buffer. */
-RINZU_PROGRAM_API void rinzu_report_begin(void) {}
-RINZU_PROGRAM_API int rinzu_report_flush(void) {
-  return 0;
-}
 #endif
+}

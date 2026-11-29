@@ -1,7 +1,9 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
-use std::path::Path;
+#[path = "support/source_platform.rs"]
+#[allow(dead_code)]
+mod platform;
 use std::process::{Command, Output};
 #[path = "fixtures/native_dispatcher_sdk/setup.rs"]
 mod fixture;
@@ -99,29 +101,9 @@ fn main_continuations_wake_inside_supplant_on_jit_aot_signed_and_sanitized_paths
             .output()
             .unwrap(),
     );
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let sanitized = app.join("build/dispatcher-sanitized");
     success(
-        &Command::new("clang")
-            .args([
-                "-std=c11",
-                "-O1",
-                "-g",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pthread",
-                "-fsanitize=address,undefined",
-                "-fno-omit-frame-pointer",
-            ])
-            .arg(app.join("build/dispatcher_app.o"))
-            .arg(app.join("build/dispatcher_app.runtime.c"))
-            .arg(manifest.join("../runtime/src/callback_entry.c"))
-            .arg(manifest.join("../runtime/src/callback_template.S"))
-            .arg(manifest.join("../runtime/src/owner_dispatcher.c"))
-            .args(["-framework", "CoreFoundation"])
-            .arg("-I")
-            .arg(manifest.join("../../include"))
+        &platform::sanitizer_command(&app.join("build/dispatcher_app"))
             .arg("-o")
             .arg(&sanitized)
             .output()

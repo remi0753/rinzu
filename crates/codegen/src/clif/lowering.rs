@@ -14,7 +14,6 @@ pub(super) fn define_function<M: Module>(
     colocate_runtime_calls: bool,
     evidence: &mut CompileEvidence,
     inspection: Option<&mut Vec<(String, String)>>,
-    c_output: Option<&mut CFunctions>,
 ) -> Result<usize> {
     let info = functions
         .get(&function.name)
@@ -27,7 +26,6 @@ pub(super) fn define_function<M: Module>(
         .signature
         .clone();
     let mut string_literals = HashMap::new();
-    let mut literal_bytes = HashMap::new();
     for operation in function.blocks.iter().flat_map(|block| &block.operations) {
         let bytes = match &operation.kind {
             OperationKind::Constant(ConstantValue::String(text)) => text.as_bytes(),
@@ -41,7 +39,6 @@ pub(super) fn define_function<M: Module>(
             let mut description = DataDescription::new();
             description.define(bytes.to_vec().into_boxed_slice());
             module.define_data(data, &description)?;
-            literal_bytes.insert(data.as_u32(), bytes.to_vec());
             Some(module.declare_data_in_func(data, &mut context.func))
         };
         string_literals.insert(operation.result.as_ref().unwrap().id, address);
@@ -51,7 +48,6 @@ pub(super) fn define_function<M: Module>(
         .then(|| LinkValues::declare(module, &mut context.func))
         .transpose()?;
     let mut builder_context = FunctionBuilderContext::new();
-    let c_managed_signatures;
     {
         let target_config = module.target_config();
         let source_async =
@@ -232,7 +228,6 @@ pub(super) fn define_function<M: Module>(
                 });
             }
         }
-        c_managed_signatures = managed_signatures.values().copied().collect::<HashSet<_>>();
         let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
         lower_function(
             &mut builder,
@@ -299,82 +294,6 @@ pub(super) fn define_function<M: Module>(
         text.push_str(&context.func.display().to_string());
         rows.push((function.name.clone(), text));
         return Ok(0);
-    }
-    if let Some(output) = c_output {
-        if function.is_async {
-            output
-                .fallbacks
-                .insert(function.name.clone(), "async body".into());
-        } else {
-            let emitted = (|| -> Result<crate::c_lowering::Emission> {
-                let mut imports = HashMap::new();
-                for (reference, external) in context.func.dfg.ext_funcs.iter() {
-                    if let cranelift_codegen::ir::ExternalName::User(name) = &external.name {
-                        let name = &context.func.params.user_named_funcs()[*name];
-                        if name.namespace == 0 {
-                            let declaration = module
-                                .declarations()
-                                .get_function_decl(FuncId::from_u32(name.index));
-                            imports.insert(
-                                reference,
-                                declaration
-                                    .name
-                                    .clone()
-                                    .ok_or_else(|| anyhow!("anonymous C import"))?,
-                            );
-                        }
-                    }
-                }
-                let mut literals = HashMap::new();
-                for (global, data) in context.func.global_values.iter() {
-                    let cranelift_codegen::ir::GlobalValueData::Symbol {
-                        name: cranelift_codegen::ir::ExternalName::User(name),
-                        offset,
-                        tls: false,
-                        ..
-                    } = data
-                    else {
-                        bail!("unsupported C global")
-                    };
-                    let name = &context.func.params.user_named_funcs()[*name];
-                    ensure!(name.namespace == 1, "non-data C global");
-                    literals.insert(
-                        global,
-                        (
-                            literal_bytes
-                                .get(&name.index)
-                                .ok_or_else(|| anyhow!("nonliteral C global"))?
-                                .clone(),
-                            offset.bits(),
-                        ),
-                    );
-                }
-                crate::c_lowering::emit(
-                    &context.func,
-                    &info.symbol,
-                    &imports,
-                    &literals,
-                    &c_managed_signatures,
-                    module.isa(),
-                )
-            })();
-            match emitted {
-                Ok(emission) => {
-                    output.source.push_str(&format!(
-                        "/* {} lowered SSA instructions */\n",
-                        emission.instructions
-                    ));
-                    output.source.push_str(&emission.source);
-                    output.names.push(function.name.clone());
-                    return Ok(0);
-                }
-                Err(error) => {
-                    output
-                        .fallbacks
-                        .insert(function.name.clone(), error.to_string());
-                }
-            }
-        }
     }
     if module.declarations().get_function_decl(info.id).linkage == Linkage::Import {
         module.declare_function(&info.symbol, Linkage::Export, &info.signature)?;

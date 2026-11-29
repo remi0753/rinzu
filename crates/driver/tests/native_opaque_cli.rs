@@ -8,6 +8,9 @@ mod fixture;
 
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
+#[path = "support/source_platform.rs"]
+#[allow(dead_code)]
+mod platform;
 
 fn cli(app: &Path, command: &str) -> Output {
     Command::new(frozen_cli::path())
@@ -105,6 +108,7 @@ fn compile_instrumented(app: &Path, source: &str, sanitized: bool) -> PathBuf {
         .arg(manifest.join("../runtime/src/callback_template.S"))
         .arg("-I")
         .arg(manifest.join("../../include"));
+    platform::link_static_native_probe(&mut command);
     if sanitized {
         command.args(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]);
     }
@@ -119,7 +123,7 @@ fn opaque_aot_reservation_faults_stop_before_entry_and_read_needs_no_allocation(
     let app = root.join("app");
     std::fs::write(app.join("src/main.rinzu"), "import objects; async fn main() { if objects.measure(42) != 42 { panic(\"wrong\"); } var caught = 0; try { let absent = objects.failure(); } catch nullError { caught = 1; } if caught != 1 { panic(\"missingError\"); } }").unwrap();
     success(&cli(&app, "build"));
-    let runtime = std::fs::read_to_string(app.join("build/opaque_app.runtime.c")).unwrap();
+    let runtime = platform::native_probe_source(&app.join("build/opaque_app"));
     let reserve = "call->opaque_result = rinzu_managed_reserve_opaque(data, plan->result_type);";
     assert_eq!(runtime.matches(reserve).count(), 1);
     let receive = "int status = rinzu_managed_receive_opaque(";

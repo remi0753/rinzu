@@ -58,13 +58,7 @@ fn static_runtime_slice_payloads_preserve_owner_oom_and_moving_gc_guards() {
         .output()
         .unwrap();
     assert!(built.status.success(), "{built:?}");
-    let source = format!(
-        "{}\n#define main c06_runtime_main\n#include {:?}\n#undef main\n{}",
-        include_str!("fixtures/virtual_bytes_option_alloc.h"),
-        repo.join("crates/driver/src/aot/runtime.c"),
-        include_str!("fixtures/virtual_bytes_option_guards.c"),
-    );
-    fs::write(root.join("guards.c"), source).unwrap();
+    let source = repo.join("crates/driver/tests/fixtures/virtual_bytes_option_guards.c");
     for sanitized in [false, true] {
         let mut command = Command::new("clang");
         command
@@ -77,7 +71,7 @@ fn static_runtime_slice_payloads_preserve_owner_oom_and_moving_gc_guards() {
                 "-I",
             ])
             .arg(repo.join("include"))
-            .arg(root.join("guards.c"))
+            .arg(&source)
             .arg(root.join("program.o"))
             .arg(repo.join("crates/runtime/src/standalone_interrupt.c"));
         if sanitized {

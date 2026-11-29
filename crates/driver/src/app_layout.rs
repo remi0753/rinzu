@@ -34,16 +34,4 @@ impl Layout {
             Ok(format!("Resources/SourcePackages/{relative}"))
         }
     }
-
-    pub fn startup(self, bundle_literal: &str) -> String {
-        if self == Self::Sidecars {
-            return format!(
-                "char *executable_directory = rinzu_source_executable_directory();\nchar *directory = rinzu_source_path(executable_directory, {}); free(executable_directory);\n",
-                bundle_literal
-            );
-        }
-        // Keep the existing canonical-path confinement, rooted at Contents for an app.
-        // This changes no generic loader behavior and needs no external symlinks.
-        "char *directory = rinzu_source_executable_directory();\nchar *macos = strrchr(directory, '/');\nif (!macos || strcmp(macos + 1, \"MacOS\")) rinzu_source_package_failure();\n*macos = 0;\nchar *contents = strrchr(directory, '/');\nif (!contents || strcmp(contents + 1, \"Contents\")) rinzu_source_package_failure();\n".into()
-    }
 }

@@ -307,33 +307,11 @@ fn exact_header_record_and_callback_types_preserve_aliases_across_backends() {
 
 fn sanitized(built: &AotBuild) -> PathBuf {
     let binary = with_suffix(&built.executable, ".sanitized");
-    let mut command = Command::new("clang");
-    command
-        .args([
-            "-std=c11",
-            "-O1",
-            "-g",
-            "-fsanitize=address,undefined",
-            "-fno-omit-frame-pointer",
-            "-pthread",
-        ])
-        .arg(&built.object)
-        .arg(with_suffix(&built.executable, ".runtime.c"))
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src/callback_entry.c"))
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src/callback_template.S"))
-        .arg("-I")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include"))
+    let output = super::test_platform::sanitizer_command(&built.executable)
         .arg("-o")
-        .arg(&binary);
-    if fs::read_to_string(with_suffix(&built.executable, ".runtime.c"))
-        .unwrap()
-        .contains("#define RINZU_AOT_HAS_SUPPLANT 1")
-    {
-        command
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src/owner_dispatcher.c"))
-            .args(["-framework", "CoreFoundation"]);
-    }
-    let output = command.output().unwrap();
+        .arg(&binary)
+        .output()
+        .unwrap();
     assert!(
         output.status.success(),
         "{}",

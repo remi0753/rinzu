@@ -7,18 +7,14 @@ use rinzu_abi::target::Target;
 ))]
 use rinzu_codegen::BaselineOptions;
 use rinzu_codegen::{
-    BaselineAotObject, CompiledRuntimeLibrary, PreparedAsyncJit, emit_source_async_aot_plans,
+    BaselineAotObject, CompiledRuntimeLibrary, PreparedAsyncJit, source_async_jit_plans,
 };
-use rinzu_compiler::{FrontendArtifact, Manifest, SourceNativeSignature};
+use rinzu_compiler::{FrontendArtifact, Manifest};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{CString, OsString, c_char};
 use std::path::{Path, PathBuf};
 
 mod managed_cache;
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-mod native_preload;
-mod runtime_cache;
-pub(crate) mod source;
 
 pub struct CompiledAsyncRun {
     pub output: String,
@@ -32,13 +28,13 @@ pub struct CompiledAsyncRun {
     pub rwx_mappings: usize,
     pub retired: bool,
 }
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 thread_local! {static PREPARATION_PROBE: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};}
 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 pub(crate) fn enable_preparation_probe() {
     PREPARATION_PROBE.with(|probe| probe.set(true));
 }
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 thread_local! {static FOREIGN_RETURN_PROBE: std::cell::Cell<Option<usize>> = const {std::cell::Cell::new(None)};}
 #[cfg(test)]
 thread_local! {static ERROR_TRACE_PROBE: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};}
@@ -49,106 +45,6 @@ pub(crate) fn configure_error_trace_probe() {
 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 pub(crate) fn configure_foreign_return_probe(count: usize) {
     FOREIGN_RETURN_PROBE.with(|probe| probe.set(Some(count)));
-}
-fn native_signatures(aot: &BaselineAotObject) -> Vec<&SourceNativeSignature> {
-    let mut signatures = aot
-        .native_signatures
-        .iter()
-        .filter(|signature| !signature.is_async)
-        .collect::<Vec<_>>();
-    signatures.sort_by(|a, b| a.name.cmp(&b.name));
-    signatures
-}
-pub(crate) fn runtime_source(
-    aot: &BaselineAotObject,
-    source: &str,
-    record_evidence: bool,
-) -> String {
-    runtime_source_with_locations(aot, source, record_evidence, None)
-}
-
-pub(crate) fn runtime_source_with_locations(
-    aot: &BaselineAotObject,
-    source: &str,
-    record_evidence: bool,
-    locations: Option<&Path>,
-) -> String {
-    let signatures = native_signatures(aot);
-    let mut prelude = source::template(
-        "compiled_async.c",
-        include_str!("compiled_async.c"),
-        locations,
-    )
-    .replace(
-        "/* JIT_ENTRY_COUNTS */",
-        &format!(
-            "#define RINZU_JIT_FUNCTION_COUNT {}\n#define RINZU_JIT_STUB_COUNT {}\n",
-            aot.functions.len(),
-            signatures.len()
-        ),
-    );
-    // Cast at the C call sites so Clang only compiles the actual dispatches.
-    // The generated table and Cranelift share the same function indices.
-    for function in &aot.functions {
-        let types = std::iter::once("void *")
-            .chain(std::iter::repeat_n("int64_t", function.parameter_count))
-            .collect::<Vec<_>>()
-            .join(",");
-        prelude.push_str(&format!(
-            "#define {} (*(int64_t (*)({types}))rinzu_jit_functions[{}])\n",
-            function.symbol, function.index
-        ));
-    }
-    // Supplant plans store a constant C function pointer. Keep a wrapper for
-    // those physical ABI stubs; managed calls use their JIT addresses directly.
-    for (index, _) in signatures
-        .iter()
-        .enumerate()
-        .filter(|(_, signature)| signature.is_supplant)
-    {
-        prelude.push_str(&format!("uint64_t rinzu_source_native_{index}(uint64_t address,const uint64_t *words) {{return ((uint64_t (*)(uint64_t,const uint64_t *))rinzu_jit_stubs[{index}])(address,words);}}\n"));
-    }
-    let mut source = source.replace(
-        "int main(int argc, char **argv) {",
-        "static int rinzu_jit_main(int argc,char **argv) {",
-    );
-    assert_eq!(
-        source.matches("rinzu_aot_source_native_startup();").count(),
-        1
-    );
-    source = source.replace("rinzu_aot_source_native_startup();", "{ uint64_t started = rinzu_jit_timing ? rinzu_jit_clock() : 0; rinzu_aot_source_native_startup(); if (rinzu_jit_timing) { uint64_t ended = rinzu_jit_clock(); rinzu_jit_timing->native_startup = started && ended >= started ? ended - started : 0; } rinzu_jit_publish(); }");
-    source = source.replace(
-        "char *executable_directory = rinzu_source_executable_directory();",
-        "char *executable_directory = rinzu_jit_directory_copy();",
-    );
-    source=source.replace("const char *cancel = getenv(\"RINZU_CANCEL_WORKER_AFTER_POLLS\"); if (cancel) context.cancel_after = strtoull(cancel, NULL, 10);", "context.cancel_after = rinzu_jit_cancel_worker_after;");
-    source = source.replace(
-        "async.runtime.record_evidence = getenv(\"RINZU_TRANSPORT_EVIDENCE\") != NULL;",
-        if record_evidence {
-            "async.runtime.record_evidence = 1;"
-        } else {
-            "async.runtime.record_evidence = 0;"
-        },
-    );
-    source = source
-        .replace("\"rinzu-aot\"", "\"rinzu-jit\"")
-        .replace("\\\"rinzu-aot\\\"", "\\\"rinzu-jit\\\"");
-    if !aot.native_call_plans.is_empty() {
-        prelude.push_str("RINZU_PROGRAM_API char *rinzu_jit_directory_copy(void) {size_t length=strlen(rinzu_jit_directory);if(length==SIZE_MAX)_Exit(71);char *copy=malloc(length+1);if(!copy)_Exit(71);memcpy(copy,rinzu_jit_directory,length+1);return copy;}\n");
-    }
-    /* Keep the executable-path utility referenced while replacing its source
-    bundle caller with the runtime's explicit, validated directory. */
-    if !aot.native_call_plans.is_empty() {
-        source=source.replace("static int rinzu_jit_main(int argc,char **argv) {", "static int rinzu_jit_main(int argc,char **argv) {\n(void)rinzu_source_executable_directory;");
-    }
-    format!(
-        "{prelude}\n{source}\n{}",
-        source::template(
-            "compiled_async_entry.c",
-            include_str!("compiled_async_entry.c"),
-            locations
-        )
-    )
 }
 fn checked<T>(value: std::io::Result<T>) -> Result<T, String> {
     rinzu_runtime::allocation::checked_io(value).map_err(|error| error.to_string())
@@ -256,6 +152,21 @@ fn run_configured(
     mut options: RunOptions<'_, '_>,
 ) -> Result<CompiledAsyncRun, String> {
     let dependencies = options.dependencies.take();
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    let foreign_return_probe = FOREIGN_RETURN_PROBE
+        .with(std::cell::Cell::take)
+        .unwrap_or(0);
+    #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
+    let foreign_return_probe = 0;
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    let runtime_image =
+        if PREPARATION_PROBE.with(std::cell::Cell::take) || foreign_return_probe != 0 {
+            include_bytes!(concat!(env!("OUT_DIR"), "/rinzu_jit_probe")).as_slice()
+        } else {
+            RUNTIME_IMAGE
+        };
+    #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
+    let runtime_image = RUNTIME_IMAGE;
     let _timing = rinzu_compiler::timing::span("jit.total");
     crate::jit_progress::phase("Compiling JIT code");
     let native_bindings = artifact
@@ -265,22 +176,19 @@ fn run_configured(
         .map(|import| (import.export_name.clone(), import.import_key))
         .collect::<HashMap<_, _>>();
     let plans_timing = rinzu_compiler::timing::span("jit.plans");
-    let aot =
-        emit_source_async_aot_plans(&artifact.ir, "main", &native_bindings).map_err(|error| {
-            crate::cli_diagnostics::stage_failure(
-                Some(&manifest.root.join(&manifest.entry)),
-                "async runtime code generation",
-                None,
-                &format!("{error:#}"),
-            )
-        })?;
-    let plan =
-        crate::aot::async_aot_plan(artifact, &aot)?.ok_or("compiled async requires async Main")?;
+    let aot = source_async_jit_plans(&artifact.ir, "main").map_err(|error| {
+        crate::cli_diagnostics::stage_failure(
+            Some(&manifest.root.join(&manifest.entry)),
+            "async runtime code generation",
+            None,
+            &format!("{error:#}"),
+        )
+    })?;
     drop(plans_timing);
     // Lowering does not resolve symbols or publish executable memory. Native
     // preparation stays on the caller's thread, as do linking and execution.
     let symbols = runtime_symbol_names(&aot);
-    let (runtime, (code, pending)) = std::thread::scope(|scope| {
+    let (runtime, (mut code, pending)) = std::thread::scope(|scope| {
         let prepare_managed = || {
             let _timing = rinzu_compiler::timing::span("jit.managed");
             managed_cache::prepare(
@@ -309,7 +217,7 @@ fn run_configured(
         } else {
             None
         };
-        let runtime = prepare_runtime(manifest, artifact, &aot, &plan, &options, dependencies);
+        let runtime = prepare_runtime(manifest, artifact, &aot, dependencies, runtime_image);
         let managed = match worker {
             Some(worker) => worker
                 .join()
@@ -318,6 +226,10 @@ fn run_configured(
         };
         Ok::<_, String>((runtime?, managed?))
     })?;
+    let descriptor_timing = rinzu_compiler::timing::span("jit.descriptor");
+    code.describe_application(&artifact.ir, &aot, runtime.native.as_ref())
+        .map_err(|error| format!("emit async JIT descriptor: {error:#}"))?;
+    drop(descriptor_timing);
     run_image(
         &manifest.root,
         aot,
@@ -326,6 +238,7 @@ fn run_configured(
         symbols,
         pending,
         options,
+        foreign_return_probe as u64,
     )
 }
 
@@ -333,8 +246,11 @@ struct PreparedRuntime {
     directory: crate::verify_capture::TemporaryDirectory,
     library: PathBuf,
     sdk_cache: Vec<crate::source_native_package::PendingEarlySdkCache>,
-    runtime_cache: Option<runtime_cache::Pending>,
+    native: Option<rinzu_codegen::aot_native::NativeAot>,
+    legacy_imports: Vec<rinzu_codegen::NativePackageArtifact>,
 }
+
+const RUNTIME_IMAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/rinzu_jit_runtime"));
 
 /// C calls this transaction once, after its native startup has validated all
 /// descriptors/providers and before managed Main can run or terminate us.
@@ -354,9 +270,6 @@ extern "C" fn publish_caches(raw: *mut std::ffi::c_void) {
     for cache in publication.runtime.sdk_cache.drain(..) {
         cache.store();
     }
-    if let Some(cache) = publication.runtime.runtime_cache.take() {
-        cache.store();
-    }
     if let Some(publish) = publication.on_ready.take() {
         publish();
     }
@@ -366,20 +279,18 @@ fn prepare_runtime(
     manifest: &Manifest,
     artifact: &FrontendArtifact,
     aot: &BaselineAotObject,
-    plan: &crate::aot::AsyncAotPlan,
-    options: &RunOptions<'_, '_>,
     dependencies: Option<crate::native_package::PreparedDependencies>,
+    image: &[u8],
 ) -> Result<PreparedRuntime, String> {
     crate::jit_progress::phase("Preparing native dependencies");
     let mut built =
         crate::native_package::build_artifact_with_dependencies(manifest, artifact, dependencies)?;
-    crate::jit_progress::phase("Preparing JIT runtime");
+    let directory = crate::verify_capture::TemporaryDirectory(built.directory.clone());
     let sdk_cache = built
         .source_packages
         .iter_mut()
         .filter_map(|package| package.pending_early_cache.take())
         .collect();
-    let directory = crate::verify_capture::TemporaryDirectory(built.directory.clone());
     let imports = artifact
         .sdk_packages
         .iter()
@@ -389,337 +300,29 @@ fn prepare_runtime(
         .collect::<Vec<_>>();
     let bundle = built.directory.join("source-packages");
     let publication = crate::input::publication_directory(manifest, artifact, &built.directory);
-    let publish = || {
-        crate::source_package_bundle::save_to(&built.source_packages, &[&bundle, &publication])
-            .map(|_| ())
-    };
-    let resources = rinzu_compiler::standard_library::resource_root()?;
-    let toolchain = built.toolchain.resolve()?;
-    let compile = || -> Result<(PathBuf, Option<runtime_cache::Pending>), String> {
-        let directory = &built.directory;
-        let source_path = directory.join("compiled-async.runtime.c");
-        let units = RuntimeUnit::all(aot, &source_path, directory, &resources);
-        let objects: Vec<_> = units.iter().map(|unit| unit.object.clone()).collect();
-        let library_name = aot.target.shared_library_name("compiled-async");
-        let library = directory.join(&library_name);
-        let command = runtime_link_command(&built, aot, &toolchain, &library_name, &objects);
-        let exact = options
-            .frontend_generation
-            .filter(|_| !cfg!(test))
-            .and_then(|generation| {
-                runtime_cache::Exact::open(
-                    (
-                        generation,
-                        options.record_evidence,
-                        options.capture_error_trace,
-                        options
-                            .resource_config
-                            .map(|config| (&config.path, config.interval_ms)),
-                    ),
-                    &built,
-                    &resources,
-                    &toolchain,
-                )
-            });
-        if let Some(entry) = &exact
-            && entry.restore(
-                runtime_cache::RestoreInputs {
-                    command: &command,
-                    library: &library,
-                    objects: &objects,
-                    source: &source_path,
-                    resources: &resources,
-                    toolchain: &toolchain,
-                },
-                || {
-                    units
-                        .iter()
-                        .map(|unit| unit.input_key(directory, &resources, &toolchain))
-                        .collect()
-                },
-            )
-        {
-            toolchain.verify()?;
-            rinzu_compiler::standard_library::verify(&resources)?;
-            return Ok((library, None));
-        }
-        let source_timing = rinzu_compiler::timing::span("jit.runtime.generate");
-        let source = crate::aot::runtime_shim_with_source_packages(
-            aot,
-            &imports,
-            Some(plan),
-            &built.source_packages,
-            &bundle,
-        )?;
-        let source = runtime_source(aot, &source, options.record_evidence);
-        let capture_error_trace = options.capture_error_trace;
-        #[cfg(test)]
-        let capture_error_trace =
-            ERROR_TRACE_PROBE.with(std::cell::Cell::take) || capture_error_trace;
-        let source = if capture_error_trace {
-            format!("#define RINZU_ERROR_TRACE_DEFAULT 1\n{source}")
-        } else {
-            source
-        };
-        let startup = if let Some(config) = options.resource_config {
-            format!(
-                "if (rinzu_resource_report_start({}, UINT64_C({}))) return 1;",
-                crate::resource_report::c_string(
-                    config
-                        .path
-                        .to_str()
-                        .ok_or("resource report path must be UTF-8")?
-                ),
-                config.interval_ms
-            )
-        } else {
-            String::new()
-        };
-        let source = format!(
-            "#define RINZU_RESOURCE_PRODUCER \"c-compiled-jit\"\n{}",
-            source.replace("RINZU_AOT_RESOURCE_STARTUP();", &startup)
-        );
-        #[cfg(test)]
-        let foreign_return_probe = FOREIGN_RETURN_PROBE.with(std::cell::Cell::take);
-        #[cfg(test)]
-        let source = if let Some(count) = foreign_return_probe {
-            foreign_return_probe::instrument(source, count)
-        } else {
-            source
-        };
-        #[cfg(test)]
-        let preparation_probe = PREPARATION_PROBE.with(std::cell::Cell::take);
-        drop(source_timing);
-        let sources = source::Sources::split(aot, source, options.resource_config.is_some())?;
-        #[cfg(test)]
-        let sources = {
-            let mut sources = sources;
-            if preparation_probe {
-                let common = sources.files.remove(source::COMMON).unwrap();
-                let header = sources.files.remove(source::HEADER).unwrap();
-                let (common, header) = preparation_probe::instrument_shared(common, header);
-                sources.files.insert(source::COMMON.into(), common);
-                sources.files.insert(source::HEADER.into(), header);
-            }
-            sources
-        };
-        for (name, contents) in &sources.files {
-            checked(std::fs::write(directory.join(name), contents))?;
-        }
-        #[cfg(test)]
-        let test_dispatcher = foreign_return_probe.is_some();
-        #[cfg(not(test))]
-        let test_dispatcher = false;
-        let compile_timing = rinzu_compiler::timing::span("jit.runtime.clang");
-        let unit_keys =
-            compile_runtime(&units, directory, &resources, &toolchain, test_dispatcher)?;
-        let exact = exact.and_then(|entry| entry.capture(sources.files, unit_keys));
-        let runtime_cache = runtime_cache::link(
-            command, &library, &objects, &built, &resources, &toolchain, exact,
-        )?;
-        drop(compile_timing);
-        toolchain.verify()?;
-        rinzu_compiler::standard_library::verify(&resources)?;
-        Ok((library, runtime_cache))
-    };
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    let (library, runtime_cache) =
-        native_preload::during_compile(&built, &bundle, &toolchain, publish, compile)?;
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-    let (library, runtime_cache) = {
-        publish()?;
-        compile()?
-    };
+    crate::source_package_bundle::save_to(&built.source_packages, &[&bundle, &publication])?;
+    let native = crate::aot_source_native::static_app(
+        aot,
+        &built.source_packages,
+        &imports,
+        &crate::aot::file_read_imports(artifact)?,
+        &bundle,
+        crate::app_layout::Layout::Sidecars,
+    )?;
+    built.verify_inputs()?;
+    crate::jit_progress::phase("Preparing JIT runtime");
+    let library = directory
+        .0
+        .join(aot.target.shared_library_name("rinzu-jit-runtime"));
+    let _timing = rinzu_compiler::timing::span("jit.runtime.install");
+    checked(std::fs::write(&library, image))?;
     Ok(PreparedRuntime {
         directory,
         library,
         sdk_cache,
-        runtime_cache,
+        native,
+        legacy_imports: built.artifacts,
     })
-}
-
-struct RuntimeUnit {
-    source: PathBuf,
-    object: PathBuf,
-    action: &'static str,
-}
-
-impl RuntimeUnit {
-    fn all(
-        aot: &BaselineAotObject,
-        source: &Path,
-        directory: &Path,
-        resources: &Path,
-    ) -> Vec<Self> {
-        let runtime = resources.join("runtime");
-        let linux = aot.target == Target::X86_64UnknownLinuxGnu;
-        let unit = |source, name, action| Self {
-            source,
-            object: directory.join(format!("compiled-async.{name}.o")),
-            action,
-        };
-        let mut units = vec![unit(
-            source.to_owned(),
-            "runtime",
-            "compile async runtime source",
-        )];
-        units.push(unit(
-            directory.join(source::PROGRAM),
-            "program",
-            "compile async program tables",
-        ));
-        if !linux || !aot.native_call_plans.is_empty() {
-            units.extend([
-                unit(
-                    runtime.join("callback_entry.c"),
-                    "callback-entry",
-                    "compile callback entry",
-                ),
-                unit(
-                    runtime.join("callback_template.S"),
-                    "callback-template",
-                    "compile callback template",
-                ),
-            ]);
-        }
-        units.push(if linux {
-            unit(
-                runtime.join("continuation.S"),
-                "continuation",
-                "compile x86_64 continuation",
-            )
-        } else {
-            unit(
-                runtime.join("owner_dispatcher.c"),
-                "owner-dispatcher",
-                "compile owner dispatcher",
-            )
-        });
-        units
-    }
-
-    fn command(
-        &self,
-        resources: &Path,
-        toolchain: &crate::native_clang::TargetClang,
-    ) -> std::process::Command {
-        let mut command = toolchain.command();
-        command.args([
-            "-c",
-            "-O1",
-            "-gline-tables-only",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-pthread",
-        ]);
-        if toolchain.target == Target::X86_64UnknownLinuxGnu {
-            command.arg("-fPIC");
-        }
-        if self
-            .source
-            .extension()
-            .is_some_and(|extension| extension == "c")
-        {
-            command.arg("-std=c11");
-        }
-        command
-            .arg("-I")
-            .arg(resources.join("include"))
-            .arg(&self.source)
-            .arg("-o")
-            .arg(&self.object);
-        command
-    }
-
-    fn input_key(
-        &self,
-        directory: &Path,
-        resources: &Path,
-        toolchain: &crate::native_clang::TargetClang,
-    ) -> Option<String> {
-        let mut command = self.command(resources, toolchain);
-        crate::compile_cache::map_generated_paths(&mut command, directory);
-        crate::compile_cache::input_key(
-            toolchain,
-            &command,
-            directory,
-            &self.object.with_extension("cache.d"),
-        )
-    }
-}
-
-fn compile_runtime(
-    units: &[RuntimeUnit],
-    directory: &Path,
-    resources: &Path,
-    toolchain: &crate::native_clang::TargetClang,
-    test_dispatcher: bool,
-) -> Result<Vec<Option<String>>, String> {
-    let compile = |unit: &RuntimeUnit| {
-        let mut command = unit.command(resources, toolchain);
-        if test_dispatcher {
-            command.arg("-DRINZU_DISPATCHER_TESTING");
-        }
-        crate::compile_cache::compile(
-            toolchain,
-            command,
-            directory,
-            &unit.object,
-            &unit.source,
-            unit.action,
-        )
-    };
-    let (runtime, helpers) = units.split_first().expect("async runtime source");
-    std::thread::scope(|scope| {
-        let compile_helpers = || helpers.iter().map(compile).collect::<Result<Vec<_>, _>>();
-        let worker = if std::thread::available_parallelism().is_ok_and(|count| count.get() > 1) {
-            std::thread::Builder::new()
-                .name("rinzu-runtime-helpers".into())
-                .spawn_scoped(scope, compile_helpers)
-                .ok()
-        } else {
-            None
-        };
-        let runtime = compile(runtime);
-        let helpers = match worker {
-            Some(worker) => worker
-                .join()
-                .map_err(|_| "async runtime helper compilation panicked".to_owned())?,
-            None => compile_helpers(),
-        };
-        let mut keys = vec![runtime?];
-        keys.extend(helpers?);
-        Ok(keys)
-    })
-}
-
-fn runtime_link_command(
-    built: &crate::native_package::BuiltNativePackages,
-    aot: &BaselineAotObject,
-    toolchain: &crate::native_clang::TargetClang,
-    library_name: &str,
-    objects: &[PathBuf],
-) -> std::process::Command {
-    let linux = aot.target == Target::X86_64UnknownLinuxGnu;
-    let mut command = toolchain.shared_command(library_name);
-    if !linux {
-        command.arg("-pthread");
-    }
-    command.args(objects);
-    for artifact in &built.artifacts {
-        command.arg(&artifact.library);
-    }
-    if linux {
-        crate::platform::linux::link_runtime_libraries(&mut command);
-        if !aot.native_call_plans.is_empty() {
-            command.args(["-lcrypto", "-ldl"]);
-        }
-    } else {
-        command.args(["-framework", "CoreFoundation"]);
-    }
-    command.arg("-o").arg(built.directory.join(library_name));
-    command
 }
 
 fn runtime_symbol_names(aot: &BaselineAotObject) -> Vec<String> {
@@ -826,15 +429,16 @@ fn run_image(
     symbol_names: Vec<String>,
     pending: Option<managed_cache::Pending>,
     options: RunOptions<'_, '_>,
+    foreign_return_probe: u64,
 ) -> Result<CompiledAsyncRun, String> {
     let RunOptions {
-        cancel_after,
-        cancel_worker_after,
-        shutdown_after,
         arguments,
         on_ready,
+        capture_error_trace,
         ..
     } = options;
+    #[cfg(test)]
+    let capture_error_trace = ERROR_TRACE_PROBE.with(std::cell::Cell::take) || capture_error_trace;
     let linux = aot.target == Target::X86_64UnknownLinuxGnu;
     crate::jit_progress::phase("Loading and validating JIT code");
     // The startup transaction validates the saved descriptors and native
@@ -844,13 +448,54 @@ fn run_image(
         CompiledRuntimeLibrary::open(&runtime.library)
             .map_err(|error| format!("load async runtime: {error:#}"))?
     };
-    let symbols = symbol_names
+    let mut names = symbol_names;
+    names.extend([
+        "rinzu_aot_run_async".into(),
+        "rinzu_aot_async_api".into(),
+        "rinzu_baseline_async_file".into(),
+        "rinzu_baseline_async_timer".into(),
+    ]);
+    if aot.uses_json {
+        names.push("rinzu_aot_json_operation".into());
+    }
+    if let Some(native) = &runtime.native {
+        names.push("rinzu_aot_native_api".into());
+        if native.calls.iter().any(|call| call.supplant.is_some()) {
+            names.push("rinzu_aot_supplant_api".into());
+        }
+    }
+    let mut symbols: BTreeMap<_, _> = names
         .into_iter()
         .map(|symbol| {
             let address = library.symbol(&symbol).map_err(|error| error.to_string())?;
             Ok((symbol, address))
         })
         .collect::<Result<_, String>>()?;
+    let mut imports = Vec::new();
+    for artifact in &runtime.legacy_imports {
+        let image = CompiledRuntimeLibrary::open(&artifact.library).map_err(|error| {
+            format!(
+                "load legacy native SDK {}: {error:#}",
+                artifact.package_name
+            )
+        })?;
+        for import in artifact
+            .imports
+            .iter()
+            .filter(|import| import.runtime_service.is_none())
+        {
+            let address = image
+                .symbol(&import.symbol)
+                .map_err(|error| error.to_string())?;
+            if symbols
+                .insert(import.symbol.clone(), address)
+                .is_some_and(|previous| previous != address)
+            {
+                return Err(format!("duplicate native JIT symbol {}", import.symbol));
+            }
+        }
+        imports.push(image);
+    }
     let code = managed.publish(symbols).map_err(|error| {
         crate::cli_diagnostics::stage_failure(
             None,
@@ -859,26 +504,7 @@ fn run_image(
             &format!("{error:#}"),
         )
     })?;
-    let functions = aot
-        .functions
-        .iter()
-        .map(|function| {
-            code.symbols
-                .get(&function.symbol)
-                .copied()
-                .ok_or_else(|| format!("missing compiled function {}", function.name))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let stubs = native_signatures(&aot)
-        .iter()
-        .enumerate()
-        .map(|(index, _)| {
-            code.symbols
-                .get(&format!("rinzu_source_native_{index}"))
-                .copied()
-                .ok_or("missing physical JIT stub".to_owned())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let application = code.application.ok_or("missing async JIT descriptor")?;
     let mut result = CompiledAsyncRun {
         output: String::new(),
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -941,21 +567,27 @@ fn run_image(
         main: u64,
     }
     let mut runtime_timings = RuntimeTimings::default();
+    #[repr(C)]
+    struct RuntimeOptions {
+        directory: *const c_char,
+        resource_path: *const c_char,
+        resource_interval: u64,
+        cancel_after: u64,
+        shutdown_after: u64,
+        cancel_worker_after: u64,
+        context_identity: extern "C" fn() -> u64,
+        timing: *mut RuntimeTimings,
+        ready: extern "C" fn(*mut std::ffi::c_void),
+        ready_context: *mut std::ffi::c_void,
+        record_evidence: libc::c_int,
+        capture_error_trace: libc::c_int,
+        foreign_return_probe: u64,
+    }
     type Run = unsafe extern "C" fn(
-        *const usize,
-        usize,
-        *const usize,
-        usize,
-        std::ffi::c_int,
+        *const std::ffi::c_void,
+        libc::c_int,
         *mut *mut c_char,
-        *const c_char,
-        u64,
-        u64,
-        u64,
-        extern "C" fn() -> u64,
-        *mut RuntimeTimings,
-        extern "C" fn(*mut std::ffi::c_void),
-        *mut std::ffi::c_void,
+        *const RuntimeOptions,
         *mut *mut c_char,
         *mut usize,
     ) -> i32;
@@ -993,28 +625,42 @@ fn run_image(
         on_ready,
     };
     let execute_timing = rinzu_compiler::timing::span("jit.execute");
-    // SAFETY: tables point at finalized code retained through all C runtime
-    // settlement; strings, output slots and arrays remain valid for this call.
+    let resource_path = options
+        .resource_config
+        .map(|config| CString::new(config.path.as_os_str().as_encoded_bytes()))
+        .transpose()
+        .map_err(|_| "resource report path contains a NUL byte")?;
+    let config = RuntimeOptions {
+        directory: directory.as_ptr(),
+        resource_path: resource_path
+            .as_ref()
+            .map_or(std::ptr::null(), |path| path.as_ptr()),
+        resource_interval: options
+            .resource_config
+            .map_or(0, |config| config.interval_ms),
+        cancel_after: options.cancel_after.unwrap_or(0) as u64,
+        shutdown_after: options.shutdown_after.unwrap_or(0) as u64,
+        cancel_worker_after: options.cancel_worker_after.unwrap_or(0) as u64,
+        context_identity: rinzu_runtime::data::native_context_identity,
+        timing: if execute_timing.is_active() {
+            &mut runtime_timings
+        } else {
+            std::ptr::null_mut()
+        },
+        ready: publish_caches,
+        ready_context: (&mut publication as *mut Publication<'_, '_>).cast(),
+        record_evidence: i32::from(options.record_evidence),
+        capture_error_trace: i32::from(capture_error_trace),
+        foreign_return_probe,
+    };
+    // SAFETY: the descriptor points at finalized code and data retained until
+    // settlement. Configuration, strings and report slots outlive the call.
     let exit_code = unsafe {
         run(
-            functions.as_ptr(),
-            functions.len(),
-            stubs.as_ptr(),
-            stubs.len(),
+            application as *const _,
             argc,
             argv.as_mut_ptr(),
-            directory.as_ptr(),
-            cancel_after.unwrap_or(0) as u64,
-            shutdown_after.unwrap_or(0) as u64,
-            cancel_worker_after.unwrap_or(0) as u64,
-            rinzu_runtime::data::native_context_identity,
-            if execute_timing.is_active() {
-                &mut runtime_timings
-            } else {
-                std::ptr::null_mut()
-            },
-            publish_caches,
-            (&mut publication as *mut Publication<'_, '_>).cast(),
+            &config,
             &mut report,
             &mut length,
         )
@@ -1060,15 +706,6 @@ fn run_image(
     unsafe { code.retire() }.map_err(|error| error.to_string())?;
     result.retired = true;
     Ok(result)
-}
-
-#[cfg(test)]
-mod preparation_probe {
-    include!("../tests/fixtures/native_supplant_sdk/preparation.rs");
-}
-#[cfg(test)]
-mod foreign_return_probe {
-    include!("../tests/fixtures/native_foreign_sdk/return_probe.rs");
 }
 
 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]

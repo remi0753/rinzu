@@ -22,10 +22,6 @@ pub fn directory(
     directory_in(root, &rinzu_compiler::standard_library::cache_root()?, wire)
 }
 
-pub(crate) fn runtime_directory(root: &Path, wire: &[u8]) -> Result<(PathBuf, String), String> {
-    user_directory(root, "jit-runtime-v1", wire)
-}
-
 pub(crate) fn user_directory(
     root: &Path,
     namespace: &str,

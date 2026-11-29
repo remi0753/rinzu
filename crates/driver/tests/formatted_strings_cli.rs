@@ -11,6 +11,9 @@ mod writeback_fixture;
 mod checked_entry;
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
+#[path = "support/source_platform.rs"]
+#[allow(dead_code)]
+mod platform;
 
 fn package(name: &str, source: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("rinzu-formatted-{name}-{}", std::process::id()));
@@ -55,7 +58,6 @@ fn expect_both(root: &Path, expected: &[u8]) {
 }
 
 fn sanitized_aot(app: &Path, name: &str, expected: &[u8]) {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let binary = app.join("build/formatted-sanitized");
     let mut compiler = Command::new("clang");
     compiler
@@ -69,25 +71,8 @@ fn sanitized_aot(app: &Path, name: &str, expected: &[u8]) {
             "-fno-omit-frame-pointer",
         ])
         .arg(app.join(format!("build/{name}.o")));
-    let shim = app.join(format!("build/{name}.runtime.c"));
-    if shim.is_file() {
-        compiler
-            .arg(shim)
-            .arg(manifest.join("../runtime/src/callback_entry.c"))
-            .arg(manifest.join("../runtime/src/callback_template.S"));
-    } else {
-        compiler
-            .arg(manifest.join("src/aot/runtime.c"))
-            .arg(manifest.join("src/aot/async_runtime.c"))
-            .arg(manifest.join("../runtime/src/standalone_interrupt.c"));
-    }
-    let compiled = compiler
-        .arg("-I")
-        .arg(manifest.join("../../include"))
-        .arg("-o")
-        .arg(&binary)
-        .output()
-        .unwrap();
+    platform::link_aot_runtime(&mut compiler, &app.join("build").join(name));
+    let compiled = compiler.arg("-o").arg(&binary).output().unwrap();
     assert!(
         compiled.status.success(),
         "{}",

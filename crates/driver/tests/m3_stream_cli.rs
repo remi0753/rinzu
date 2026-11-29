@@ -35,21 +35,13 @@ fn c_task_cap_rejects_before_body_and_settles_the_admitted_children() {
     );
     platform::success(&output);
     let binary = app.join("build/stream_cap");
-    let runtime = binary.with_extension("runtime.c");
-    let source = std::fs::read_to_string(&runtime).unwrap();
-    // Private conformance profile, same as the Rust unit's limit=3. The
-    // production default grows with available memory; only this private profile is bounded.
-    let before = "rinzu_async_init(&async.runtime);";
-    assert!(source.contains(before));
-    std::fs::write(
-        &runtime,
-        source.replace(
-            before,
-            "rinzu_async_init(&async.runtime); async.runtime.main_task_limit=3;",
-        ),
-    )
-    .unwrap();
-    let sanitized = platform::sanitize(&binary);
+    let sanitized = binary.with_file_name("source-sanitized");
+    platform::success(&platform::bounded_tool(
+        platform::sanitizer_command(&binary)
+            .arg("-DRINZU_AOT_TEST_TASK_LIMIT=3")
+            .arg("-o")
+            .arg(&sanitized),
+    ));
     let report = root.join("cap.jsonl");
     let output = platform::bounded(
         Command::new(sanitized)

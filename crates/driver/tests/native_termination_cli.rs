@@ -1,6 +1,9 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
+#[path = "support/source_platform.rs"]
+#[allow(dead_code)]
+mod platform;
 use std::path::Path;
 use std::process::{Command, Output};
 #[path = "fixtures/native_termination_sdk/assertions.rs"]
@@ -22,26 +25,8 @@ fn shutdown_blocker_keeps_owner_pump_for_real_main_cleanup_stop_and_resource_set
     success(&cli(&app, "build"));
     let aot = app.join("build/pump_app");
     let sanitized = app.join("build/pump-sanitized");
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     success(
-        &Command::new("clang")
-            .args([
-                "-std=c11",
-                "-O1",
-                "-g",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pthread",
-                "-fsanitize=address,undefined",
-                "-fno-omit-frame-pointer",
-            ])
-            .arg(aot.with_extension("o"))
-            .arg(aot.with_extension("runtime.c"))
-            .arg(manifest.join("../runtime/src/callback_entry.c"))
-            .arg(manifest.join("../runtime/src/callback_template.S"))
-            .arg("-I")
-            .arg(manifest.join("../../include"))
+        &platform::sanitizer_command(&aot)
             .arg("-o")
             .arg(&sanitized)
             .output()
@@ -156,28 +141,8 @@ fn permanent_native_main_supplant_worker_stop_on_one_interrupt_with_inherited_si
         success(&cli(&app, "build"));
         let aot = app.join("build/termination_app");
         let sanitized = app.join("build/interrupt-sanitized");
-        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         success(
-            &Command::new("clang")
-                .args([
-                    "-std=c11",
-                    "-O1",
-                    "-g",
-                    "-Wall",
-                    "-Wextra",
-                    "-Werror",
-                    "-pthread",
-                    "-fsanitize=address,undefined",
-                    "-fno-omit-frame-pointer",
-                ])
-                .arg(aot.with_extension("o"))
-                .arg(aot.with_extension("runtime.c"))
-                .arg(manifest.join("../runtime/src/callback_entry.c"))
-                .arg(manifest.join("../runtime/src/callback_template.S"))
-                .arg(manifest.join("../runtime/src/owner_dispatcher.c"))
-                .args(["-framework", "CoreFoundation"])
-                .arg("-I")
-                .arg(manifest.join("../../include"))
+            &platform::sanitizer_command(&aot)
                 .arg("-o")
                 .arg(&sanitized)
                 .output()
@@ -252,26 +217,8 @@ fn callback_fail_fast_and_explicit_fallbacks_match_compiled_jit_aot_signed_and_s
     success(&cli(&app, "build"));
     let aot = app.join("build/termination_app");
     let sanitized = app.join("build/termination-sanitized");
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     success(
-        &Command::new("clang")
-            .args([
-                "-std=c11",
-                "-O1",
-                "-g",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pthread",
-                "-fsanitize=address,undefined",
-                "-fno-omit-frame-pointer",
-            ])
-            .arg(aot.with_extension("o"))
-            .arg(aot.with_extension("runtime.c"))
-            .arg(manifest.join("../runtime/src/callback_entry.c"))
-            .arg(manifest.join("../runtime/src/callback_template.S"))
-            .arg("-I")
-            .arg(manifest.join("../../include"))
+        &platform::sanitizer_command(&aot)
             .arg("-o")
             .arg(&sanitized)
             .output()

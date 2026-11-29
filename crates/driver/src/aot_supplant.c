@@ -35,6 +35,9 @@ static unsigned rinzu_aot_supplant_result_kind(const RinzuNativePlan *plan) {
   return plan->result ? plan->result - 1 : RINZU_TRANSFER_UNIT;
 }
 int64_t rinzu_baseline_supplant_reserve(void *raw, int64_t plan_index, const uint64_t *arguments) {
+#ifdef RINZU_AOT_PREPARATION_TESTING
+  rinzu_probe_begin();
+#endif
   RinzuContext *context = raw;
   RinzuAsyncState *state = rinzu_aot_async_state(context);
   if (plan_index < 0 || (uint64_t)plan_index >= rinzu_native_plan_count ||
@@ -64,6 +67,7 @@ int64_t rinzu_baseline_supplant_reserve(void *raw, int64_t plan_index, const uin
   capsule->shared_transitions = rinzu_context_transitions(context);
   capsule->foreign_queue = state->foreign_queue;
   capsule->domain_polls = &state->polls;
+  capsule->explicit_shutdown = &state->explicit_shutdown;
   capsule->cancel_after = context->cancel_after;
   capsule->shutdown_after = context->shutdown_after;
   capsule->source = context->source;
@@ -93,6 +97,11 @@ int64_t rinzu_baseline_supplant_reserve(void *raw, int64_t plan_index, const uin
   return (int64_t)rinzu_async_handle(call->future);
 }
 void rinzu_baseline_supplant_start(void *raw, int64_t handle) {
+#ifdef RINZU_AOT_PREPARATION_TESTING
+  long allocations = rinzu_probe_finish();
+  if (allocations >= 0)
+    printf("SUPPLANT_PREPARE_ALLOCATIONS=%ld\n", allocations);
+#endif
   RinzuAsyncState *state = rinzu_aot_async_state(raw);
   RinzuSupplant *call =
       rinzu_aot_supplant_find(state, rinzu_async_find(&state->runtime, (uint64_t)handle));
@@ -278,6 +287,16 @@ RINZU_PROGRAM_API void rinzu_aot_supplant_init(RinzuAsyncState *state) {
   state->foreign_queue = rinzu_foreign_new(NULL, NULL);
   rinzu_foreign_attach_main(state->foreign_queue);
   state->dispatcher = rinzu_owner_dispatcher_new(state->foreign_queue, NULL, NULL, NULL, NULL);
+#ifdef RINZU_DISPATCHER_TESTING
+#ifdef RINZU_PRECOMPILED_JIT
+  size_t return_count = rinzu_jit_options->foreign_return_probe;
+#else
+  const char *count = getenv("RINZU_TEST_RETURN_AFTER_PUBLISHED");
+  size_t return_count = count ? strtoull(count, NULL, 10) : 0;
+#endif
+  if (return_count)
+    rinzu_owner_dispatcher_test_return_after_published(state->dispatcher, return_count);
+#endif
   rinzu_owner_dispatcher_set_hooks(state->dispatcher, rinzu_aot_dispatcher_step,
                                    rinzu_aot_dispatcher_ready, rinzu_aot_dispatcher_can_enter,
                                    state);

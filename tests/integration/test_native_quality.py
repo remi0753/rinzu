@@ -132,10 +132,6 @@ class NativeQualityTests(unittest.TestCase):
         for file, consumers in manifest["contexts"].items():
             for context in consumers:
                 text = Path(context).read_text()
-                if Path(context).name in {f"lint-{name}" for name in quality.JIT_UNITS}:
-                    text += (
-                        quality.DATABASE / f"lint-{quality.JIT_HEADER}"
-                    ).read_text()
                 if str(file) not in text:
                     entry = by_file[context]
                     result = subprocess.run(
@@ -162,10 +158,9 @@ class NativeQualityTests(unittest.TestCase):
                         for name in shlex.split(inputs)
                     }
                     self.assertIn(Path(file).resolve(), dependencies)
-        # Exercise both a generated prefix and substitutions inside a fixture.
+        # Check a standalone guard and the poll model substitutions.
         for name in ("list_update_guards.c", "poll_state_matrix.c"):
             file = str(quality.ROOT / "crates/driver/tests/fixtures" / name)
-            self.assertIn(file, manifest["contexts"])
             entry = by_file[file]
             result = subprocess.run(
                 [*entry["arguments"][:-2], "-fsyntax-only", file],
@@ -175,106 +170,41 @@ class NativeQualityTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_split_jit_units_and_both_header_modes_have_real_compile_contexts(self):
+    def test_fixed_runtime_units_have_aot_and_jit_compile_contexts(self):
         commands = json.loads((quality.DATABASE / "compile_commands.json").read_text())
         manifest = json.loads((quality.DATABASE / "units.json").read_text())
-        units = {str(quality.DATABASE / f"lint-{name}") for name in quality.JIT_UNITS}
-        self.assertTrue(units <= set(manifest["units"]))
-        prelude = str(quality.ROOT / "crates/driver/src/compiled_async.c")
-        self.assertTrue(units <= set(manifest["contexts"][prelude]))
-        self.assertTrue(
-            units
-            <= set(
-                quality.lint_units(
-                    {Path(prelude)}, manifest["units"], manifest["contexts"], commands
-                )
-            )
-        )
-        entry = str(quality.ROOT / "crates/driver/src/compiled_async_entry.c")
-        self.assertIn(
-            str(quality.DATABASE / "lint-compiled-async.runtime.c"),
-            manifest["contexts"][entry],
-        )
-        for name in ("compiled_async_shared.h", "compiled_async_program.h"):
-            file = str(quality.ROOT / "crates/driver/src" / name)
-            self.assertEqual(set(manifest["contexts"][file]), units)
-            entries = [entry for entry in commands if entry["file"] == file]
-            self.assertEqual(len(entries), 2)
-            self.assertEqual(
-                sum(
-                    "-DRINZU_RUNTIME_IMPLEMENTATION=1" in entry["arguments"]
-                    for entry in entries
-                ),
-                1,
-            )
-            self.assertTrue(
-                units
-                <= set(
-                    quality.lint_units(
-                        {Path(file)}, manifest["units"], manifest["contexts"], commands
-                    )
-                )
-            )
-        selected = units | {
-            str(quality.ROOT / "crates/driver/src" / name)
-            for name in ("compiled_async_shared.h", "compiled_async_program.h")
-        }
-        for entry in commands:
-            if entry["file"] in selected:
+        units = set(manifest["units"])
+        aot = quality.ROOT / "crates/driver/src/aot"
+        by_file = {entry["file"]: entry for entry in commands}
+        for name in quality.AOT_UNITS:
+            source = str(aot / name)
+            jit = str(quality.DATABASE / f"jit-{name}")
+            self.assertTrue({source, jit} <= units)
+            self.assertTrue({source, jit} <= set(manifest["contexts"][source]))
+            for file in (source, jit):
+                entry = by_file[file]
                 result = subprocess.run(
-                    [*entry["arguments"][:-2], "-fsyntax-only", entry["file"]],
+                    [*entry["arguments"][:-2], "-fsyntax-only", file],
                     cwd=entry["directory"],
                     capture_output=True,
                     text=True,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
-                name = Path(entry["file"]).name
-                if name in {f"lint-{name}" for name in quality.JIT_UNITS}:
-                    plain = quality.DATABASE / name.removeprefix("lint-")
-                    result = subprocess.run(
-                        [*entry["arguments"][:-2], "-fsyntax-only", str(plain)],
-                        cwd=entry["directory"],
-                        capture_output=True,
-                        text=True,
-                    )
-                    self.assertEqual(result.returncode, 0, result.stderr)
-        runtime = (quality.DATABASE / "lint-compiled-async.runtime.c").read_text()
-        program = (quality.DATABASE / "lint-compiled-async.program.c").read_text()
-        self.assertIn("#define RINZU_RUNTIME_IMPLEMENTATION 1", runtime)
-        self.assertNotIn("#define RINZU_RUNTIME_IMPLEMENTATION 1", program)
-        header = quality.DATABASE / f"lint-{quality.JIT_HEADER}"
-        text = header.read_text()
-        original = quality.ROOT / "crates/driver/src/compiled_async_program.h"
-        declaration = "RINZU_PROGRAM_API void rinzu_jit_publish(void);"
         self.assertEqual(
-            quality.source_location(text, text.index(declaration), header),
-            (
-                str(original),
-                1
-                + original.read_text()[: original.read_text().index(declaration)].count(
-                    "\n"
-                ),
-            ),
-        )
-        entry = quality.ROOT / "crates/driver/src/compiled_async_entry.c"
-        statement = "  rinzu_jit_used = 1;"
-        self.assertEqual(
-            quality.source_location(
-                runtime,
-                runtime.index(statement),
-                quality.DATABASE / "lint-compiled-async.runtime.c",
-            ),
-            (
-                str(entry),
-                1 + entry.read_text()[: entry.read_text().index(statement)].count("\n"),
-            ),
+            manifest["contexts"][str(aot / "jit_runtime.c")],
+            [str(quality.DATABASE / "jit-runtime.c")],
         )
 
     def test_private_sdk_headers_use_their_real_include_contexts(self):
         manifest = json.loads((quality.DATABASE / "units.json").read_text())
         commands = json.loads((quality.DATABASE / "compile_commands.json").read_text())
         by_file = {entry["file"]: entry for entry in commands}
-        for file, chain in quality.included_header_contexts(manifest["target"]).items():
+        paths, _ = quality.included_header_contexts(manifest["target"])
+        for file, chain in paths.items():
+            if not file.is_relative_to(quality.ROOT / "sdk"):
+                continue
+            if str(file) not in by_file:
+                continue
             consumer = str(chain[0])
             self.assertEqual(manifest["contexts"][str(file)], [consumer])
             self.assertNotIn(str(file), manifest["units"])

@@ -1,14 +1,15 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
+#[path = "support/source_platform.rs"]
+#[allow(dead_code)]
+mod platform;
 #[path = "../../compiler/test-support/source_edit.rs"]
 mod source_edit;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 #[path = "fixtures/native_foreign_sdk/setup.rs"]
 mod fixture;
-#[path = "fixtures/native_foreign_sdk/return_probe.rs"]
-mod return_probe;
 fn success(output: &Output) {
     assert!(
         output.status.success(),
@@ -74,29 +75,9 @@ fn sign(binary: &Path, root: &Path) {
     );
 }
 fn sanitizer(app: &Path) -> PathBuf {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let binary = app.join("build/foreign-sanitized");
     success(
-        &Command::new("clang")
-            .args([
-                "-std=c11",
-                "-O1",
-                "-g",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pthread",
-                "-fsanitize=address,undefined",
-                "-fno-omit-frame-pointer",
-            ])
-            .arg(app.join("build/foreign_app.o"))
-            .arg(app.join("build/foreign_app.runtime.c"))
-            .arg(manifest.join("../runtime/src/callback_entry.c"))
-            .arg(manifest.join("../runtime/src/callback_template.S"))
-            .arg(manifest.join("../runtime/src/owner_dispatcher.c"))
-            .args(["-framework", "CoreFoundation"])
-            .arg("-I")
-            .arg(manifest.join("../../include"))
+        &platform::sanitizer_command(&app.join("build/foreign_app"))
             .arg("-o")
             .arg(&binary)
             .output()
@@ -110,38 +91,25 @@ fn sanitizer(app: &Path) -> PathBuf {
     binary
 }
 fn return_race_binary(app: &Path, sanitized: bool) -> PathBuf {
-    let source = std::fs::read_to_string(app.join("build/foreign_app.runtime.c")).unwrap();
-    let path = app.join("build/foreign-return-probe.c");
-    std::fs::write(&path, return_probe::instrument(source, 8)).unwrap();
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let app_binary = app.join("build/foreign_app");
     let binary = app.join(if sanitized {
         "build/foreign-return-sanitized"
     } else {
         "build/foreign-return-signed"
     });
-    let mut command = Command::new("clang");
-    command
-        .args([
-            "-std=c11",
-            "-O1",
-            "-g",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-pthread",
-            "-DRINZU_DISPATCHER_TESTING",
-        ])
-        .arg(app.join("build/foreign_app.o"))
-        .arg(path)
-        .arg(manifest.join("../runtime/src/callback_entry.c"))
-        .arg(manifest.join("../runtime/src/callback_template.S"))
-        .arg(manifest.join("../runtime/src/owner_dispatcher.c"))
-        .args(["-framework", "CoreFoundation"])
-        .arg("-I")
-        .arg(manifest.join("../../include"));
-    if sanitized {
-        command.args(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]);
-    }
+    let mut command = if sanitized {
+        platform::sanitizer_command(&app_binary)
+    } else {
+        let mut command = platform::clang();
+        command
+            .args([
+                "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-pthread",
+            ])
+            .arg(app_binary.with_extension("o"));
+        platform::link_aot_runtime(&mut command, &app_binary);
+        command
+    };
+    command.arg("-DRINZU_DISPATCHER_TESTING");
     success(&command.arg("-o").arg(&binary).output().unwrap());
     std::os::unix::fs::symlink(
         app.join("build/foreign_app.resources"),
@@ -311,6 +279,7 @@ fn foreign_return_close_race_keeps_admitted_roots_and_rejects_later_entry() {
                 sign(&binary, &root);
             }
             let output = Command::new(binary)
+                .env("RINZU_TEST_RETURN_AFTER_PUBLISHED", "8")
                 .env("RINZU_TRANSPORT_EVIDENCE", "1")
                 .env("ASAN_OPTIONS", "detect_leaks=0")
                 .env("UBSAN_OPTIONS", "halt_on_error=1")

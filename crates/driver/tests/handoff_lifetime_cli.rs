@@ -65,15 +65,11 @@ fn actual_c_native_call_hands_off_to_completion_and_wake() {
                 "-include",
             ])
             .arg(root.join("handoff/observer.h"))
-            .arg(original.with_extension("o"))
-            .arg(original.with_extension("runtime.c"));
+            .arg(original.with_extension("o"));
         if sanitized {
             compiler.args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]);
         }
-        platform::link_runtime(&mut compiler);
-        if cfg!(target_os = "linux") {
-            compiler.args(["-lcrypto", "-ldl"]);
-        }
+        platform::link_aot_runtime(&mut compiler, &original);
         platform::success(&platform::bounded_tool(compiler.arg("-o").arg(&binary)));
         for extension in ["source-packages", "resources"] {
             if original.with_extension(extension).exists() {
