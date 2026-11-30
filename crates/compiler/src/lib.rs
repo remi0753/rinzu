@@ -7,54 +7,79 @@ pub mod ast;
 mod ast_walk;
 mod closures;
 mod collections;
+#[cfg(feature = "host")]
 pub mod compatibility;
+#[cfg(feature = "host")]
 mod compilation;
 mod core;
 mod json;
 mod lambdas;
+#[cfg(feature = "host")]
 mod native_inputs;
 mod records;
 mod runtime_library;
+#[cfg(feature = "host")]
 pub mod standard_library;
 mod stdio;
 pub use core::{CoreLengthKind, TaskControlKind};
+#[cfg(feature = "host")]
 pub use native_inputs::NativeCliInputs;
 pub use rinzu_abi::data_operation::DataOperation;
 pub use runtime_library::RuntimeFunction;
 mod constants;
 mod diagnostic;
+#[cfg(feature = "host")]
 mod documentation;
+#[cfg(feature = "host")]
 mod editor_index;
 mod error_effects;
 mod fallback;
+#[cfg(feature = "host")]
 mod formatter;
+mod frontend;
+#[cfg(feature = "host")]
 mod function_cache;
+mod imports;
+#[cfg(feature = "host")]
 pub use function_cache::FunctionFrontendCache;
 mod generics;
 mod interfaces;
 mod ir;
 mod lexer;
+#[cfg(feature = "host")]
 mod manifest;
 mod methods;
+#[cfg(feature = "host")]
 pub mod modules_lock;
 mod native_interface;
+#[cfg(feature = "host")]
 pub mod official_sdk;
+#[cfg(feature = "host")]
 mod package;
+#[cfg(feature = "host")]
 mod package_graph;
 mod package_metadata;
+#[cfg(feature = "host")]
 mod package_templates;
+#[cfg(feature = "host")]
 mod package_tests;
 mod parser;
 mod scalar;
 mod sema;
 mod source;
 mod source_locations;
+#[cfg(feature = "host")]
 mod source_provider;
+#[cfg(feature = "host")]
 pub mod timing;
+#[cfg(not(feature = "host"))]
+#[path = "timing/disabled.rs"]
+mod timing;
 mod value_constants;
 
 pub use ast::{BinaryOperator, UnaryOperator};
 pub use ast::{Module, TypeRef};
+#[cfg(feature = "host")]
 pub use compilation::{
     CompilationContext, CompilationInput, CompilationMode, CompilationOptions, SdkCheckProgress,
     check_input, check_input_with_sdk_observer, check_input_with_sdk_progress,
@@ -62,15 +87,19 @@ pub use compilation::{
 };
 pub use constants::{IntegerConstant, evaluate_module_constants};
 pub use diagnostic::{Applicability, Diagnostic, DiagnosticCode, Severity, Suggestion};
+#[cfg(feature = "host")]
 pub use documentation::{
     SourceDeclarationDocumentation, SourceMemberDocumentation, source_documentation,
 };
+#[cfg(feature = "host")]
 pub use editor_index::{
     EditorHover, EditorHoverIndex, EditorIndex, EditorReference, EditorSymbol, build_editor_index,
     build_hover_index,
 };
 pub use fallback::FallbackConstant;
+#[cfg(feature = "host")]
 pub use formatter::format_source;
+pub use frontend::{compile_ir, compile_project, parse_source};
 pub use ir::{
     BasicBlock, BlockId, CallbackArgumentPlan, ConstantValue, ErrorEdge, FrameProofs, IrFunction,
     IrModule, NativeCallId, NativeEntryDomain, Operation, OperationKind, PollReason, ReservationId,
@@ -79,27 +108,35 @@ pub use ir::{
     proven_data_owner_operations, proven_frame_memberships, proven_frame_plans, proven_frame_roots,
     verify_module, virtual_bytes_options, virtual_options,
 };
+#[cfg(feature = "host")]
 pub use manifest::{
     ArchiveDependency, Dependency, DependencySource, Manifest, ManifestError,
     NATIVE_ARTIFACT_DIRECTORY, NativeArtifacts, NativeManifest, PackageExports, PackageKind,
     canonicalize_native_inputs, find_manifest, load_manifest, load_manifest_text,
     set_archive_dependency, valid_archive_locator, valid_package_name,
 };
+#[cfg(feature = "host")]
 pub use modules_lock::{ArchivePin, ArchiveReceipt, ModulesLock};
 pub use native_interface::{
     SourceAbiType, SourceNativeSignature, source_native_signatures, validate_native_declarations,
 };
+#[cfg(feature = "host")]
 pub use package::{
     ResolvedSdkPackage, ResolvedSourceImport, ResolvedSourceModule, SdkFrontendCache,
     SourceNativeInterface, SourceSdkInterface, load_manifest_with_sources, load_resolved_manifest,
     refresh_modules_lock, resolve_installed_graph,
 };
+#[cfg(feature = "host")]
 pub use package_graph::{
     PackageId, PackageLocation, PackageProvider, PackageSource, ResolvedGraph, ResolvedPackage,
     resolve_package_graph,
 };
-pub use package_metadata::{NativeImport, canonical_import_key, fnv1a64};
+pub use package_metadata::fnv1a64;
+#[cfg(feature = "host")]
+pub use package_metadata::{NativeImport, canonical_import_key};
+#[cfg(feature = "host")]
 pub use package_templates::SourceTemplateSchema;
+#[cfg(feature = "host")]
 pub use package_tests::{
     PackageTestCase, PackageTestOptions, check_package_test_file, check_package_tests,
     test_file_path, test_source_root,
@@ -112,10 +149,12 @@ pub use sema::{
 };
 pub use source::{FileId, SourceFile, SourceRange, Utf16Position};
 pub use source_locations::SourceCoordinates;
+#[cfg(feature = "host")]
 pub use source_provider::{
     DiskSourceEvidence, FrontendProgress, SourceCache, SourceFreshness, SourceSnapshot,
 };
 
+#[cfg(feature = "host")]
 /// Complete result of compiling one Rinzu source file through verified typed IR.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FrontendArtifact {
@@ -133,29 +172,20 @@ pub struct FrontendArtifact {
     pub checked_inputs: std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>,
 }
 
-/// Parse syntax independently of semantic/backend support, retaining original byte spans.
-pub fn parse_source(file: &SourceFile) -> Result<Module, Vec<Diagnostic>> {
-    parser::parse(file.id(), &lexer::lex(file)?)
-}
-
 /// Compile one source file. An artifact is never returned alongside an error.
+#[cfg(feature = "host")]
 pub fn compile_source(file: &SourceFile) -> Result<FrontendArtifact, Vec<Diagnostic>> {
     compile_source_with_options(file, &CompilerOptions::default())
 }
 
 /// Compile with generated-binding metadata. Application source cannot create these options.
+#[cfg(feature = "host")]
 pub fn compile_source_with_options(
     file: &SourceFile,
     options: &CompilerOptions,
 ) -> Result<FrontendArtifact, Vec<Diagnostic>> {
-    let tokens = lexer::lex(file)?;
-    let syntax = parser::parse(file.id(), &tokens)?;
-    let checked = check_module_with_options(&syntax, options)?;
-    let mut ir = ir::lower(&checked);
-    ir.source_files
-        .insert(file.id().0, file.path().display().to_string());
-    ir.embed_source_locations([file]);
-    verify_module(&ir)?;
+    let syntax = parse_source(file)?;
+    let (checked, ir) = frontend::check_and_lower([file], &syntax, options)?;
     Ok(FrontendArtifact {
         is_file_input: true,
         native_inputs: NativeCliInputs::default(),
@@ -170,12 +200,14 @@ pub fn compile_source_with_options(
 }
 
 /// Load the package entry file and compile it through verified typed IR.
+#[cfg(feature = "host")]
 pub fn check_package(
     start: &std::path::Path,
 ) -> Result<(Manifest, FrontendArtifact), Vec<Diagnostic>> {
     package::check(start)
 }
 
+#[cfg(feature = "host")]
 pub fn check_package_with_native_inputs(
     start: &std::path::Path,
     inputs: &NativeCliInputs,
@@ -190,6 +222,7 @@ pub fn check_package_with_native_inputs(
 }
 
 /// Check the existing package graph from a read-only source snapshot.
+#[cfg(feature = "host")]
 pub fn check_package_with_sources(
     start: &std::path::Path,
     sources: &mut SourceSnapshot<'_>,

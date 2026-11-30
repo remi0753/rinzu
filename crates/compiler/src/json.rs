@@ -1,6 +1,7 @@
 //! Private signatures behind the source-level standard JSON module.
 use crate::{DataOperation, Type, records};
 
+#[cfg(feature = "host")]
 pub(crate) fn private_operation(name: &str) -> Option<&'static str> {
     let suffix = name.strip_prefix("json")?;
     DataOperation::ALL

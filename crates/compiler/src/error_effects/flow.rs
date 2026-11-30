@@ -68,6 +68,7 @@ pub(super) struct Analyzer<'a> {
     summaries: &'a EffectSummaries,
     pub(super) bound: usize,
     diagnose: bool,
+    #[cfg(feature = "host")]
     editor_effects: Option<&'a mut EditorEffects>,
     proof: bool,
     diagnostics: Vec<Diagnostic>,
@@ -92,6 +93,7 @@ impl<'a> Analyzer<'a> {
             summaries,
             bound,
             diagnose,
+            #[cfg(feature = "host")]
             editor_effects: None,
             proof: false,
             diagnostics: Vec::new(),
@@ -105,11 +107,13 @@ impl<'a> Analyzer<'a> {
         }
     }
 
+    #[cfg(feature = "host")]
     pub fn recording(mut self, editor_effects: Option<&'a mut EditorEffects>) -> Self {
         self.editor_effects = editor_effects;
         self
     }
 
+    #[cfg(feature = "host")]
     fn editor_effect(&mut self, range: SourceRange, errors: &Language, awaiting: bool) {
         if !self.dead
             && let Some(sink) = &mut self.editor_effects
@@ -952,6 +956,7 @@ impl<'a> Analyzer<'a> {
                         .value
                         .awaited(self.bound, self.expression_value(expression), &ty);
                 if evaluated.success {
+                    #[cfg(feature = "host")]
                     self.editor_effect(expression.range, &failed, true);
                     let reception = if self.catch_trace.is_some() && !failed.is_empty() {
                         self.await_reception(operand, expression.range)
@@ -1169,6 +1174,7 @@ impl<'a> Analyzer<'a> {
         if self.checked.fact_data_operations(&expression.range)
             == Some(&crate::DataOperation::Panic)
         {
+            #[cfg(feature = "host")]
             if argument_success {
                 self.editor_effect(expression.range, &Language::new(), false);
             }
@@ -1181,15 +1187,19 @@ impl<'a> Analyzer<'a> {
         if matches!(unbound, Some(Value::Unbound(_))) {
             argument_errors.extend(self.at(one(Tag::Any), expression.range, OriginKind::Operation));
         }
+        #[cfg(feature = "host")]
         let record = self
             .editor_effects
             .as_ref()
             .is_some_and(|sink| sink.file == expression.range.file_id);
+        #[cfg(feature = "host")]
         let mut errors = if record {
             Language::new()
         } else {
             std::mem::take(&mut argument_errors)
         };
+        #[cfg(not(feature = "host"))]
+        let mut errors = argument_errors;
         let invocation = self
             .checked
             .fact_indirect_signatures(&expression.range)
@@ -1324,6 +1334,7 @@ impl<'a> Analyzer<'a> {
             result.join(self.expression_value(expression));
             success = true;
         }
+        #[cfg(feature = "host")]
         if record {
             if argument_success {
                 self.editor_effect(expression.range, &errors, false);

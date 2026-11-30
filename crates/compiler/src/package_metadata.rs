@@ -1,6 +1,7 @@
 //! Import identities for the retained versioned native package ABI.
 //! SDK authoring uses source declarations and generated source-package v2.
 
+#[cfg(feature = "host")]
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NativeImport {
     pub export_name: String,
@@ -11,6 +12,7 @@ pub struct NativeImport {
     pub runtime_service: Option<String>,
 }
 
+#[cfg(feature = "host")]
 #[must_use]
 pub fn canonical_import_key(package: &str, export: &str, abi_signature: &str) -> String {
     format!("{package}@0.2|{export}|{abi_signature}")

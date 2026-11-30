@@ -55,6 +55,7 @@ impl Engine<'_> {
         for (parameter, value) in function.declaration.parameters.iter().zip(values) {
             state.env.insert(parameter.name.clone(), value.clone());
         }
+        #[cfg(feature = "host")]
         crate::function_cache::context((self.context, site(expression.range)), context);
         let mut stack = self.stack.clone();
         stack.push(function.declaration.name.clone());

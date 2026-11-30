@@ -106,6 +106,7 @@ pub(super) fn functions(checked: &CheckedModule) -> BTreeSet<String> {
 
 impl Engine<'_> {
     fn memo_data_function(&self, name: &str) -> bool {
+        #[cfg(feature = "host")]
         crate::function_cache::read(|| crate::function_cache::Read::DataFunction(name.into()));
         self.data_functions.contains(name)
     }

@@ -521,6 +521,7 @@ impl Engine<'_> {
             Value::Aggregate { ty, .. } | Value::Opaque(ty) => {
                 self.private_environment(ty) && {
                     let prefix = format!("{ty}_callback_");
+                    #[cfg(feature = "host")]
                     crate::function_cache::read(|| {
                         crate::function_cache::Read::CallbackFamily(prefix.clone())
                     });

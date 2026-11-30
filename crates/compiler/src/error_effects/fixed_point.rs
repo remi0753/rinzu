@@ -1,16 +1,20 @@
 //! Reuse an analysis result while every summary it read is unchanged. The
 //! function universe and analysis inputs are fixed for each invocation.
-use std::cell::{OnceCell, RefCell};
+#[cfg(feature = "host")]
+use std::cell::OnceCell;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ops::Index;
 use std::sync::Arc;
 
+#[cfg(feature = "host")]
 use crate::function_cache::{self as memo, Fingerprint, Read, SharedSummary};
 
 #[derive(Clone)]
 struct Entry<T> {
     value: Arc<T>,
     version: u64,
+    #[cfg(feature = "host")]
     fingerprint: OnceCell<Option<Fingerprint>>,
 }
 
@@ -18,7 +22,9 @@ pub(super) struct FixedPoint<T> {
     entries: BTreeMap<String, Entry<T>>,
     dependencies: BTreeMap<String, BTreeMap<String, Option<u64>>>,
     reads: RefCell<Option<BTreeMap<String, Option<u64>>>>,
+    #[cfg(feature = "host")]
     observation: Option<fn(&str) -> Read>,
+    #[cfg(feature = "host")]
     absent: OnceCell<Option<Fingerprint>>,
 }
 
@@ -33,6 +39,7 @@ impl<T: Default + PartialEq> FixedPoint<T> {
                         Entry {
                             value: Arc::new(T::default()),
                             version: 0,
+                            #[cfg(feature = "host")]
                             fingerprint: OnceCell::new(),
                         },
                     )
@@ -40,13 +47,16 @@ impl<T: Default + PartialEq> FixedPoint<T> {
                 .collect(),
             dependencies: BTreeMap::new(),
             reads: RefCell::new(None),
+            #[cfg(feature = "host")]
             observation: None,
+            #[cfg(feature = "host")]
             absent: OnceCell::new(),
         }
     }
 
     /// Share the converged values with another validation pass while keeping
     /// each pass's observation state and lazy fingerprints thread-local.
+    #[cfg(feature = "host")]
     pub fn snapshot(&self) -> Self
     where
         T: Clone,
@@ -60,10 +70,12 @@ impl<T: Default + PartialEq> FixedPoint<T> {
         }
     }
 
+    #[cfg(feature = "host")]
     pub fn observe(&mut self, observation: fn(&str) -> Read) {
         self.observation = Some(observation);
     }
 
+    #[cfg(feature = "host")]
     pub fn fingerprint(&self, name: &str) -> Option<Fingerprint>
     where
         T: serde::Serialize,
@@ -91,6 +103,7 @@ impl<T: Default + PartialEq> FixedPoint<T> {
     }
 
     pub fn get(&self, name: &str) -> Option<&T> {
+        #[cfg(feature = "host")]
         if let Some(observation) = self.observation {
             memo::read(|| observation(name));
         }
@@ -110,14 +123,25 @@ impl<T: Default + PartialEq> FixedPoint<T> {
     }
 
     pub fn update(&mut self, name: &str, next: T) -> bool {
-        self.publish(name, Arc::new(next), None)
+        self.publish(
+            name,
+            Arc::new(next),
+            #[cfg(feature = "host")]
+            None,
+        )
     }
 
+    #[cfg(feature = "host")]
     pub fn update_shared(&mut self, name: &str, next: SharedSummary<T>) -> bool {
         self.publish(name, next.value, next.digest)
     }
 
-    fn publish(&mut self, name: &str, next: Arc<T>, digest: Option<Fingerprint>) -> bool {
+    fn publish(
+        &mut self,
+        name: &str,
+        next: Arc<T>,
+        #[cfg(feature = "host")] digest: Option<Fingerprint>,
+    ) -> bool {
         // Capture versions before publishing the new result. In particular,
         // a changed recursive self-read must invalidate its next iteration.
         self.dependencies.insert(
@@ -129,9 +153,12 @@ impl<T: Default + PartialEq> FixedPoint<T> {
             return false;
         }
         entry.value = next;
-        entry.fingerprint.take();
-        if let Some(digest) = digest {
-            let _ = entry.fingerprint.set(Some(digest));
+        #[cfg(feature = "host")]
+        {
+            entry.fingerprint.take();
+            if let Some(digest) = digest {
+                let _ = entry.fingerprint.set(Some(digest));
+            }
         }
         entry.version = entry
             .version

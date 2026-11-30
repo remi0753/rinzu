@@ -213,6 +213,7 @@ pub const fn is_compatible(version: u32) -> bool {
     abi_major(version) == ABI_VERSION_MAJOR
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const _: () = {
     assert!(size_of::<Status>() == 4);
     assert!(size_of::<RuntimeOptions>() == 16);

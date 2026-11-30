@@ -9,13 +9,16 @@ mod operations;
 pub(crate) mod responsibility;
 mod substitution;
 mod value;
+#[cfg(feature = "host")]
 use crate::FunctionFrontendCache;
 use crate::ast::*;
 use crate::ast_walk::{self, Visitor};
+#[cfg(feature = "host")]
 use crate::function_cache::{self as memo, Facts, Memo, Memos, Read, SharedSummary};
 use crate::{CheckedModule, Diagnostic, DiagnosticCode, SourceRange, Type};
 use language::{Input, Language, Match, Pattern, Tag};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+#[cfg(feature = "host")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use value::{Projection, Value};
 
@@ -240,15 +243,18 @@ fn infer(
     graph: &BTreeMap<String, BTreeSet<String>>,
     bound: usize,
     proof: bool,
-    mut cache: Option<(&Facts<'_>, &mut Memos<SharedSummary<Summary>>)>,
+    #[cfg(feature = "host")] mut cache: Option<(&Facts<'_>, &mut Memos<SharedSummary<Summary>>)>,
 ) -> EffectSummaries {
     let mut summaries = EffectSummaries::new(functions.keys().cloned());
+    #[cfg(feature = "host")]
     if cache.is_some() {
         summaries.observe(|name| Read::Error(name.into()));
     }
     let order = function_order(graph);
     let mut timing = crate::timing::span("frontend.effects.summaries");
-    let (mut evaluated, mut restored) = (0, 0);
+    let mut evaluated = 0;
+    #[cfg(feature = "host")]
+    let mut restored = 0;
     let mut rounds = 0;
     loop {
         rounds += 1;
@@ -270,6 +276,7 @@ fn infer(
                 }
                 next
             };
+            #[cfg(feature = "host")]
             if let Some((facts, memos)) = &mut cache {
                 let (next, reused) = memo::evaluate(
                     memos,
@@ -290,10 +297,10 @@ fn infer(
                 evaluated += u64::from(!reused);
                 restored += u64::from(reused);
                 changed |= summaries.update_shared(name, next);
-            } else {
-                evaluated += 1;
-                changed |= summaries.update(name, compute());
+                continue;
             }
+            evaluated += 1;
+            changed |= summaries.update(name, compute());
         }
         if !changed {
             break;
@@ -301,6 +308,7 @@ fn infer(
     }
     timing.set_counter("functions", functions.len() as u64);
     timing.set_counter("evaluated", evaluated);
+    #[cfg(feature = "host")]
     timing.set_counter("restored", restored);
     timing.set_counter("rounds", rounds);
     summaries
@@ -326,6 +334,7 @@ pub(crate) fn verify_conversions(checked: &CheckedModule) -> Result<(), Vec<Diag
         &function_graph(checked),
         bound,
         true,
+        #[cfg(feature = "host")]
         None,
     );
     let mut seen = HashSet::new();
@@ -349,6 +358,7 @@ pub(crate) fn verify_conversions(checked: &CheckedModule) -> Result<(), Vec<Diag
     }
 }
 
+#[cfg(feature = "host")]
 #[derive(Clone, Debug)]
 pub(crate) struct EditorEffects {
     pub file: crate::FileId,
@@ -356,6 +366,7 @@ pub(crate) struct EditorEffects {
     pub calls: std::collections::HashMap<SourceRange, BTreeSet<String>>,
 }
 
+#[cfg(feature = "host")]
 impl EditorEffects {
     pub fn new(file: crate::FileId) -> Self {
         Self {
@@ -369,14 +380,15 @@ impl EditorEffects {
 pub(crate) fn analyze(
     checked: &CheckedModule,
     entry: bool,
-    editor_effects: Option<&mut EditorEffects>,
+    #[cfg(feature = "host")] editor_effects: Option<&mut EditorEffects>,
     check_responsibility: bool,
-    mut cache: Option<&mut FunctionFrontendCache>,
+    #[cfg(feature = "host")] mut cache: Option<&mut FunctionFrontendCache>,
 ) -> Result<BTreeMap<String, Summary>, Vec<Diagnostic>> {
     let _timing = crate::timing::span("frontend.effects");
     let functions = functions_by_name(checked);
     let bound = analysis_bound(checked);
     let graph = function_graph(checked);
+    #[cfg(feature = "host")]
     let facts = cache.is_some().then(|| Facts::new(checked));
     let summaries = infer(
         checked,
@@ -384,21 +396,26 @@ pub(crate) fn analyze(
         &graph,
         bound,
         false,
+        #[cfg(feature = "host")]
         facts
             .as_ref()
             .zip(cache.as_mut().map(|cache| &mut cache.errors)),
     );
+    #[cfg(feature = "host")]
     let (mut checks, mut futures) = match cache {
         Some(cache) => (Some(&mut cache.error_checks), Some(&mut cache.futures)),
         None => (None, None),
     };
+    #[cfg(feature = "host")]
     let cancelled = AtomicBool::new(false);
     // Both validations read the converged Error summaries. Large modules
     // can do that work concurrently without sharing the memo read trackers.
+    #[cfg(feature = "host")]
     let parallel = check_responsibility
         && editor_effects.is_none()
         && functions.len() >= 256
         && std::thread::available_parallelism().is_ok_and(|count| count.get() > 1);
+    #[cfg(feature = "host")]
     let concurrent = if parallel {
         let _timing = crate::timing::span("frontend.effects.parallel");
         std::thread::scope(|scope| {
@@ -441,13 +458,19 @@ pub(crate) fn analyze(
     } else {
         None
     };
-    let (failures, responsibility_diagnostics) = concurrent.unwrap_or_else(|| {
+    let (failures, responsibility_diagnostics) = 'validation: {
+        #[cfg(feature = "host")]
+        if let Some(result) = concurrent {
+            break 'validation result;
+        }
         let failures = check_error_contracts(
             checked,
             &functions,
             &summaries,
             bound,
+            #[cfg(feature = "host")]
             editor_effects,
+            #[cfg(feature = "host")]
             facts.as_ref().zip(checks),
         );
         let diagnostics = if check_responsibility && failures.is_empty() {
@@ -457,14 +480,16 @@ pub(crate) fn analyze(
                 &graph,
                 bound,
                 entry,
+                #[cfg(feature = "host")]
                 facts.as_ref().zip(futures),
+                #[cfg(feature = "host")]
                 &cancelled,
             )
         } else {
             Vec::new()
         };
-        (failures, diagnostics)
-    });
+        break 'validation (failures, diagnostics);
+    };
     if failures.is_empty() {
         if !responsibility_diagnostics.is_empty() {
             return Err(responsibility_diagnostics);
@@ -498,25 +523,35 @@ fn check_error_contracts<'a>(
     functions: &BTreeMap<String, &'a crate::CheckedFunction>,
     summaries: &EffectSummaries,
     bound: usize,
-    mut editor_effects: Option<&mut EditorEffects>,
-    mut cache: Option<(&Facts<'_>, &mut Memos<()>)>,
+    #[cfg(feature = "host")] mut editor_effects: Option<&mut EditorEffects>,
+    #[cfg(feature = "host")] mut cache: Option<(&Facts<'_>, &mut Memos<()>)>,
 ) -> Vec<FunctionFailure<'a>> {
     let mut checks_timing = crate::timing::span("frontend.effects.checks");
-    let (mut evaluated, mut restored) = (0, 0);
+    let mut evaluated = 0;
+    #[cfg(feature = "host")]
+    let mut restored = 0;
     let mut failures = Vec::new();
+    #[cfg(feature = "host")]
     let facts = cache.as_ref().map(|(facts, _)| *facts);
-    for (name, function) in functions {
+    for &function in functions.values() {
+        #[cfg(feature = "host")]
+        let name = &function.declaration.name;
+        #[cfg(feature = "host")]
         let resolve = |read: &Read| match read {
             Read::Error(other) => summaries.fingerprint(other),
             _ => facts?.resolve(read),
         };
-        let mut compute = || {
-            let (actual, errors) = flow::Analyzer::new(checked, summaries, bound, true)
-                .recording(editor_effects.as_deref_mut())
-                .function(function);
+        let compute = || {
+            let analyzer = flow::Analyzer::new(checked, summaries, bound, true);
+            #[cfg(feature = "host")]
+            let analyzer = analyzer.recording(editor_effects.as_deref_mut());
+            let (actual, errors) = analyzer.function(function);
             let violation = contracts::violation(checked, &function.declaration, &actual);
             (actual, errors, violation)
         };
+        #[cfg(feature = "host")]
+        let mut compute = compute;
+        #[cfg(feature = "host")]
         let (actual, errors, violation) = match (
             cache.as_mut(),
             facts.and_then(|facts| memo::fingerprint((facts.body(name)?, bound))),
@@ -540,18 +575,16 @@ fn check_error_contracts<'a>(
             }
             _ => compute(),
         };
+        #[cfg(not(feature = "host"))]
+        let (actual, errors, violation) = compute();
         evaluated += 1;
         if !errors.is_empty() || violation.is_some() {
-            failures.push((
-                *function,
-                errors,
-                violation.map(|allowed| (actual, allowed)),
-            ));
+            failures.push((function, errors, violation.map(|allowed| (actual, allowed))));
         }
     }
     checks_timing.set_counter("evaluated", evaluated);
+    #[cfg(feature = "host")]
     checks_timing.set_counter("restored", restored);
-    drop(checks_timing);
     failures
 }
 

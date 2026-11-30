@@ -4,8 +4,11 @@ use std::collections::{HashMap, HashSet};
 
 mod calls;
 pub(crate) mod errors;
+pub(crate) mod facts;
 mod statements;
 mod types;
+mod visibility;
+pub(crate) use visibility::validate_public_signatures;
 
 pub(crate) use statements::block_always_returns;
 pub(crate) use types::source_abi_type;
@@ -43,6 +46,7 @@ pub struct NativeFunction {
 #[derive(Clone, Debug, Default)]
 pub struct CompilerOptions {
     /// Collect editor information only for this file in the final check.
+    #[cfg(feature = "host")]
     pub editor_file: Option<crate::FileId>,
     pub sdk_files: HashSet<crate::FileId>,
     pub is_library: bool,
@@ -109,6 +113,7 @@ pub(crate) struct IndirectSignature {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CheckedModule {
+    #[cfg(feature = "host")]
     #[serde(skip)] // Editor overlays are never saved as a disk compilation.
     pub(crate) editor_effects: Option<crate::error_effects::EditorEffects>,
     pub(crate) error_upcasts: HashMap<SourceRange, Type>,
@@ -471,21 +476,37 @@ pub(crate) fn check_module_with_validation(
     options: &CompilerOptions,
     check_responsibility: bool,
 ) -> Result<CheckedModule, Vec<Diagnostic>> {
-    check_module_cached(module, options, check_responsibility, None)
+    check_module_impl(
+        module,
+        options,
+        check_responsibility,
+        #[cfg(feature = "host")]
+        None,
+    )
 }
 
+#[cfg(feature = "host")]
 pub(crate) fn check_module_cached(
     module: &Module,
     options: &CompilerOptions,
     check_responsibility: bool,
-    mut cache: Option<&mut crate::FunctionFrontendCache>,
+    cache: Option<&mut crate::FunctionFrontendCache>,
+) -> Result<CheckedModule, Vec<Diagnostic>> {
+    check_module_impl(module, options, check_responsibility, cache)
+}
+
+fn check_module_impl(
+    module: &Module,
+    options: &CompilerOptions,
+    check_responsibility: bool,
+    #[cfg(feature = "host")] mut cache: Option<&mut crate::FunctionFrontendCache>,
 ) -> Result<CheckedModule, Vec<Diagnostic>> {
     let _timing = crate::timing::span("frontend.check");
     let mut module = module.clone();
-    crate::package::link_builtin_imports(&mut module)?;
+    crate::imports::link_builtin_imports(&mut module)?;
     let module = crate::collections::prepare(module);
     let module = crate::methods::expand_exports(&module)?;
-    crate::package::validate_public_signatures(
+    validate_public_signatures(
         &module,
         &module
             .exports
@@ -540,23 +561,32 @@ pub(crate) fn check_module_cached(
         checked
     };
     checked.in_bounds_collection_updates = crate::ir::collection_buffers::in_bounds(&checked);
-    let mut editor_effects = options
-        .editor_file
-        .map(crate::error_effects::EditorEffects::new);
-    if editor_effects.is_some() || !check_responsibility {
-        cache = None;
-    }
-    if let Some(cache) = &mut cache {
-        cache.retain_functions(&checked);
-    }
+    #[cfg(feature = "host")]
+    let mut editor_effects = {
+        let effects = options
+            .editor_file
+            .map(crate::error_effects::EditorEffects::new);
+        if effects.is_some() || !check_responsibility {
+            cache = None;
+        }
+        if let Some(cache) = &mut cache {
+            cache.retain_functions(&checked);
+        }
+        effects
+    };
     let summaries = crate::error_effects::analyze(
         &checked,
         !options.is_library,
+        #[cfg(feature = "host")]
         editor_effects.as_mut(),
         check_responsibility,
+        #[cfg(feature = "host")]
         cache,
     )?;
-    checked.editor_effects = editor_effects;
+    #[cfg(feature = "host")]
+    {
+        checked.editor_effects = editor_effects;
+    }
     for function in &mut checked.functions {
         function.error_types =
             crate::error_effects::public_types(&summaries[&function.declaration.name]);
@@ -864,6 +894,7 @@ impl<'a> Checker<'a> {
             .collect();
         Ok(CheckedModule {
             error_upcasts: self.error_upcasts,
+            #[cfg(feature = "host")]
             editor_effects: None,
             error_patterns: self.error_patterns,
             rethrows: self.rethrows,

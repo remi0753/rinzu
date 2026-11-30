@@ -158,8 +158,8 @@ pub(super) fn validate(
     graph: &BTreeMap<String, BTreeSet<String>>,
     bound: usize,
     entry: bool,
-    mut cache: Option<(&Facts<'_>, &mut Memos<SharedSummary<Contract>>)>,
-    cancelled: &AtomicBool,
+    #[cfg(feature = "host")] mut cache: Option<(&Facts<'_>, &mut Memos<SharedSummary<Contract>>)>,
+    #[cfg(feature = "host")] cancelled: &AtomicBool,
 ) -> Vec<Diagnostic> {
     let mut timing = crate::timing::span("frontend.responsibility");
     let recursive: BTreeSet<_> = graph
@@ -181,6 +181,7 @@ pub(super) fn validate(
             .iter()
             .map(|function| function.declaration.name.clone()),
     );
+    #[cfg(feature = "host")]
     if cache.is_some() {
         contracts.observe(|name| Read::Future(name.into()));
     }
@@ -227,10 +228,13 @@ pub(super) fn validate(
         }
         next
     };
-    let (mut evaluated, mut restored) = (0, 0);
+    let mut evaluated = 0;
+    #[cfg(feature = "host")]
+    let mut restored = 0;
     loop {
         let mut changed = false;
         for name in &order {
+            #[cfg(feature = "host")]
             if cancelled.load(Ordering::Relaxed) {
                 return Vec::new();
             }
@@ -240,6 +244,7 @@ pub(super) fn validate(
                 continue;
             }
             contracts.begin();
+            #[cfg(feature = "host")]
             if let Some((facts, memos)) = &mut cache {
                 let (next, reused) = memo::evaluate(
                     memos,
@@ -276,16 +281,17 @@ pub(super) fn validate(
                 evaluated += u64::from(!reused);
                 restored += u64::from(reused);
                 changed |= contracts.update_shared(name, next);
-            } else {
-                evaluated += 1;
-                changed |= contracts.update(name, analyze(&contracts, name, None));
+                continue;
             }
+            evaluated += 1;
+            changed |= contracts.update(name, analyze(&contracts, name, None));
         }
         if !changed {
             break;
         }
     }
     timing.set_counter("evaluated", evaluated);
+    #[cfg(feature = "host")]
     timing.set_counter("restored", restored);
     let mut diagnostics = Vec::new();
     let replay_contract = |name: &str, contract: &Contract, boundary: bool| {
@@ -310,6 +316,7 @@ pub(super) fn validate(
     let mut seen = BTreeSet::new();
     let mut seen_requirements = BTreeSet::new();
     for (name, contract) in contracts.iter() {
+        #[cfg(feature = "host")]
         if cancelled.load(Ordering::Relaxed) {
             return Vec::new();
         }

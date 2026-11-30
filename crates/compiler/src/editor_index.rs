@@ -167,7 +167,7 @@ pub fn build_editor_index(
     linked: &[&Module],
 ) -> EditorIndex {
     let names = Names::new(sources);
-    let builtins = crate::package::builtin_symbols();
+    let builtins = crate::imports::builtin_symbols();
     let mut index = EditorIndex::default();
     for (source, module) in modules {
         let file_scope = SourceRange::new(

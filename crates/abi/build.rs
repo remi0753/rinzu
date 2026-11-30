@@ -1,4 +1,7 @@
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
+        return;
+    }
     println!("cargo:rerun-if-changed=../../include/rinzu/runtime.h");
     println!("cargo:rerun-if-changed=tests/abi_layout.c");
 

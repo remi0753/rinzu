@@ -168,6 +168,14 @@ pub struct Operation {
     pub range: SourceRange,
 }
 
+impl Operation {
+    /// The continuation taken when this operation produces a catchable Error.
+    #[must_use]
+    pub fn error_edge(&self) -> Option<&ErrorEdge> {
+        operation_error_edge(&self.kind)
+    }
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct TypedValue {
     pub id: ValueId,
@@ -552,17 +560,32 @@ pub enum Terminator {
 }
 
 pub(crate) fn lower(checked: &CheckedModule) -> IrModule {
-    lower_cached(checked, None)
+    lower_impl(
+        checked,
+        #[cfg(feature = "host")]
+        None,
+    )
 }
 
+#[cfg(feature = "host")]
 pub(crate) fn lower_cached(
     checked: &CheckedModule,
-    mut cache: Option<&mut crate::FunctionFrontendCache>,
+    cache: Option<&mut crate::FunctionFrontendCache>,
 ) -> IrModule {
+    lower_impl(checked, cache)
+}
+
+fn lower_impl(
+    checked: &CheckedModule,
+    #[cfg(feature = "host")] mut cache: Option<&mut crate::FunctionFrontendCache>,
+) -> IrModule {
+    #[cfg(feature = "host")]
     let mut timing = crate::timing::span("frontend.lower.functions");
+    #[cfg(feature = "host")]
     let facts = cache
         .is_some()
         .then(|| crate::function_cache::Facts::new(checked));
+    #[cfg(feature = "host")]
     let mut restored = 0;
     let mut ir = IrModule {
         source_locations: Default::default(),
@@ -603,26 +626,30 @@ pub(crate) fn lower_cached(
             .iter()
             .map(|function| {
                 let compute = || Builder::new(checked, function).lower();
-                let Some((memos, facts)) = cache.as_mut().zip(facts.as_ref()) else {
-                    return compute();
-                };
-                let name = &function.declaration.name;
-                let (lowered, reused) = crate::function_cache::evaluate(
-                    &mut memos.lowering,
-                    name,
-                    || facts.body(name),
-                    |read| facts.resolve(read),
-                    None,
-                    |_| (),
-                    compute,
-                );
-                restored += u64::from(reused);
-                lowered
+                #[cfg(feature = "host")]
+                if let Some((memos, facts)) = cache.as_mut().zip(facts.as_ref()) {
+                    let name = &function.declaration.name;
+                    let (lowered, reused) = crate::function_cache::evaluate(
+                        &mut memos.lowering,
+                        name,
+                        || facts.body(name),
+                        |read| facts.resolve(read),
+                        None,
+                        |_| (),
+                        compute,
+                    );
+                    restored += u64::from(reused);
+                    return lowered;
+                }
+                compute()
             })
             .collect(),
     };
-    timing.set_counter("restored", restored);
-    timing.set_counter("lowered", checked.functions.len() as u64 - restored);
+    #[cfg(feature = "host")]
+    {
+        timing.set_counter("restored", restored);
+        timing.set_counter("lowered", checked.functions.len() as u64 - restored);
+    }
     let collections = crate::collections::source_file();
     if ir
         .functions

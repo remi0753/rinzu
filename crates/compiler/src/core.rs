@@ -371,7 +371,7 @@ mod tests {
 
     #[test]
     fn each_public_core_operation_has_one_export() {
-        let modules = crate::package::builtin_symbols();
+        let modules = crate::imports::builtin_symbols();
         let mut ids = HashSet::new();
         for members in modules.values() {
             for id in members.values() {

@@ -1,3 +1,5 @@
+#![cfg(not(target_arch = "wasm32"))]
+
 use rinzu_abi::{
     ABI_VERSION, AbiDescriptor, HostLoopProfileV1, NativeImportV1, NativeInvocationContextV1,
     NativePackageDescriptorV1, RuntimeOptions, Status,
