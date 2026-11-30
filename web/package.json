@@ -1,0 +1,19 @@
+{
+  "name": "rinzu-playground",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@fontsource-variable/comfortaa": "5.3.0",
+    "@fontsource-variable/source-sans-3": "5.3.1",
+    "monaco-editor": "0.58.0",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "github-slugger": "2.0.0",
+    "markdown-it": "15.0.3"
+  }
+}

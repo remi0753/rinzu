@@ -1,114 +1,150 @@
-const source = document.querySelector("#source");
+import "@fontsource-variable/comfortaa";
+import "@fontsource-variable/source-sans-3";
+import { setupDocumentation } from "./docs.mjs";
+import { createWorkspace } from "./editor.mjs";
+
 const run = document.querySelector("#run");
+const runLabel = document.querySelector("#run-label");
+const runShortcut = document.querySelector("#run-shortcut");
 const stop = document.querySelector("#stop");
 const status = document.querySelector("#status");
+const terminal = document.querySelector("#console");
 const output = document.querySelector("#output");
-const picker = document.querySelector("#files");
-const remove = document.querySelector("#remove-file");
-const add = document.querySelector("#add-file");
-const filePath = document.querySelector("#file-path");
-
-const entry = "main.rinzu";
-const files = new Map([[entry, source.value]]);
-let currentFile = entry;
+const emptyOutput = document.querySelector("#empty-output");
+const clear = document.querySelector("#clear-output");
+const workspace = await createWorkspace();
+setupDocumentation();
 
 let worker;
-let consoleText = "";
+let versions;
 
-function selectFile(path) {
-  currentFile = path;
-  picker.value = path;
-  source.value = files.get(path);
-  remove.disabled = path === entry;
+function setStatus(message, state) {
+  status.textContent = message;
+  status.dataset.state = state;
 }
 
-picker.addEventListener("change", () => {
-  files.set(currentFile, source.value);
-  selectFile(picker.value);
-});
+function resetOutput(message) {
+  output.replaceChildren();
+  emptyOutput.textContent = message;
+  emptyOutput.hidden = false;
+  clear.disabled = true;
+}
 
-add.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const path = filePath.value.trim();
-  if (
-    !path.endsWith(".rinzu") ||
-    path.split("/").some((part) => ["", ".", "..", ".rinzu"].includes(part)) ||
-    /[\\\p{Cc}]/u.test(path) ||
-    files.has(path)
-  ) {
-    filePath.setCustomValidity("Enter a unique relative .rinzu path.");
-    filePath.reportValidity();
-    return;
+function appendOutput(value) {
+  const follow =
+    terminal.scrollHeight - terminal.scrollTop - terminal.clientHeight < 8;
+  emptyOutput.hidden = true;
+  clear.disabled = false;
+  output.append(value);
+  if (follow) terminal.scrollTop = terminal.scrollHeight;
+}
+
+function appendMessage(message) {
+  const last = output.lastChild?.textContent;
+  appendOutput(`${last && !last.endsWith("\n") ? "\n" : ""}${message}\n`);
+}
+
+function showDiagnostics(diagnostics) {
+  workspace.annotate(diagnostics, versions);
+  for (const diagnostic of diagnostics) {
+    const sourceExists = workspace.hasFile(diagnostic.file);
+    const row = document.createElement(sourceExists ? "button" : "span");
+    row.className = "diagnostic";
+    if (sourceExists) {
+      row.type = "button";
+      row.addEventListener("click", () => workspace.reveal(diagnostic));
+    }
+    const location = document.createElement("span");
+    location.className = "diagnostic-location";
+    location.textContent = `${diagnostic.file}:${diagnostic.line}:${diagnostic.column}`;
+    row.append(location, ` ${diagnostic.code} ${diagnostic.message}`);
+    appendOutput(row);
   }
-  files.set(currentFile, source.value);
-  files.set(path, "");
-  picker.add(new Option(path));
-  selectFile(path);
-  filePath.value = "";
-  source.focus();
-});
-filePath.addEventListener("input", () => filePath.setCustomValidity(""));
+}
 
-remove.addEventListener("click", () => {
-  files.delete(currentFile);
-  picker.remove(picker.selectedIndex);
-  selectFile(entry);
-});
+function showRunControls(running) {
+  const previous = running ? run : stop;
+  const next = running ? stop : run;
+  const transferFocus = document.activeElement === previous;
+  previous.hidden = true;
+  next.hidden = false;
+  if (transferFocus) next.focus();
+}
 
-function finish() {
-  if (consoleText) console.log(consoleText);
-  consoleText = "";
+function finish(message, state) {
+  versions = undefined;
   run.disabled = false;
-  stop.disabled = true;
-  status.textContent = "";
+  showRunControls(false);
+  setStatus(message, state);
 }
 
 function unavailable(message) {
-  worker.terminate();
-  run.disabled = true;
-  stop.disabled = true;
-  status.textContent = message;
+  worker?.terminate();
+  worker = undefined;
+  finish("Compiler unavailable", "error");
+  runLabel.textContent = "Retry";
+  run.title = "Reload the compiler";
+  appendMessage(message);
 }
 
-function startWorker() {
+function startWorker(afterStop = false) {
+  runLabel.textContent = "Run";
+  run.title = "Compile and run main.rinzu";
   run.disabled = true;
-  stop.disabled = true;
-  const current = new Worker(new URL("./worker.mjs", import.meta.url), {
-    type: "module",
-  });
+  setStatus(
+    afterStop ? "Stopped · Reloading compiler…" : "Loading compiler…",
+    "loading",
+  );
+
+  let current;
+  try {
+    current = new Worker(new URL("./worker.mjs", import.meta.url), {
+      type: "module",
+    });
+  } catch (error) {
+    unavailable(error.message);
+    return;
+  }
   worker = current;
   current.addEventListener("message", ({ data }) => {
     if (worker !== current) return;
     switch (data.type) {
       case "ready":
         run.disabled = false;
-        status.textContent = "";
+        setStatus(
+          afterStop ? "Stopped" : "Ready",
+          afterStop ? "stopped" : "ready",
+        );
+        break;
+      case "running":
+        setStatus("Running…", "loading");
         break;
       case "stdout":
-        output.append(data.text + (data.newline ? "\n" : ""));
-        consoleText += data.text;
-        if (data.newline) {
-          console.log(consoleText);
-          consoleText = "";
-        }
+        if (data.text || data.newline)
+          appendOutput(data.text + (data.newline ? "\n" : ""));
         break;
-      case "diagnostics":
-        for (const error of data.diagnostics) {
-          const location = error.file + ":" + error.line + ":" + error.column;
-          output.append(
-            location + " " + error.code + " " + error.message + "\n",
-          );
-        }
-        finish();
+      case "diagnostics": {
+        showDiagnostics(data.diagnostics);
+        const count = data.diagnostics.length;
+        finish(
+          `${count} compiler ${count === 1 ? "error" : "errors"}`,
+          "error",
+        );
         break;
+      }
       case "done":
-        finish();
-        if (data.exitStatus)
-          output.append("Exit status " + data.exitStatus + "\n");
+        if (data.exitStatus) {
+          appendMessage(`Exit status ${data.exitStatus}`);
+          finish(`Exit status ${data.exitStatus}`, "error");
+        } else {
+          if (!emptyOutput.hidden)
+            emptyOutput.textContent = "No output to display.";
+          finish("Run complete", "ready");
+        }
         break;
       case "failure":
-        finish();
-        output.append(data.message + "\n");
+        appendMessage(data.message);
+        finish("Run failed", "error");
         break;
       case "unavailable":
         unavailable(data.message);
@@ -116,26 +152,58 @@ function startWorker() {
     }
   });
   current.addEventListener("error", (error) => {
-    if (worker !== current) return;
-    unavailable(error.message || "Could not start the Rinzu compiler");
+    if (worker === current)
+      unavailable(error.message || "Could not start the Rinzu compiler.");
   });
 }
 
-run.addEventListener("click", () => {
-  output.textContent = "";
-  run.disabled = true;
-  stop.disabled = false;
-  status.textContent = "Running…";
-  files.set(currentFile, source.value);
-  worker.postMessage({ entry, files: Object.fromEntries(files) });
-});
+function runProject() {
+  if (run.disabled || run.hidden) return;
+  if (!worker) {
+    resetOutput("Run your code to see its output.");
+    startWorker();
+    return;
+  }
+  const snapshot = workspace.snapshot();
+  versions = snapshot.versions;
+  resetOutput("Waiting for output…");
+  showRunControls(true);
+  setStatus("Compiling…", "loading");
+  worker.postMessage(snapshot.project);
+}
 
+const appleKeys = /Mac|iPhone|iPad/.test(navigator.platform);
+runShortcut.textContent = appleKeys ? "⌘ ↵" : "Ctrl ↵";
+run.setAttribute(
+  "aria-keyshortcuts",
+  appleKeys ? "Meta+Enter" : "Control+Enter",
+);
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (
+      event.key !== "Enter" ||
+      !(event.ctrlKey || event.metaKey) ||
+      event.repeat ||
+      event.isComposing
+    )
+      return;
+    event.preventDefault();
+    runProject();
+  },
+  true,
+);
+run.addEventListener("click", runProject);
 stop.addEventListener("click", () => {
   worker.terminate();
-  finish();
-  output.append("Stopped.\n");
-  status.textContent = "Loading compiler…";
-  startWorker();
+  worker = undefined;
+  appendMessage("Stopped.");
+  finish("Stopped", "stopped");
+  startWorker(true);
+});
+clear.addEventListener("click", () => {
+  resetOutput(run.hidden ? "Waiting for output…" : "Output cleared.");
+  terminal.focus();
 });
 
 startWorker();

@@ -1,5 +1,6 @@
 /artifacts/
 /target/
+/web/node_modules/
 /sdk/*/build/
 **/build/
 **/*.profraw

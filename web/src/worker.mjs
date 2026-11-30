@@ -10,6 +10,7 @@ try {
         postMessage({ type: "diagnostics", diagnostics });
         return;
       }
+      postMessage({ type: "running" });
       let exitStatus = 0;
       await runProgram(
         program,

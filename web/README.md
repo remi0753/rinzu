@@ -1,37 +1,51 @@
 # Rinzu browser playground
 
+Write and run Rinzu in a browser workspace with a Monaco editor, a file list,
+and a read-only output panel. Open **Docs** to read the language guide beside
+your code.
+
 ## Run locally
 
-With Rustup and Python 3 installed, run the launcher from the repository root.
+With Rustup, Node.js 20 or later, npm, and Python 3 installed, run the launcher
+from the repository root.
 
 ```sh
 sh web/serve.sh
 ```
 
 The launcher builds the Wasm compiler with the toolchain selected by
-`rust-toolchain.toml`, copies the static files to `target/playground`, and
-serves them over HTTP. If you set `CARGO_TARGET_DIR`, the launcher uses
-its `playground` subdirectory.
+`rust-toolchain.toml`, bundles the editor and documentation, and serves
+`target/playground` over HTTP. If you set `CARGO_TARGET_DIR`, the launcher uses
+its `playground` subdirectory. Dependencies come from npm at build time.
 
-Open [the local playground](http://127.0.0.1:8080) and press **Run**. The sample
-writes `Hello, World!` to the page and browser console. Press **Stop** to
-interrupt a run. Press **Ctrl+C** in the terminal to stop the HTTP server.
+Open [the local playground](http://127.0.0.1:8080) and press **Run**. The
+two-file sample writes `Hello, World!` to **Output**. Use **Ctrl+Enter**
+(**⌘+Enter** on macOS) to run from the editor and **Stop** to interrupt a
+run. **Ctrl+C** in the terminal stops the local HTTP server.
 
-Chrome requires HTTP or HTTPS to load the playground's JavaScript modules,
-Worker, and Wasm compiler. Opening `web/index.html` directly shows the launch
-instructions. Compilation and execution run in the browser.
+## Build for static hosting
 
-To publish the playground, upload the contents of `target/playground` to a
-static host, preserving the `src/` directory.
+```sh
+sh web/serve.sh --build-only
+```
+
+Upload the contents of `target/playground` to an HTTP or HTTPS static host
+and preserve its directory structure. The editor, grammar, documentation,
+fonts, workers, and Wasm compiler are served from that directory. Compilation
+and execution use a browser Worker.
 
 ## Edit a workspace
 
-The entry file is `main.rinzu`. To add a module, enter a path such as
-`math/totals.rinzu` and select **Add file**. Define and export symbols in that
-file. Switch to `main.rinzu` to import them with `import math.totals;` or
-`import "math/totals.rinzu" as totals;`. Relative paths are resolved from the
-importing file. Select **Run** to compile the workspace snapshot. Diagnostics
-show the path and position of the affected source.
+The entry file is `main.rinzu`. Choose **New file** in the file list and enter
+a path such as `math/totals.rinzu`. Define and export symbols in that file,
+then import them in `main.rinzu` with `import math.totals;` or
+`import "math/totals.rinzu" as totals;`. Relative paths are resolved from
+the importing file.
+
+Each file has its own Monaco model and undo history. The workspace lives in
+the current tab's memory and resets on reload. **Run** compiles a snapshot of
+all its source files. Select a compiler diagnostic in **Output** to open the
+corresponding source location.
 
 ## Supported programs
 
@@ -57,8 +71,11 @@ unsupported imports and operations.
 
 ## Source layout
 
-`index.html` and `src/app.mjs` contain the editor and output UI. A browser
-Worker in `src/worker.mjs` keeps compilation and execution off the UI thread.
+`index.html`, `src/playground.css`, and `src/app.mjs` provide the interface
+and output. `src/editor.mjs` uses the VS Code extension's TextMate grammar
+and editing configuration. `build.mjs` renders the repository's Markdown
+documentation for the browser. A browser Worker in `src/worker.mjs` keeps
+compilation and execution off the UI thread.
 `src/compiler.mjs` reads the versioned binary IR from the
 [Wasm compiler](../crates/compiler-wasm), which uses the standard Rinzu parser,
 type checker, and IR verifier. `src/runtime.mjs` executes the reachable IR

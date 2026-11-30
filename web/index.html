@@ -3,69 +3,234 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Rinzu playground</title>
-    <style>
-      body {
-        font-family: system-ui, sans-serif;
-        margin: 2rem auto;
-        max-width: 44rem;
-        padding: 0 1rem;
-      }
-      textarea {
-        box-sizing: border-box;
-        display: block;
-        font-family: monospace;
-        margin: 0.5rem 0;
-        min-height: 15rem;
-        width: 100%;
-      }
-      pre {
-        white-space: pre-wrap;
-      }
-    </style>
+    <meta name="theme-color" content="#171a28" />
+    <title>Rinzu Playground</title>
+    <link rel="stylesheet" href="./src/app.css" />
+    <link rel="stylesheet" href="./src/playground.css" />
   </head>
   <body>
-    <label for="files">Source file</label>
-    <select id="files">
-      <option>main.rinzu</option>
-    </select>
-    <button id="remove-file" type="button" disabled>Remove file</button>
-    <form id="add-file">
-      <label for="file-path">Path</label>
-      <input id="file-path" placeholder="math/totals.rinzu" required />
-      <button type="submit">Add file</button>
-    </form>
-    <textarea id="source" aria-label="Rinzu source" spellcheck="false">
-import rinzu.stdio;
+    <div class="shell">
+      <header class="topbar">
+        <h1 class="brand">
+          <span
+            class="brand-mark codicon codicon-code"
+            aria-hidden="true"
+          ></span>
+          <span class="brand-name">rinzu</span>
+          <span class="brand-label">Playground</span>
+        </h1>
+        <div class="topbar-actions">
+          <button
+            id="toggle-files"
+            class="tool mobile-files"
+            type="button"
+            aria-controls="files-panel"
+            aria-expanded="false"
+            disabled
+          >
+            <span class="codicon codicon-files" aria-hidden="true"></span>
+            Files
+          </button>
+          <button
+            id="toggle-docs"
+            class="tool"
+            type="button"
+            aria-controls="docs-panel"
+            aria-expanded="false"
+            disabled
+          >
+            <span class="codicon codicon-book" aria-hidden="true"></span>
+            Docs
+          </button>
+          <button id="run" class="tool run-button" type="button" disabled>
+            <span class="codicon codicon-play" aria-hidden="true"></span>
+            <span id="run-label">Run</span>
+            <kbd id="run-shortcut" aria-hidden="true">Ctrl ↵</kbd>
+          </button>
+          <button id="stop" class="tool stop-button" type="button" hidden>
+            <span class="codicon codicon-debug-stop" aria-hidden="true"></span>
+            Stop
+          </button>
+        </div>
+      </header>
 
-fn main() {
-    try {
-        rinzu.stdio.writeLine("Hello, World!");
-    }
-    catch problems {
-        panic("output failed");
-    }
-}
-</textarea
-    >
-    <button id="run" type="button" disabled>Run</button>
-    <button id="stop" type="button" disabled>Stop</button>
-    <p id="status" role="status">Loading compiler…</p>
-    <p id="file-help" hidden>
-      Run <code>sh web/serve.sh</code> from the Rinzu repository root, then open
-      <a href="http://127.0.0.1:8080/">http://127.0.0.1:8080/</a>.
-    </p>
-    <pre id="output" aria-live="polite"></pre>
+      <p id="launch-help" class="launch-help" hidden>
+        Run <code>sh web/serve.sh</code> from the repository root, then open
+        <a href="http://127.0.0.1:8080/">the local playground</a>.
+      </p>
+
+      <main id="workspace" class="workspace">
+        <aside
+          class="files-panel panel"
+          id="files-panel"
+          aria-labelledby="files-heading"
+        >
+          <header class="panel-bar">
+            <h2 id="files-heading">Files</h2>
+            <button
+              id="new-file"
+              class="icon-button"
+              aria-label="New file"
+              aria-controls="add-file"
+              aria-expanded="false"
+              title="New file"
+              type="button"
+              disabled
+            >
+              <span class="codicon codicon-new-file" aria-hidden="true"></span>
+            </button>
+          </header>
+          <form id="add-file" class="file-form" hidden>
+            <label for="file-path">File path</label>
+            <input
+              id="file-path"
+              name="path"
+              placeholder="math/totals.rinzu"
+              autocomplete="off"
+              spellcheck="false"
+              aria-describedby="file-error"
+              required
+            />
+            <p id="file-error" role="alert" hidden></p>
+            <div class="form-actions">
+              <button type="submit" class="tool compact">Create</button>
+              <button id="cancel-file" type="button" class="tool compact quiet">
+                Cancel
+              </button>
+            </div>
+          </form>
+          <ul id="files" class="file-list"></ul>
+          <p class="workspace-note">
+            <span class="codicon codicon-info" aria-hidden="true"></span>
+            Files live in this tab
+          </p>
+        </aside>
+
+        <div class="editor-stack">
+          <section class="editor-panel panel" aria-label="Source editor">
+            <header class="editor-bar">
+              <nav id="tabs" class="file-tabs" aria-label="Source files"></nav>
+              <button
+                id="remove-file"
+                class="icon-button"
+                title="Remove active file"
+                aria-label="Remove active file"
+                type="button"
+                hidden
+              >
+                <span class="codicon codicon-trash" aria-hidden="true"></span>
+              </button>
+            </header>
+            <div id="editor" class="editor">
+              <p id="editor-placeholder" class="placeholder">Loading editor…</p>
+            </div>
+          </section>
+
+          <section class="output-panel panel" aria-labelledby="output-heading">
+            <header class="panel-bar">
+              <h2 id="output-heading">
+                <span
+                  class="codicon codicon-terminal"
+                  aria-hidden="true"
+                ></span>
+                Output
+              </h2>
+              <button
+                id="clear-output"
+                class="tool compact quiet"
+                type="button"
+                disabled
+              >
+                <span
+                  class="codicon codicon-clear-all"
+                  aria-hidden="true"
+                ></span>
+                Clear
+              </button>
+            </header>
+            <div
+              id="console"
+              class="console"
+              role="log"
+              aria-label="Program output"
+              tabindex="0"
+            >
+              <p id="empty-output" class="placeholder">
+                Run your code to see its output.
+              </p>
+              <pre id="output"></pre>
+            </div>
+          </section>
+        </div>
+
+        <aside
+          class="docs-panel panel"
+          id="docs-panel"
+          aria-labelledby="docs-heading"
+          hidden
+        >
+          <header class="panel-bar">
+            <h2 id="docs-heading">
+              <span class="codicon codicon-book" aria-hidden="true"></span>
+              Documentation
+            </h2>
+            <button
+              id="close-docs"
+              class="icon-button"
+              title="Close documentation"
+              aria-label="Close documentation"
+              type="button"
+            >
+              <span class="codicon codicon-close" aria-hidden="true"></span>
+            </button>
+          </header>
+          <div class="docs-controls">
+            <label class="sr-only" for="doc-topic">Documentation topic</label>
+            <select id="doc-topic" disabled>
+              <option>Loading topics…</option>
+            </select>
+            <span
+              class="codicon codicon-chevron-down"
+              aria-hidden="true"
+            ></span>
+          </div>
+          <article
+            id="doc-content"
+            class="doc-content"
+            aria-label="Documentation article"
+            tabindex="0"
+          >
+            <p class="placeholder">Loading documentation…</p>
+          </article>
+        </aside>
+      </main>
+
+      <footer class="statusbar" aria-label="Playground status">
+        <p id="status" class="run-status" role="status" data-state="loading">
+          Loading editor…
+        </p>
+        <div class="editor-status">
+          <span id="cursor-position" hidden></span>
+          <span>Rinzu</span>
+        </div>
+      </footer>
+    </div>
+    <noscript>Enable JavaScript to use the Rinzu playground.</noscript>
     <script type="module">
       const status = document.querySelector("#status");
+      const placeholder = document.querySelector("#editor-placeholder");
       if (location.protocol === "file:") {
-        status.hidden = true;
-        document.querySelector("#file-help").hidden = false;
+        document.querySelector("#launch-help").hidden = false;
+        status.dataset.state = "error";
+        status.textContent = "HTTP required";
+        placeholder.textContent = "Open the playground over HTTP to start the editor.";
       } else {
         try {
           await import("./src/app.mjs");
         } catch (error) {
-          status.textContent = error.message;
+          status.dataset.state = "error";
+          status.textContent = "Could not start the playground";
+          placeholder.textContent = error.message;
         }
       }
     </script>
