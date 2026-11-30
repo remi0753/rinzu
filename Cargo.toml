@@ -4,6 +4,7 @@ members = [
   "crates/abi",
   "crates/trace",
   "crates/compiler",
+  "crates/compiler-wasm",
   "crates/codegen",
   "crates/runtime",
   "crates/bindgen",
@@ -89,3 +90,8 @@ opt-level = 2
 lto = "thin"
 codegen-units = 1
 panic = "abort"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+strip = "symbols"
