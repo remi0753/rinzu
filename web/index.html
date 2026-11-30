@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rinzu playground</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 2rem auto;
+        max-width: 44rem;
+        padding: 0 1rem;
+      }
+      textarea {
+        box-sizing: border-box;
+        display: block;
+        font-family: monospace;
+        margin: 0.5rem 0;
+        min-height: 15rem;
+        width: 100%;
+      }
+      pre {
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <label for="files">Source file</label>
+    <select id="files">
+      <option>main.rinzu</option>
+    </select>
+    <button id="remove-file" type="button" disabled>Remove file</button>
+    <form id="add-file">
+      <label for="file-path">Path</label>
+      <input id="file-path" placeholder="math/totals.rinzu" required />
+      <button type="submit">Add file</button>
+    </form>
+    <textarea id="source" aria-label="Rinzu source" spellcheck="false">
+import rinzu.stdio;
+
+fn main() {
+    try {
+        rinzu.stdio.writeLine("Hello, World!");
+    }
+    catch problems {
+        panic("output failed");
+    }
+}
+</textarea
+    >
+    <button id="run" type="button" disabled>Run</button>
+    <button id="stop" type="button" disabled>Stop</button>
+    <p id="status" role="status">Loading compiler…</p>
+    <p id="file-help" hidden>
+      Run <code>sh web/serve.sh</code> from the Rinzu repository root, then open
+      <a href="http://127.0.0.1:8080/">http://127.0.0.1:8080/</a>.
+    </p>
+    <pre id="output" aria-live="polite"></pre>
+    <script type="module">
+      const status = document.querySelector("#status");
+      if (location.protocol === "file:") {
+        status.hidden = true;
+        document.querySelector("#file-help").hidden = false;
+      } else {
+        try {
+          await import("./src/app.mjs");
+        } catch (error) {
+          status.textContent = error.message;
+        }
+      }
+    </script>
+  </body>
+</html>

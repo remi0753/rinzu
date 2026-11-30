@@ -43,6 +43,8 @@ See [Installation](docs/getting-started/installation.md) for Linux native SDK de
 
 A standalone source file needs no manifest. Use a package with `rinzu.toml` for applications with additional SDK dependencies.
 
+See the [browser playground](web/README.md) to compile and run Rinzu in a browser.
+
 ## Repository layout
 
 | Directory                                   | Contents                                                                     |
@@ -52,6 +54,7 @@ A standalone source file needs no manifest. Use a package with `rinzu.toml` for 
 | [`examples/`](examples/inventory/README.md) | Runnable applications, including the HTTP inventory dashboard                |
 | `include/rinzu/`                            | Native boundary and runtime C headers                                        |
 | `docs/`                                     | Language, library, and toolchain documentation                               |
+| `web/`                                      | Browser playground source and integration tests                              |
 | `tests/`                                    | Regression fixtures, integration runners, and runtime models                 |
 | `fuzz/`                                     | Source formatter and event trace fuzz targets                                |
 | `tools/`                                    | Native analysis, formatting support, SDK generation, and VS Code integration |
