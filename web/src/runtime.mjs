@@ -133,6 +133,20 @@ function* execute({ functions, layouts }, index, args, scheduler, task, write) {
       case op.parameter:
         values.set(reader.word(), frame.args[reader.word()]);
         break;
+      case op.spawn: {
+        const result = reader.word();
+        const index = reader.word();
+        const args = frame.readValues();
+        try {
+          values.set(
+            result,
+            scheduler.spawnWorker(index, args, task, frame.inCleanup()),
+          );
+        } catch (error) {
+          frame.raise([error], routes);
+        }
+        break;
+      }
       case op.call: {
         const result = reader.word();
         const index = reader.word();
@@ -141,7 +155,7 @@ function* execute({ functions, layouts }, index, args, scheduler, task, write) {
         if (fn.isAsync) {
           values.set(
             result,
-            scheduler.spawn(index, args, task, frame.inCleanup()),
+            scheduler.startAsync(index, args, task, frame.inCleanup()),
           );
         } else {
           callers.push({ frame, result, routes });

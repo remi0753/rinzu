@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { compilerFor } from "../src/compiler.mjs";
 import { runProgram } from "../src/runtime.mjs";
+import { snapshotTransferable } from "../src/transfer.mjs";
 
 const path = process.argv[2];
 assert.ok(path, "pass the path to rinzu_compiler_wasm.wasm");
@@ -624,6 +625,7 @@ assert.equal(
     `
 import rinzu.shutdown;
 import rinzu.stdio;
+fn cleanupMessage() -> String { return "shutdown cleanup"; }
 async fn main() {
     try {
         try {
@@ -631,7 +633,7 @@ async fn main() {
             let requested = rinzu.shutdown.request();
             panic("continued after shutdown");
         }
-        finally { rinzu.stdio.writeLine("shutdown cleanup"); }
+        finally { rinzu.stdio.writeLine(await spawn cleanupMessage()); }
     }
     catch problems { panic("shutdown was caught as an Error"); }
 }
@@ -645,9 +647,75 @@ async fn main() {
 assert.equal(exitStatus, 7);
 
 assert.equal(
-  compile("fn work() {} async fn main() { await spawn work(); }").diagnostics[0]
-    .code,
-  "RZ0410",
+  await asyncOutput(`
+import rinzu.stdio;
+fn twice(value: Int) -> Int { return value * 2; }
+async fn main() {
+    let pending = spawn twice(21);
+    let result = await pending;
+    if await pending != result { panic("Worker result changed"); }
+    try { rinzu.stdio.writeLine(result); }
+    catch errors { panic("output failed"); }
+}
+`),
+  "42\n",
 );
+
+assert.equal(
+  await asyncOutput(`
+import rinzu.map;
+import rinzu.stdio;
+fn count(values: Map<String, List<Int>>) -> Map<String, Int> {
+    switch rinzu.map.get(values, "items") {
+        case Option.None: { return {"total": 0}; }
+        case Option.Some(items): {
+            var total = 0;
+            for item in items { total = total + item; }
+            return {"total": total};
+        }
+    }
+}
+async fn main() {
+    let result = await spawn count({"items": [20, 22]});
+    switch rinzu.map.get(result, "total") {
+        case Option.None: { panic("Worker result is missing"); }
+        case Option.Some(total): {
+            try { rinzu.stdio.writeLine(total); }
+            catch errors { panic("output failed"); }
+        }
+    }
+}
+`),
+  "42\n",
+);
+
+const workerTrap = compileProgram(`
+fn fail() { panic("worker failed"); }
+async fn main() { await spawn fail(); }
+`);
+await assert.rejects(
+  async () => runProgram(workerTrap),
+  /panic: worker failed/,
+);
+
+const invalidWorker = compile(`
+class State { value: Int }
+fn read(input: State) -> Int { return input.value; }
+async fn main() { let result = await spawn read(State(value: 42)); }
+`);
+assert.ok(
+  invalidWorker.diagnostics.some(({ message }) =>
+    message.includes("Transferable"),
+  ),
+);
+
+const originalBytes = Uint8Array.of(42);
+const [copiedRecord, copiedBytes] = snapshotTransferable([
+  { fields: [originalBytes] },
+  originalBytes,
+]);
+assert.equal(copiedRecord.fields[0], copiedBytes);
+copiedBytes[0] = 0;
+assert.equal(originalBytes[0], 42);
 
 console.log("Rinzu Wasm compiler and JavaScript interpreter passed");

@@ -51,6 +51,7 @@ corresponding source location.
 
 - Synchronous and asynchronous functions, parameters, return values, recursion,
   closures, `Future<T>`, and `await`.
+- `spawn` of synchronous WorkerSafe functions with Transferable arguments and results.
 - Scalar values, fixed bytes, numeric operations and conversions, and formatted strings.
 - `if`, `while`, iteration over a List, and enum `switch`.
 - Record construction and updates, class construction and mutation, and enum payloads.
@@ -65,9 +66,32 @@ corresponding source location.
   `rinzu.string`, and `rinzu.timer`. The error helpers cover creation, code,
   message, and cause. The string and bytes modules provide length operations.
 
-Rinzu Workers and `spawn`, `supplant`, native bindings, and disk-installed SDKs
-remain outside the browser runtime. The compiler reports source diagnostics for
-unsupported imports and operations.
+`supplant`, native bindings, and disk-installed SDKs remain outside the browser
+runtime. The compiler reports source diagnostics for unsupported imports and
+operations.
+
+## Spawn a Worker function
+
+```rinzu
+import rinzu.stdio;
+
+fn twice(value: Int) -> Int {
+    return value * 2;
+}
+
+async fn main() {
+    let result = await spawn twice(21);
+    try {
+        rinzu.stdio.writeLine(result);
+    }
+    catch errors {
+        panic("output failed");
+    }
+}
+```
+
+The playground schedules Worker jobs cooperatively inside its browser execution
+worker. Arguments and successful results are copied at the Rinzu Worker boundary.
 
 ## Source layout
 

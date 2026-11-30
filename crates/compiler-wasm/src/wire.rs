@@ -10,7 +10,7 @@ use rinzu_compiler::{
 };
 use std::collections::HashMap;
 
-pub(crate) const VERSION: u8 = 3;
+pub(crate) const VERSION: u8 = 4;
 
 // Keep the wire tags in sync with web/src/wire.mjs.
 #[repr(u8)]
@@ -73,6 +73,7 @@ enum Opcode {
     Await,
     Timer,
     TaskControl,
+    Spawn,
 }
 
 struct Packet(Vec<u8>);

@@ -88,11 +88,19 @@ pub(super) fn encode(
         }
         ManagedCall {
             target, arguments, ..
+        }
+        | Spawn {
+            target, arguments, ..
         } => {
             let Some(function) = reachable.include(target) else {
                 return false;
             };
-            packet.result(Opcode::Call, operation);
+            let opcode = if matches!(operation.kind, Spawn { .. }) {
+                Opcode::Spawn
+            } else {
+                Opcode::Call
+            };
+            packet.result(opcode, operation);
             packet.word(function);
             packet.values(arguments);
         }

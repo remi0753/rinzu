@@ -1,5 +1,5 @@
 // Keep these tags in sync with crates/compiler-wasm/src/wire.rs.
-export const version = 3;
+export const version = 4;
 export const none = 0xffffffff;
 export const op = Object.freeze({
   string: 0,
@@ -59,6 +59,7 @@ export const op = Object.freeze({
   await: 54,
   timer: 55,
   taskControl: 56,
+  spawn: 57,
 });
 
 // Keep the scalar tags in sync with wire/instructions.rs.

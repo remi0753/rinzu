@@ -1,5 +1,6 @@
 import { createError } from "./errors.mjs";
 import { executionError, recoverable } from "./failure.mjs";
+import { snapshotTransferable } from "./transfer.mjs";
 import { taskControl } from "./wire.mjs";
 
 const maxDelay = 2147483647n;
@@ -84,7 +85,7 @@ export class Scheduler {
     return future;
   }
 
-  task(index, args, owner, masked) {
+  task(index, args, owner, masked, worker = false) {
     const future = owner ? this.admit(owner) : null;
     const task = {
       future,
@@ -95,6 +96,7 @@ export class Scheduler {
       queued: false,
       settled: false,
       masked,
+      worker,
     };
     task.body = this.evaluate(index, args, task);
     if (future) future.task = task;
@@ -104,8 +106,19 @@ export class Scheduler {
     return task;
   }
 
-  spawn(index, args, owner, masked) {
+  startAsync(index, args, owner, masked) {
     return this.task(index, args, owner, masked || owner.masked).future;
+  }
+
+  spawnWorker(index, args, owner, masked) {
+    // Admitting the job takes the Worker Domain's copy before it can run.
+    return this.task(
+      index,
+      snapshotTransferable(args),
+      owner,
+      masked || owner.masked,
+      true,
+    ).future;
   }
 
   timer(milliseconds, owner) {
@@ -164,6 +177,9 @@ export class Scheduler {
     let step;
     try {
       step = task.body.next(input);
+      if (step.done && task.worker && !step.value.failure) {
+        step.value.value = snapshotTransferable(step.value.value);
+      }
     } catch (error) {
       this.beginClose(task, { failure: [error] });
       return;
