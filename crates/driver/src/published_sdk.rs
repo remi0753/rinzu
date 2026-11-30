@@ -529,10 +529,12 @@ pub(crate) fn export_payload(context: &CompilationContext, directory: &Path) -> 
     }
     let built = crate::native_package::build_sdk_publication(manifest, &context.artifact)?;
     let scratch = TemporaryDirectory(built.directory.clone());
-    built.validate_source_packages()?;
-    let own = built
+    // A successful load pins the providers for the lifetime of the process.
+    // Verify the build inputs now and load the SDK after deployment has finalized it.
+    built.verify_inputs()?;
+    let (own, dependencies) = built
         .source_packages
-        .last()
+        .split_last()
         .ok_or("no SDK descriptor to publish")?;
     let deployed = crate::native_deployment::prepare(
         std::slice::from_ref(own),
@@ -567,10 +569,13 @@ pub(crate) fn export_payload(context: &CompilationContext, directory: &Path) -> 
         }
         payload.insert(name, bytes);
     }
-    rinzu_codegen::source_package::LoadedSourcePackages::load(std::slice::from_ref(
-        &package.artifact,
-    ))
-    .map_err(|error| format!("validate deployed SDK before publication: {error:#}"))?;
+    let artifacts = dependencies
+        .iter()
+        .chain(&deployed)
+        .map(|package| package.artifact.clone())
+        .collect::<Vec<_>>();
+    rinzu_codegen::source_package::LoadedSourcePackages::load(&artifacts)
+        .map_err(|error| format!("validate deployed SDK before publication: {error:#}"))?;
     package.verify_inputs()?;
     fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     for (name, bytes) in &payload {

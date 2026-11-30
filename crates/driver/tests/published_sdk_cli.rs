@@ -41,6 +41,32 @@ native {
 export apply;
 "#;
 
+const CALLBACK_IMPLEMENTATION: &str = r#"
+#include "api.h"
+
+int publish_apply(int value, int (*callback)(int)) {
+  return callback(value) + 1;
+}
+"#;
+
+const OBJC_LOAD_PROBE: &str = r#"
+#import <Foundation/Foundation.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+@interface RinzuPublishedCallbackProbe : NSObject
+@end
+
+@implementation RinzuPublishedCallbackProbe
+@end
+
+__attribute__((constructor)) static void record_published_callback_load(void) {
+  if (getenv("RINZU_TEST_PUBLISHED_OBJC_LOAD") != NULL) {
+    fputs("RinzuPublishedCallbackProbe loaded\n", stderr);
+  }
+}
+"#;
+
 const APPLICATION: &str = r#"
 import example.callback as callbacks;
 import rinzu.bytes;
@@ -200,27 +226,58 @@ fn public_sdks_work_after_removing_author_inputs_and_reject_bad_payloads() {
 
     let author = root.join("author");
     fs::create_dir_all(author.join("src")).unwrap();
-    fs::write(author.join("rinzu.toml"), "[package]\nname = \"example.callback\"\nlanguage = \"0.5\"\nkind = \"sdk\"\n[native]\nsources = [\"api.c\"]\nheaders = [\"api.h\"]\n").unwrap();
+    let mut implementation = CALLBACK_IMPLEMENTATION.to_owned();
+    let (native_file, frameworks) = if cfg!(target_os = "macos") {
+        implementation.push_str(OBJC_LOAD_PROBE);
+        ("api.m", "frameworks = [\"Foundation\"]\n")
+    } else {
+        ("api.c", "")
+    };
+    fs::write(
+        author.join("rinzu.toml"),
+        format!(
+            r#"[package]
+name = "example.callback"
+language = "0.5"
+kind = "sdk"
+[native]
+sources = ["{native_file}"]
+headers = ["api.h"]
+{frameworks}"#,
+        ),
+    )
+    .unwrap();
     fs::write(author.join("src/callback.rinzu"), SDK).unwrap();
     fs::write(
         author.join("api.h"),
         "int publish_apply(int value, int (*callback)(int));\n",
     )
     .unwrap();
-    fs::write(author.join("api.c"), "#include \"api.h\"\nint publish_apply(int value, int (*callback)(int)) { return callback(value) + 1; }\n").unwrap();
+    fs::write(author.join(native_file), implementation).unwrap();
     let published = root.join("callback.tar.gz");
-    success(
+    let exported = success(
         consumer_command(producer, root, &cache)
             .arg("build")
             .arg(&author)
             .args(["--public", "--output"])
-            .arg(&published),
+            .arg(&published)
+            .env("RINZU_TEST_PUBLISHED_OBJC_LOAD", "1"),
     );
+    if cfg!(target_os = "macos") {
+        let diagnostics = String::from_utf8_lossy(&exported.stderr);
+        assert_eq!(
+            diagnostics
+                .matches("RinzuPublishedCallbackProbe loaded")
+                .count(),
+            1,
+            "{diagnostics}"
+        );
+    }
     fs::remove_dir_all(author).unwrap();
     let files = archive_files(&published);
     assert!(files.keys().all(|path| !matches!(
         path.extension().and_then(|ext| ext.to_str()),
-        Some("c" | "h")
+        Some("c" | "h" | "m")
     )));
 
     let app = root.join("app");
