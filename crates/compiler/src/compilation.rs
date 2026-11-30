@@ -108,6 +108,27 @@ pub fn check_input_with_sdk_progress<'a>(
     sources: &mut SourceSnapshot<'_>,
     observe: &'a mut dyn FnMut(&Manifest, SdkCheckProgress<'_>),
 ) -> Result<CompilationContext, Vec<Diagnostic>> {
+    check_input_impl(start, options, native, sources, false, Some(observe))
+}
+
+/// Check an SDK using the same declaration identities its consumers resolve.
+pub fn check_sdk_for_publication(
+    start: &Path,
+    options: &CompilationOptions,
+    native: &NativeCliInputs,
+    sources: &mut SourceSnapshot<'_>,
+) -> Result<CompilationContext, Vec<Diagnostic>> {
+    check_input_impl(start, options, native, sources, true, None)
+}
+
+fn check_input_impl<'a>(
+    start: &Path,
+    options: &CompilationOptions,
+    native: &NativeCliInputs,
+    sources: &mut SourceSnapshot<'_>,
+    for_publication: bool,
+    observe: Option<&'a mut crate::package::SdkPackageObserver<'a>>,
+) -> Result<CompilationContext, Vec<Diagnostic>> {
     let cwd = std::env::current_dir().map_err(|error| input_error(start, error.to_string()))?;
     let absolute = if start.is_absolute() {
         start.to_owned()
@@ -160,7 +181,8 @@ pub fn check_input_with_sdk_progress<'a>(
             &canonical,
             sources,
             sdk_target,
-            Some(observe),
+            for_publication,
+            observe,
         )?;
         artifact.native_inputs = native.normalize(&manifest)?;
         manifest
@@ -174,6 +196,12 @@ pub fn check_input_with_sdk_progress<'a>(
             })?;
         (CompilationMode::Package, manifest, artifact, entry)
     } else {
+        if for_publication {
+            return Err(input_error(
+                &absolute,
+                "SDK publication requires a package directory",
+            ));
+        }
         if absolute
             .file_name()
             .is_some_and(|name| name == "rinzu.toml")

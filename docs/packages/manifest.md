@@ -34,9 +34,17 @@ rinzu modules sync --offline
 rinzu modules relock
 ```
 
-The archive contains one SDK. Put `rinzu.toml`, `src/`, and any declared native inputs at its root or inside a single enclosing directory. Rinzu verifies the native files against the locked archive inventory and builds them with the target's local development toolchain. The command records the `archive` dependency in `rinzu.toml`, the resolved graph in `rinzu.modules.lock`, and verified source under `modules/store/sha256/`. The lock and manifest are the inputs to commit. `modules sync` restores the pinned graph, and `--offline` restores it from installed sources, the user cache, or local archives. Build and editor commands use the installed sources locally.
+The archive contains one SDK. Put `rinzu.toml`, `src/`, and the SDK's declared native inputs or published artifacts at its root or inside a single enclosing directory. The command records the `archive` dependency in `rinzu.toml`, the resolved graph in `rinzu.modules.lock`, and the verified archive contents under `modules/store/sha256/`. The lock and manifest are the inputs to commit. `modules sync` restores the pinned graph, and `--offline` restores it from installed packages, the user cache, or local archives. Build and editor commands use the installed package locally.
 
 The first addition from a GitHub Release checks the public asset digest. For an unpinned local file or other HTTPS URL, the first successful addition records the received SHA-256. Subsequent restorations enforce the pinned digest. A published SDK declares each of its direct external dependencies as an HTTPS archive with `integrity = "sha256:<digest>"`. When the current project is an SDK, `modules add` writes this integrity value for the dependency it adds. Consumers resolve the full graph from the published declarations and keep their own lock. A project's existing declaration is protected when adding a different source under the same name.
+
+### Publish an SDK archive
+
+```sh
+rinzu build ./my-sdk --public --output ./my-sdk-aarch64-apple-darwin.tar.gz
+```
+
+Run this on the target platform with the SDK's native development tools and libraries available. The archive contains the Rinzu sources needed for type checking and, for a native SDK, a descriptor, a facade, and its verified native images under `native-artifacts/<target>/`. Publish an archive for each target you support. Consumers use `modules add` and `modules sync` with the appropriate archive. `check`, `run`, `test`, and `build` verify the SDK's target, source-package ABI, and SHA-256 digests. Source SDK archives with declared C inputs use the consumer's native development toolchain.
 
 ### SDK version requirements
 

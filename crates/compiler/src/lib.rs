@@ -58,7 +58,7 @@ pub use ast::{Module, TypeRef};
 pub use compilation::{
     CompilationContext, CompilationInput, CompilationMode, CompilationOptions, SdkCheckProgress,
     check_input, check_input_with_sdk_observer, check_input_with_sdk_progress,
-    check_input_with_sources,
+    check_input_with_sources, check_sdk_for_publication,
 };
 pub use constants::{IntegerConstant, evaluate_module_constants};
 pub use diagnostic::{Applicability, Diagnostic, DiagnosticCode, Severity, Suggestion};
@@ -80,9 +80,10 @@ pub use ir::{
     verify_module, virtual_bytes_options, virtual_options,
 };
 pub use manifest::{
-    ArchiveDependency, Dependency, DependencySource, Manifest, ManifestError, NativeManifest,
-    PackageExports, PackageKind, canonicalize_native_inputs, find_manifest, load_manifest,
-    load_manifest_text, set_archive_dependency, valid_archive_locator, valid_package_name,
+    ArchiveDependency, Dependency, DependencySource, Manifest, ManifestError,
+    NATIVE_ARTIFACT_DIRECTORY, NativeArtifacts, NativeManifest, PackageExports, PackageKind,
+    canonicalize_native_inputs, find_manifest, load_manifest, load_manifest_text,
+    set_archive_dependency, valid_archive_locator, valid_package_name,
 };
 pub use modules_lock::{ArchivePin, ArchiveReceipt, ModulesLock};
 pub use native_interface::{

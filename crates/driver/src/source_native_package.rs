@@ -17,6 +17,12 @@ mod interface;
 pub(crate) use crate::source_receipt::compiler_digest;
 pub(crate) use early_cache::Pending as PendingEarlySdkCache;
 
+pub(crate) const DESCRIPTOR: &str = "source-package-v2.json";
+
+pub(crate) fn facade_name(target: Target, package: &str) -> String {
+    target.shared_library_name(&format!("source-{}", &sha256(package.as_bytes())[..24]))
+}
+
 #[derive(Clone)]
 pub struct BuiltSourcePackage {
     pub artifact: SourcePackageArtifact,
@@ -28,9 +34,24 @@ pub struct BuiltSourcePackage {
     pub reference_check: Option<crate::native_binding::ReferenceCheck>,
     pub owner_manifest: Option<rinzu_compiler::Manifest>,
     pub pending_early_cache: Option<PendingEarlySdkCache>,
+    pub(crate) published_dependencies: Option<BTreeMap<String, String>>,
 }
 
 impl BuiltSourcePackage {
+    pub(crate) fn descriptor_files(&self) -> &[&str] {
+        if self.published_dependencies.is_some() {
+            &[DESCRIPTOR]
+        } else {
+            &[
+                DESCRIPTOR,
+                "source-package.h",
+                "source-table.c",
+                "source-wrappers.c",
+                "native-contract.h",
+            ]
+        }
+    }
+
     pub fn verify_inputs(&self) -> Result<(), String> {
         Self::verify_all(std::slice::from_ref(self), None, None)
     }
@@ -77,6 +98,7 @@ impl BuiltSourcePackage {
         for package in packages {
             package.verify_generated()?;
         }
+        crate::published_sdk::verify_provider_conflicts(packages)?;
         Ok(())
     }
 
@@ -139,6 +161,9 @@ pub fn build_with_mode(
     build_toolchain: &BuildToolchain,
 ) -> Result<BuiltSourcePackage, String> {
     let _timing = rinzu_compiler::timing::span("native.package").detail(&package.manifest.name);
+    if let Some(artifacts) = &package.manifest.native.artifacts {
+        return crate::published_sdk::load(package, artifacts);
+    }
     let no_cli_inputs = NativeCliInputs::default();
     let inputs = if crate::native_binding::cli_belongs_to(package, application_root)? {
         inputs
@@ -169,14 +194,29 @@ pub fn build_with_mode(
     let mut input_snapshot = InputSnapshot::checked(&checked, &source.module_graph)?;
     input_snapshot.native(&package.manifest, inputs)?;
     crate::native_binding::validate_signatures(source)?;
-    let toolchain = build_toolchain.resolve()?;
-    input_snapshot.merge(&toolchain.inputs)?;
-    let linux = toolchain.target == Target::X86_64UnknownLinuxGnu;
     let has_native = source
         .signatures
         .iter()
         .any(|signature| matches!(signature.binding, NativeBinding::Symbol(_)));
     let dependency_inputs = dependency_inputs(package, dependency_digests);
+    if !has_native
+        && source.native_records.is_empty()
+        && package.manifest.native == Default::default()
+        && inputs.is_empty()
+    {
+        return build_managed(
+            package,
+            source,
+            directory,
+            mode,
+            &checked,
+            input_snapshot,
+            dependency_inputs?,
+        );
+    }
+    let toolchain = build_toolchain.resolve()?;
+    input_snapshot.merge(&toolchain.inputs)?;
+    let linux = toolchain.target == Target::X86_64UnknownLinuxGnu;
     let early = has_native
         .then(|| {
             early_cache::EarlyCache::open(
@@ -498,10 +538,7 @@ pub fn build_with_mode(
         None
     };
     if let Some((cache, key)) = &completed_cache {
-        let library_name = toolchain.target.shared_library_name(&format!(
-            "source-{}",
-            &sha256(package.manifest.name.as_bytes())[..24]
-        ));
+        let library_name = facade_name(toolchain.target, &package.manifest.name);
         let mut names: BTreeSet<String> = [
             "source-package-v2.json",
             "source-package.h",
@@ -577,6 +614,7 @@ pub fn build_with_mode(
                                 .then(|| facade_input_keys(package, directory, &toolchain))
                                 .flatten(),
                         ),
+                        published_dependencies: None,
                     });
                 }
             }
@@ -609,10 +647,7 @@ pub fn build_with_mode(
             "#include \"rinzu/runtime.h\"\n#include \"source-package.h\"\nRINZU_API const rinzu_source_package_descriptor_v2_t *rinzu_source_package_v2(void) { return NULL; }\n",
         )
         .map_err(|error| error.to_string())?;
-        let library_name = toolchain.target.shared_library_name(&format!(
-            "source-{}",
-            &sha256(package.manifest.name.as_bytes())[..24]
-        ));
+        let library_name = facade_name(toolchain.target, &package.manifest.name);
         let library = directory.join(&library_name);
         let mut command =
             facade_source_command(toolchain.shared_command(&library_name), package, directory)?;
@@ -839,6 +874,62 @@ pub fn build_with_mode(
         reference_check: reference_inputs,
         owner_manifest: Some(package.manifest.clone()),
         pending_early_cache,
+        published_dependencies: None,
+    })
+}
+
+fn build_managed(
+    package: &ResolvedSdkPackage,
+    source: &rinzu_compiler::SourceSdkInterface,
+    directory: &Path,
+    mode: &str,
+    checked: &BTreeMap<PathBuf, Vec<u8>>,
+    mut snapshot: InputSnapshot,
+    dependency_inputs: BTreeMap<String, String>,
+) -> Result<BuiltSourcePackage, String> {
+    let manifest = &package.manifest;
+    let inputs = NativeCliInputs::default();
+    let mut interface = interface::build(
+        package,
+        source,
+        &Default::default(),
+        &manifest.root,
+        &inputs,
+    )?;
+    interface.package.build_inputs.extend(dependency_inputs);
+    crate::source_receipt::fingerprint(
+        manifest,
+        mode,
+        &source.module_graph,
+        checked,
+        &inputs,
+        &mut interface.package.build_inputs,
+    )?;
+    let generated = generate_source_package(interface, b"{}")?;
+    let files = cache_files(&generated, "", "");
+    std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    for (name, bytes) in &files {
+        std::fs::write(directory.join(name), bytes).map_err(|error| error.to_string())?;
+    }
+    let build_inputs = &generated.descriptor.interface.package.build_inputs;
+    crate::source_receipt::seal(directory, build_inputs, &files)?;
+    snapshot.recorded(&manifest.root, Path::new(""), build_inputs)?;
+    snapshot.verify()?;
+    Ok(BuiltSourcePackage {
+        artifact: SourcePackageArtifact {
+            expected_wire: generated.wire,
+            library: None,
+            facade_digest: None,
+        },
+        descriptor: directory.join(DESCRIPTOR),
+        contract: directory.join("source-package.h"),
+        table: directory.join("source-table.c"),
+        input_snapshot: Some(snapshot),
+        toolchain: None,
+        reference_check: None,
+        owner_manifest: Some(manifest.clone()),
+        pending_early_cache: None,
+        published_dependencies: None,
     })
 }
 

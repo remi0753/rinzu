@@ -442,13 +442,26 @@ pub fn fingerprint(
 pub struct ArtifactReceipt {
     schema: String,
     input_fingerprint: String,
-    files: BTreeMap<String, String>,
+    pub(crate) files: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sdk_dependencies: Option<BTreeMap<String, String>>,
 }
+
+pub(crate) const ARTIFACT_RECEIPT: &str = "source-input-receipt.json";
 
 pub fn seal(
     directory: &Path,
     inputs: &BTreeMap<String, String>,
     files: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    write_seal(directory, inputs, files, None)
+}
+
+pub(crate) fn write_seal(
+    directory: &Path,
+    inputs: &BTreeMap<String, String>,
+    files: &BTreeMap<String, Vec<u8>>,
+    sdk_dependencies: Option<BTreeMap<String, String>>,
 ) -> Result<(), String> {
     let _timing = rinzu_compiler::timing::span("native.artifact.seal");
     let receipt = ArtifactReceipt {
@@ -461,12 +474,34 @@ pub fn seal(
             .iter()
             .map(|(path, bytes)| (path.clone(), sha256(bytes)))
             .collect(),
+        sdk_dependencies,
     };
     std::fs::write(
-        directory.join("source-input-receipt.json"),
+        directory.join(ARTIFACT_RECEIPT),
         serde_json::to_vec(&receipt).map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())
+}
+
+impl ArtifactReceipt {
+    pub(crate) fn parse(bytes: &[u8], expected: &str) -> Result<Self, String> {
+        let receipt: Self = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+        if receipt.schema != "rinzu.compilation-artifact-v1"
+            || receipt.input_fingerprint != expected
+            || !receipt.files.contains_key("source-package-v2.json")
+        {
+            return Err("source artifact receipt mismatch".into());
+        }
+        for (name, digest) in &receipt.files {
+            if Path::new(name).components().count() != 1
+                || Path::new(name).file_name().and_then(|name| name.to_str()) != Some(name)
+                || !rinzu_compiler::modules_lock::valid_sha256(digest)
+            {
+                return Err("source artifact receipt path or digest is invalid".into());
+            }
+        }
+        Ok(receipt)
+    }
 }
 
 pub fn verify_seal(directory: &Path, inputs: &BTreeMap<String, String>) -> Result<(), String> {
@@ -474,7 +509,7 @@ pub fn verify_seal(directory: &Path, inputs: &BTreeMap<String, String>) -> Resul
     let Some(expected) = inputs.get(rinzu_bindgen::compilation::DIGEST_KEY) else {
         return Ok(());
     };
-    let receipt_path = directory.join("source-input-receipt.json");
+    let receipt_path = directory.join(ARTIFACT_RECEIPT);
     if !std::fs::symlink_metadata(&receipt_path)
         .map_err(|error| error.to_string())?
         .file_type()
@@ -482,31 +517,16 @@ pub fn verify_seal(directory: &Path, inputs: &BTreeMap<String, String>) -> Resul
     {
         return Err("source artifact receipt is not a regular file".into());
     }
-    let receipt: ArtifactReceipt = serde_json::from_slice(
-        &std::fs::read(directory.join("source-input-receipt.json"))
-            .map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
-    if receipt.schema != "rinzu.compilation-artifact-v1"
-        || &receipt.input_fingerprint != expected
-        || !receipt.files.contains_key("source-package-v2.json")
-    {
-        return Err("source artifact receipt mismatch".into());
-    }
+    let receipt = ArtifactReceipt::parse(
+        &std::fs::read(receipt_path).map_err(|error| error.to_string())?,
+        expected,
+    )?;
     for (name, digest) in &receipt.files {
-        if Path::new(name).components().count() != 1
-            || !matches!(
-                Path::new(name).components().next(),
-                Some(std::path::Component::Normal(_))
-            )
-        {
-            return Err("source artifact receipt path is not confined".into());
-        }
         let path = directory.join(name);
-        if std::fs::symlink_metadata(&path)
+        if !std::fs::symlink_metadata(&path)
             .map_err(|error| error.to_string())?
             .file_type()
-            .is_symlink()
+            .is_file()
             || sha256(&std::fs::read(&path).map_err(|error| error.to_string())?) != *digest
         {
             return Err(format!("source artifact receipt file mismatch: {name}"));

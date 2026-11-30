@@ -459,7 +459,11 @@ pub(super) fn build(
             target: target.triple().to_owned(),
             data_layout: target.llvm_data_layout().to_owned(),
             toolchain: format!("rinzu-{}", env!("CARGO_PKG_VERSION")),
-            native_compiler: contract.fingerprint["clang.version"].clone(),
+            native_compiler: contract
+                .fingerprint
+                .get("clang.version")
+                .cloned()
+                .unwrap_or_else(|| "rinzu managed source".into()),
             build_inputs,
         },
         types: types.into_values().collect(),

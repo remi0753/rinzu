@@ -1,4 +1,6 @@
 //! A relocatable toolchain snapshot. Release signing/installation remains a separate gate.
+use rinzu_abi::target::Target;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub fn doctor(arguments: impl Iterator<Item = String>) -> Result<(), String> {
@@ -46,12 +48,14 @@ pub fn doctor(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     }
     if let Some(sdk) = sdk {
         let root = root.ok_or("official SDKs require a matching installed toolchain bundle")?;
-        if sdk.files.keys().any(|path| path.starts_with("native")) {
-            crate::native_clang::TargetClang::resolve()?;
-        }
-        for tool in &sdk.config_tools {
-            crate::native_config::resolve(tool)
-                .map_err(|error| format!("{}: {error}", sdk.name))?;
+        if !rinzu_compiler::official_sdk::published_sdk_receipts(&root)?.contains_key(sdk.name) {
+            if sdk.files.keys().any(|path| path.starts_with("native")) {
+                crate::native_clang::TargetClang::resolve()?;
+            }
+            for tool in &sdk.config_tools {
+                crate::native_config::resolve(tool)
+                    .map_err(|error| format!("{}: {error}", sdk.name))?;
+            }
         }
         println!("SDK {}: {}", sdk.name, root.join(&sdk.root).display());
     }
@@ -85,19 +89,38 @@ pub fn build_inputs() -> Result<std::collections::BTreeMap<String, String>, Stri
 }
 
 pub fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), String> {
-    if arguments.next().as_deref() != Some("--output") {
-        return Err("usage: toolchain-bundle --output directory".into());
+    let mut output = None;
+    let mut precompiled = BTreeSet::new();
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--output" if output.is_none() => {
+                output = Some(PathBuf::from(
+                    arguments.next().ok_or("--output requires a directory")?,
+                ));
+            }
+            "--precompile-sdk" => {
+                let name = arguments
+                    .next()
+                    .ok_or("--precompile-sdk requires a standard or official SDK name")?;
+                if !precompiled.insert(name.clone()) {
+                    return Err(format!("duplicate --precompile-sdk `{name}`"));
+                }
+            }
+            _ => {
+                return Err(
+                    "usage: toolchain-bundle --output directory [--precompile-sdk name]...".into(),
+                );
+            }
+        }
     }
-    let output = PathBuf::from(arguments.next().ok_or("--output requires a directory")?);
-    if arguments.next().is_some() {
-        return Err("toolchain-bundle takes only --output directory".into());
-    }
-    export(&output)?;
+    let output =
+        output.ok_or("usage: toolchain-bundle --output directory [--precompile-sdk name]...")?;
+    export(&output, &precompiled)?;
     println!("toolchain bundle: {}", output.display());
     Ok(())
 }
 
-fn export(output: &Path) -> Result<(), String> {
+fn export(output: &Path, precompiled: &BTreeSet<String>) -> Result<(), String> {
     if std::fs::symlink_metadata(output).is_ok() {
         return Err("toolchain bundle output already exists; choose a new directory".into());
     }
@@ -125,7 +148,7 @@ fn export(output: &Path) -> Result<(), String> {
         rinzu_compiler::official_sdk::write_resources(&resources)?;
         crate::aot::runtime_archive::export(&resources, target)?;
         let (catalog, catalog_digest) = rinzu_compiler::official_sdk::catalog_metadata()?;
-        let metadata = serde_json::json!({
+        let mut metadata = serde_json::json!({
             "schema": rinzu_compiler::official_sdk::BUNDLE_SCHEMA,
             "toolchainVersion": env!("CARGO_PKG_VERSION"),
             "sourceCommit": option_env!("RINZU_SOURCE_COMMIT"),
@@ -139,16 +162,94 @@ fn export(output: &Path) -> Result<(), String> {
             "licenseInventory": "share/rinzu/license-inventory.json",
             "signedInstaller": false,
         });
-        std::fs::write(
-            output.join("bundle.json"),
-            serde_json::to_vec_pretty(&metadata).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())
+        let write_metadata = |metadata: &serde_json::Value| {
+            std::fs::write(
+                output.join("bundle.json"),
+                serde_json::to_vec_pretty(metadata).map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())
+        };
+        write_metadata(&metadata)?;
+        if !precompiled.is_empty() {
+            let receipts = precompile_sdks(&bin.join("rinzu"), &resources, target, precompiled)?;
+            metadata["publishedSdkReceipts"] =
+                serde_json::to_value(receipts).map_err(|error| error.to_string())?;
+            write_metadata(&metadata)?;
+        }
+        Ok(())
     })();
     if result.is_err() {
         let _ = std::fs::remove_dir_all(output);
     }
     result
+}
+
+fn precompile_sdks(
+    cli: &Path,
+    resources: &Path,
+    target: Target,
+    names: &BTreeSet<String>,
+) -> Result<BTreeMap<String, String>, String> {
+    let target_path = crate::published_sdk::payload_path(target);
+    let packages = names
+        .iter()
+        .map(|name| {
+            let root = if rinzu_compiler::standard_library::SOURCE_PACKAGES.contains(&name.as_str())
+            {
+                resources
+                    .join("packages")
+                    .join(name.strip_prefix("rinzu.").unwrap())
+            } else {
+                resources.join(&rinzu_compiler::official_sdk::sdk(name)?.root)
+            };
+            Ok::<_, String>((name, root))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut receipts = BTreeMap::new();
+    for (name, root) in &packages {
+        let destination = root.join(&target_path);
+        let output = std::process::Command::new(cli)
+            .arg("__export-sdk-payload")
+            .arg(root)
+            .arg(&destination)
+            .env("RINZU_TOOLCHAIN_ROOT", resources)
+            .output();
+        crate::cli_diagnostics::tool_output(
+            output,
+            Some(root),
+            &format!("publish SDK {name}"),
+            "rinzu",
+        )?;
+        let receipt = std::fs::read(destination.join(crate::source_receipt::ARTIFACT_RECEIPT))
+            .map_err(|error| error.to_string())?;
+        receipts.insert(
+            (*name).clone(),
+            rinzu_compiler::standard_library::sha256(&receipt),
+        );
+    }
+    for (_, root) in packages {
+        let native = root.join("native");
+        if native.is_dir() {
+            std::fs::remove_dir_all(native).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(receipts)
+}
+
+pub(crate) fn export_sdk_payload(
+    mut arguments: impl Iterator<Item = String>,
+) -> Result<(), String> {
+    let package = arguments.next().ok_or("missing SDK directory")?;
+    let destination = arguments.next().ok_or("missing SDK payload directory")?;
+    if arguments.next().is_some() || std::fs::symlink_metadata(&destination).is_ok() {
+        return Err("SDK export requires a new payload directory".into());
+    }
+    let context = crate::input::check_for_publication(
+        Path::new(&package),
+        &Default::default(),
+        &Default::default(),
+    )?;
+    crate::published_sdk::export_payload(&context, Path::new(&destination))
 }
 
 #[cfg(test)]
@@ -157,7 +258,7 @@ mod tests {
     #[test]
     fn output_refuses_existing_directories_and_invalid_arguments() {
         assert!(
-            export(&std::env::temp_dir())
+            export(&std::env::temp_dir(), &BTreeSet::new())
                 .unwrap_err()
                 .contains("already exists")
         );

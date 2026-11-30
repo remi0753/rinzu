@@ -110,8 +110,11 @@ impl BuiltNativePackages {
             }
         }
         snapshot.native(manifest, &artifact.native_inputs)?;
-        let mut inputs = if !self.source_packages.is_empty()
-            || own.is_some()
+        let mut inputs = if self
+            .source_packages
+            .iter()
+            .chain(own)
+            .any(|package| package.toolchain.is_some())
             || !artifact.native_inputs.is_empty()
         {
             let toolchain = self.toolchain.resolve()?;
@@ -132,7 +135,7 @@ impl BuiltNativePackages {
                 rinzu_bindgen::source_package::sha256(&package.artifact.expected_wire),
             );
         }
-        if let Some(own) = own {
+        if let Some(own) = own.filter(|package| package.published_dependencies.is_none()) {
             let descriptor = rinzu_bindgen::source_package::validate_source_descriptor(
                 &own.artifact.expected_wire,
             )?;
@@ -322,7 +325,23 @@ impl Drop for PreparedDependencies {
 pub(crate) fn build_artifact_with_dependencies(
     manifest: &rinzu_compiler::Manifest,
     artifact: &rinzu_compiler::FrontendArtifact,
+    dependencies: Option<PreparedDependencies>,
+) -> Result<BuiltNativePackages, String> {
+    build_artifact_into(manifest, artifact, dependencies, true)
+}
+
+pub(crate) fn build_sdk_publication(
+    manifest: &rinzu_compiler::Manifest,
+    artifact: &rinzu_compiler::FrontendArtifact,
+) -> Result<BuiltNativePackages, String> {
+    build_artifact_into(manifest, artifact, None, false)
+}
+
+fn build_artifact_into(
+    manifest: &rinzu_compiler::Manifest,
+    artifact: &rinzu_compiler::FrontendArtifact,
     mut dependencies: Option<PreparedDependencies>,
+    check_sdk_lock: bool,
 ) -> Result<BuiltNativePackages, String> {
     crate::input::validate_native_inputs(manifest, artifact)?;
     let _timing = rinzu_compiler::timing::span("native.build");
@@ -377,7 +396,8 @@ pub(crate) fn build_artifact_with_dependencies(
         match result {
             Ok(owner) => {
                 built.context(manifest, artifact, Some(&owner))?;
-                if !artifact.is_file_input
+                if check_sdk_lock
+                    && !artifact.is_file_input
                     && !crate::package_tests::is_file_worker()
                     && let Err(error) = crate::package_commands::check_sdk_lock(
                         &package,
@@ -442,6 +462,8 @@ pub(crate) fn build_artifact_with_dependencies(
     if let Some(context) = &built.input_snapshot {
         snapshot.merge(context)?;
     }
+    crate::published_sdk::verify_dependencies(&built.source_packages, &artifact.sdk_packages)?;
+    crate::published_sdk::verify_provider_conflicts(&built.source_packages)?;
     snapshot.recorded(&manifest.root, sysroot, &built.context_inputs)?;
     snapshot.verify()?;
     built.input_snapshot = Some(snapshot);
@@ -584,6 +606,7 @@ fn build_into_directory(
             Ok((built, digest))
         },
     )?;
+    crate::published_sdk::verify_dependencies(&source_packages, packages)?;
     drop(packages_timing);
     if !inputs.is_empty() {
         let clang = toolchain.resolve()?;

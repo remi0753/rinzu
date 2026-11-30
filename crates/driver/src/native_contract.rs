@@ -58,7 +58,7 @@ impl CFunction {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct NativeContract {
     pub header: String,
     pub prototypes: BTreeMap<String, String>,
@@ -100,6 +100,11 @@ pub fn check_artifact(
                 .map(|source| (&package.manifest, source))
         }));
     for (index, (owner, source)) in sources.enumerate() {
+        if owner.native.artifacts.is_some() {
+            // The driver verifies the sealed descriptor against these same
+            // checked declarations while preparing the execution dependencies.
+            continue;
+        }
         let mut owner = owner.clone();
         if owner.kind == rinzu_compiler::PackageKind::Application {
             for header in &artifact.native_inputs.headers {

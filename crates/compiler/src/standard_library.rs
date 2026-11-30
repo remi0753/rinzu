@@ -350,9 +350,17 @@ pub fn verify(root: &Path) -> Result<(), String> {
 }
 
 fn verify_for_target(root: &Path, target: Target) -> Result<(), String> {
+    let precompiled = crate::official_sdk::published_sdk_receipts(root)?;
     let mut expected = resources_for_target(target);
     expected.insert("registry.json", registry_bytes_for_target(target));
     for (relative, bytes) in expected {
+        if let Some((sdk, _)) = relative
+            .strip_prefix("packages/")
+            .and_then(|path| path.split_once("/native/"))
+            && precompiled.contains_key(&format!("rinzu.{sdk}"))
+        {
+            continue;
+        }
         let path = root.join(relative);
         let metadata = std::fs::symlink_metadata(&path)
             .map_err(|e| format!("standard-library resource {}: {e}", path.display()))?;

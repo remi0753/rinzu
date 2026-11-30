@@ -307,6 +307,7 @@ impl EarlyCache {
             reference_check: Some(reference),
             owner_manifest: Some(package.manifest.clone()),
             pending_early_cache: None,
+            published_dependencies: None,
         })
     }
 

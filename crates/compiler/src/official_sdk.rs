@@ -225,12 +225,8 @@ pub fn inspect_installation() -> Result<Option<PathBuf>, String> {
 }
 
 fn verify_catalog(root: &Path, sources: &mut SourceSnapshot<'_>) -> Result<(), String> {
-    let parent = root
-        .parent()
-        .and_then(Path::parent)
-        .filter(|_| root.ends_with("share/rinzu"))
+    let path = bundle_path(root)
         .ok_or("official SDK resources must be under the bundle's share/rinzu directory")?;
-    let path = parent.join("bundle.json");
     let metadata = std::fs::symlink_metadata(&path)
         .map_err(|error| format!("cannot read toolchain bundle {}: {error}", path.display()))?;
     if !metadata.is_file() || metadata.len() > 1024 * 1024 {
@@ -253,6 +249,69 @@ fn verify_catalog(root: &Path, sources: &mut SourceSnapshot<'_>) -> Result<(), S
         return Err("installed SDK catalog does not match this Rinzu toolchain".into());
     }
     Ok(())
+}
+
+fn bundle_path(root: &Path) -> Option<PathBuf> {
+    if !root.ends_with("share/rinzu") {
+        return None;
+    }
+    Some(root.parent()?.parent()?.join("bundle.json"))
+}
+
+fn read_published_sdk_receipts(
+    root: &Path,
+    read: impl FnOnce(&Path) -> Result<Vec<u8>, String>,
+) -> Result<BTreeMap<String, String>, String> {
+    let Some(path) = bundle_path(root) else {
+        return Ok(BTreeMap::new());
+    };
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() && metadata.len() <= 1024 * 1024 => (),
+        Ok(_) => return Err("invalid toolchain bundle metadata".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(error) => return Err(format!("read {}: {error}", path.display())),
+    }
+    let bundle: Value = serde_json::from_slice(&read(&path)?).map_err(|error| error.to_string())?;
+    let Some(receipts) = bundle.get("publishedSdkReceipts") else {
+        return Ok(BTreeMap::new());
+    };
+    let receipts: BTreeMap<String, String> =
+        serde_json::from_value(receipts.clone()).map_err(|error| error.to_string())?;
+    if bundle["schema"] != BUNDLE_SCHEMA
+        || bundle["toolchainVersion"] != RELEASE
+        || bundle["target"] != standard_library::host_target().triple()
+        || bundle["resources"] != "share/rinzu"
+        || receipts.iter().any(|(name, digest)| {
+            !(standard_library::SOURCE_PACKAGES.contains(&name.as_str()) || registered(name))
+                || !crate::modules_lock::valid_sha256(digest)
+        })
+    {
+        return Err("invalid published SDK catalog in toolchain bundle".into());
+    }
+    Ok(receipts)
+}
+
+pub fn published_sdk_receipts(root: &Path) -> Result<BTreeMap<String, String>, String> {
+    read_published_sdk_receipts(root, |path| {
+        std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))
+    })
+}
+
+pub(crate) fn checked_published_sdk(
+    root: &Path,
+    name: &str,
+    sources: &mut SourceSnapshot<'_>,
+) -> Result<Option<crate::NativeArtifacts>, String> {
+    let mut receipts = read_published_sdk_receipts(root, |path| {
+        sources.record_regular_input(path);
+        sources.read_config(path).map_err(|error| error.to_string())
+    })?;
+    Ok(receipts
+        .remove(name)
+        .map(|receipt_sha256| crate::NativeArtifacts {
+            directory: PathBuf::from(crate::NATIVE_ARTIFACT_DIRECTORY),
+            receipt_sha256: Some(receipt_sha256),
+        }))
 }
 
 /// Check native includes against the same inventory as the source files.

@@ -148,16 +148,24 @@ pub(crate) fn check_with_sources(
     start: &Path,
     sources: &mut SourceSnapshot<'_>,
 ) -> Result<(Manifest, FrontendArtifact), Vec<Diagnostic>> {
-    check_with_sources_for_target(start, sources, crate::standard_library::host_target(), None)
+    check_with_sources_for_target(
+        start,
+        sources,
+        crate::standard_library::host_target(),
+        false,
+        None,
+    )
 }
 
 pub(crate) fn check_with_sources_for_target<'a>(
     start: &Path,
     sources: &mut SourceSnapshot<'_>,
     target: Target,
+    for_publication: bool,
     observe: Option<&'a mut SdkPackageObserver<'a>>,
 ) -> Result<(Manifest, FrontendArtifact), Vec<Diagnostic>> {
-    let (manifest, artifact, _) = check_request(start, sources, None, target, observe)?;
+    let (manifest, artifact, _) =
+        check_request(start, sources, None, target, for_publication, observe)?;
     Ok((manifest, artifact))
 }
 
@@ -449,6 +457,7 @@ pub(crate) fn check_tests(
         sources,
         Some(tests),
         crate::standard_library::host_target(),
+        false,
         None,
     )
 }
@@ -458,15 +467,25 @@ fn check_request<'a>(
     sources: &mut SourceSnapshot<'_>,
     tests: Option<TestInput<'_>>,
     target: Target,
+    for_publication: bool,
     observe: Option<&'a mut SdkPackageObserver<'a>>,
 ) -> Result<(Manifest, FrontendArtifact, Vec<crate::PackageTestCase>), Vec<Diagnostic>> {
     sources.report_progress(FrontendProgress::ResolvingDependencies);
     let manifest_path = find_manifest(start).map_err(|error| vec![error.into_diagnostic()])?;
     let manifest = read_package_manifest(&manifest_path, sources, target)?;
+    if for_publication && manifest.kind != PackageKind::Sdk {
+        return Err(vec![
+            package_diagnostic(
+                "SDK publication requires a package with kind `sdk`",
+                "build an SDK package with `--public`",
+            )
+            .with_path(&manifest_path),
+        ]);
+    }
     let graph = resolve_locked_graph(manifest, sources, false, target)?;
     crate::compatibility::validate_graph(&graph)?;
     let (manifest, mut artifact, cases) =
-        CheckGraph::new(graph, target).check(sources, tests, observe)?;
+        CheckGraph::new(graph, target).check(sources, tests, for_publication, observe)?;
     artifact.checked_inputs = sources.input_bytes();
     Ok((manifest, artifact, cases))
 }
@@ -476,7 +495,16 @@ fn read_package_manifest(
     sources: &mut SourceSnapshot<'_>,
     target: Target,
 ) -> Result<Manifest, Vec<Diagnostic>> {
-    let mut manifest = load_manifest_snapshot(path, sources, Some(target))?;
+    let manifest = load_manifest_snapshot(path, sources, Some(target))?;
+    normalize_package_manifest(path, manifest, sources, target)
+}
+
+fn normalize_package_manifest(
+    path: &Path,
+    mut manifest: Manifest,
+    sources: &mut SourceSnapshot<'_>,
+    target: Target,
+) -> Result<Manifest, Vec<Diagnostic>> {
     if target == Target::X86_64UnknownLinuxGnu && !manifest.native.frameworks.is_empty() {
         return Err(vec![
             package_diagnostic(

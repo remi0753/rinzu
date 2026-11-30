@@ -48,7 +48,19 @@ pub struct NativeManifest {
     pub frameworks: Vec<String>,
     pub libraries: Vec<String>,
     pub config_tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifacts: Option<NativeArtifacts>,
 }
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct NativeArtifacts {
+    pub directory: PathBuf,
+    /// Installed toolchains pin this receipt in bundle.json. Module archives
+    /// pin it through their existing locked archive inventory.
+    pub receipt_sha256: Option<String>,
+}
+
+pub const NATIVE_ARTIFACT_DIRECTORY: &str = "native-artifacts";
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Manifest {
@@ -235,6 +247,7 @@ pub(crate) fn load_manifest_text_for_target(
             "native",
             "native.platform.macos",
             "native.platform.linux",
+            "native-artifacts",
             "toolchain",
             "requires",
         ]
@@ -386,6 +399,28 @@ pub(crate) fn load_manifest_text_for_target(
         native.libraries.extend(extra.libraries);
         native.config_tools.extend(extra.config_tools);
     }
+    if let Some(section) = sections.get("native-artifacts") {
+        reject_unknown_keys(path, "native-artifacts", &section.entries, &["directory"])?;
+        let directory = PathBuf::from(required_string(&section.entries, "directory", path)?);
+        if native_section.is_some()
+            || kind != PackageKind::Sdk
+            || directory.as_os_str().is_empty()
+            || directory
+                .components()
+                .any(|component| !matches!(component, std::path::Component::Normal(_)))
+        {
+            return Err(ManifestError::new(
+                path,
+                "native artifacts require an SDK and a relative directory with no native build inputs",
+                "use a published SDK manifest with a `[native-artifacts]` section",
+            )
+            .at(section.span.clone()));
+        }
+        native.artifacts = Some(NativeArtifacts {
+            directory,
+            receipt_sha256: None,
+        });
+    }
     if kind != PackageKind::Sdk
         && let Some(section) =
             native_section.or_else(|| (!exports.modules.is_empty()).then(|| &sections["exports"]))
@@ -464,6 +499,7 @@ fn parse_native_section(
         frameworks: optional_array(values, "frameworks", path)?.unwrap_or_default(),
         libraries: optional_array(values, "libraries", path)?.unwrap_or_default(),
         config_tools: optional_array(values, "config-tools", path)?.unwrap_or_default(),
+        artifacts: None,
     };
     for (key, paths) in [
         ("sources", &native.sources),

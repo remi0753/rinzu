@@ -55,7 +55,15 @@ rinzu toolchain-bundle --output ./rinzu-toolchain
 
 On macOS arm64 or x86_64 Linux, choose a new directory whose parent exists. The bundle contains `bin/rinzu`, `bundle.json`, and the standard resources and official SDKs for the host under `share/rinzu`. Keep the directory together when relocating or installing read-only. Generated caches remain user-writable outside the installation.
 
-The bundled executable resolves official SDKs such as `rinzu.codec` and `rinzu.sqlite` from source imports. It checks that the installation catalog matches its release and target, and verifies inputs for each SDK it uses. Use `rinzu doctor --sdk rinzu.sdl2` to check the installed catalog and SDL2 configuration. Native SDK builds use the local development toolchain. Both hosts bundle `rinzu.codec`, `rinzu.log`, `rinzu.sqlite`, and `rinzu.sdl2`. For macOS GUI applications, register the published `rinzu.macos` module. [macOS SDK setup](../libraries/macos.md)
+The bundled executable resolves official SDKs such as `rinzu.codec` and `rinzu.sqlite` from source imports. It checks that the installation catalog matches its release and target, and verifies inputs for each SDK it uses. Use `rinzu doctor --sdk rinzu.sdl2` to check the installed catalog and SDL2 configuration. Both hosts bundle `rinzu.codec`, `rinzu.log`, `rinzu.sqlite`, and `rinzu.sdl2`. For macOS GUI applications, register the published `rinzu.macos` module. [macOS SDK setup](../libraries/macos.md)
+
+Pass `--precompile-sdk` for each standard or official SDK you want to build at export time. The export records each selected SDK's native receipt in `bundle.json` and includes its Rinzu sources and sealed payload. The SDK's build tools and native libraries are needed on the export host. Applications import the same SDK names and can check or run with the installed artifacts. AOT builds use the platform linker. SDKs exported as source use the local development toolchain when consumed.
+
+```sh
+rinzu toolchain-bundle --output ./rinzu-toolchain \
+  --precompile-sdk rinzu.process --precompile-sdk rinzu.io \
+  --precompile-sdk rinzu.sqlite
+```
 
 For a tagged release, build from the tagged source with the lockfile and record the source commit in the bundle. Use the host target in each archive name.
 

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 pub struct PackageArguments {
     pub path: Option<PathBuf>,
     pub output: Option<PathBuf>,
+    pub public: bool,
     pub app_config: Option<PathBuf>,
     pub trace: bool,
     pub progress: crate::jit_progress::Mode,
@@ -51,6 +52,12 @@ pub fn parse(
                 .headers
                 .push(PathBuf::from(value(&mut arguments, "--native-header")?)),
             "--trace" if command == "run" => result.trace = true,
+            "--public" if command == "build" => {
+                if result.public {
+                    return Err("duplicate --public".into());
+                }
+                result.public = true;
+            }
             _ if command == "run"
                 && (argument == "--progress" || argument.starts_with("--progress=")) =>
             {

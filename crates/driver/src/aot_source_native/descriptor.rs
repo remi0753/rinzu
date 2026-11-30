@@ -304,13 +304,7 @@ pub(super) fn deployment(
             .descriptor
             .parent()
             .ok_or("source artifact has no directory")?;
-        for name in [
-            "source-package-v2.json",
-            "source-package.h",
-            "source-table.c",
-            "source-wrappers.c",
-            "native-contract.h",
-        ] {
+        for &name in package.descriptor_files() {
             let bytes = std::fs::read(generated.join(name)).map_err(|error| error.to_string())?;
             result.files.push(File {
                 path: relative(name)?,

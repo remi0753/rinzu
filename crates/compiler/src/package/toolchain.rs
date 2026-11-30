@@ -5,7 +5,7 @@ use rinzu_abi::target::Target;
 
 use super::{
     CheckedSdk, Loader, ParsedModule, ResolvedSdkPackage, SdkPackageObserver, check_loaded,
-    merge_packages, package_diagnostic, read_package_manifest,
+    load_manifest_snapshot, merge_packages, normalize_package_manifest, package_diagnostic,
 };
 use crate::compatibility::{LANGUAGE, RELEASE, version_parts};
 use crate::official_sdk::{self, OfficialSdk};
@@ -120,6 +120,7 @@ impl<'a> CheckGraph<'a> {
         mut self,
         sources: &mut SourceSnapshot<'_>,
         tests: Option<crate::package_tests::TestInput<'_>>,
+        for_publication: bool,
         observe: Option<&'a mut SdkPackageObserver<'a>>,
     ) -> Result<(Manifest, FrontendArtifact, Vec<PackageTestCase>), Vec<Diagnostic>> {
         self.observe = observe;
@@ -144,8 +145,22 @@ impl<'a> CheckGraph<'a> {
                 }),
             )?;
             if id == ResolvedGraph::ROOT {
-                return check_loaded(&mut self, id, "", dependencies, &direct, sources, tests)
-                    .map(super::CheckedPackage::root);
+                let manifest = self.manifest(id);
+                let namespace = if for_publication || manifest.native.artifacts.is_some() {
+                    manifest.name.clone()
+                } else {
+                    String::new()
+                };
+                return check_loaded(
+                    &mut self,
+                    id,
+                    &namespace,
+                    dependencies,
+                    &direct,
+                    sources,
+                    tests,
+                )
+                .map(super::CheckedPackage::root);
             }
             let namespace = self.manifest(id).name.clone();
             let checked = check_loaded(
@@ -339,12 +354,14 @@ impl<'a> CheckGraph<'a> {
         sources: &mut SourceSnapshot<'_>,
     ) -> Result<(PackageLocation, Manifest), Vec<Diagnostic>> {
         let error = |message| import_error(range, message);
-        let (root, files, digest) = if let Some(sdk) = extra {
+        let (resources, root, files, digest) = if let Some(sdk) = extra {
             if self.official_root.is_none() {
                 self.official_root = Some(official_sdk::installed_root(sources).map_err(error)?);
             }
+            let resources = self.official_root.as_ref().unwrap();
             (
-                self.official_root.as_ref().unwrap().join(&sdk.root),
+                resources,
+                resources.join(&sdk.root),
                 sdk.files.clone(),
                 sdk.inventory_sha256.clone(),
             )
@@ -367,18 +384,18 @@ impl<'a> CheckGraph<'a> {
                 })
                 .collect::<BTreeMap<_, _>>();
             let digest = sha256(&serde_json::to_vec(&files).map_err(|e| error(e.to_string()))?);
+            let resources = self.standard_root.as_ref().unwrap();
             (
-                self.standard_root
-                    .as_ref()
-                    .unwrap()
-                    .join("packages")
-                    .join(short_name),
+                resources,
+                resources.join("packages").join(short_name),
                 files,
                 digest,
             )
         };
+        let artifacts =
+            official_sdk::checked_published_sdk(resources, name, sources).map_err(error)?;
         sources.register_toolchain(root.clone(), files.clone());
-        if files.keys().any(|path| path.starts_with("native")) {
+        if artifacts.is_none() && files.keys().any(|path| path.starts_with("native")) {
             sources
                 .canonical_path(&root.join("native"))
                 .map_err(|e| error(e.to_string()))?;
@@ -393,7 +410,15 @@ impl<'a> CheckGraph<'a> {
                     .map_err(|e| error(e.to_string()))?;
             }
         }
-        let manifest = read_package_manifest(&root.join("rinzu.toml"), sources, self.target)?;
+        let path = root.join("rinzu.toml");
+        let mut manifest = load_manifest_snapshot(&path, sources, Some(self.target))?;
+        if let Some(artifacts) = artifacts {
+            manifest.native = crate::NativeManifest {
+                artifacts: Some(artifacts),
+                ..Default::default()
+            };
+        }
+        let manifest = normalize_package_manifest(&path, manifest, sources, self.target)?;
         if manifest.name != name
             || manifest.kind != PackageKind::Sdk
             || !manifest.dependencies.is_empty()

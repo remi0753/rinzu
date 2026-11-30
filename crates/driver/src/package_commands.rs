@@ -270,7 +270,7 @@ fn verify(root: &Path, expected: &PackageLock) -> Result<(), String> {
     Ok(())
 }
 
-fn has_lock(root: &Path) -> Result<bool, String> {
+pub(crate) fn has_lock(root: &Path) -> Result<bool, String> {
     match std::fs::symlink_metadata(lock_path(root)) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),

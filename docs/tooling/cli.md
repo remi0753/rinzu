@@ -8,6 +8,7 @@ Use `rinzu help` for the complete command list and `rinzu --version` for the too
 | `check [file or directory]`                          | Validate source, packages, and supplied native inputs                    |
 | `run [file or directory] [-- args...]`               | Execute with JIT                                                         |
 | `build [file or directory] --output path`            | Produce AOT output                                                       |
+| `build <sdk> --public --output archive.tar.gz`        | Publish a target SDK archive                                             |
 | `verify-aot [file or directory] [-- args...]`        | Compare JIT/AOT behavior and captured output                             |
 | `fmt paths... --check` / `--write`                   | Check or apply source formatting                                         |
 | `test [package]`                                     | Execute the package's main                                               |
@@ -21,7 +22,7 @@ Use `rinzu help` for the complete command list and `rinzu --version` for the too
 | `dev [package] [-- args...]`                         | Recheck and restart an application after edits                           |
 | `bundle [package] --output app.app`                  | Build a macOS application bundle                                         |
 | `bundle-verify app.app`                              | Verify a generated bundle                                                |
-| `toolchain-bundle --output new-directory`            | Export the toolchain and bundled resources                               |
+| `toolchain-bundle --output new-directory [--precompile-sdk name]…` | Export the toolchain with selected precompiled SDKs          |
 | `diagnose report.json`                               | Analyze a captured execution report                                      |
 | `editor --stdio [package]`                           | Start the versioned editor protocol                                      |
 

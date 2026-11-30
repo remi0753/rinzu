@@ -223,6 +223,9 @@ fn deploy(
     destination: &Path,
     build_toolchain: &BuildToolchain,
 ) -> Result<BuiltSourcePackage, String> {
+    if package.published_dependencies.is_some() {
+        return Ok(package.clone());
+    }
     let descriptor = validate_source_descriptor(&package.artifact.expected_wire)?;
     let Some(mut plan) = NativeBindingPlan::decode(&descriptor.interface.package.build_inputs)?
     else {

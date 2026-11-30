@@ -76,13 +76,7 @@ pub fn save_to(packages: &[BuiltSourcePackage], destinations: &[&Path]) -> Resul
             write(&relative, &bytes)?;
             files.insert(relative, sha256(&bytes));
         }
-        for name in [
-            "source-package-v2.json",
-            "source-package.h",
-            "source-table.c",
-            "source-wrappers.c",
-            "native-contract.h",
-        ] {
+        for &name in package.descriptor_files() {
             let bytes = std::fs::read(source.join(name)).map_err(|error| error.to_string())?;
             if name == "source-package-v2.json" && bytes != package.artifact.expected_wire {
                 return Err("generated descriptor changed before bundling".to_owned());
@@ -343,6 +337,7 @@ mod tests {
             reference_check: None,
             owner_manifest: None,
             pending_early_cache: None,
+            published_dependencies: None,
         };
         let manifest = save(&[package], &root.join("saved")).unwrap();
         assert_eq!(load(&manifest).unwrap().descriptors().len(), 1);

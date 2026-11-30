@@ -46,6 +46,21 @@ pub fn check(
         })
 }
 
+pub(crate) fn check_for_publication(
+    path: &Path,
+    options: &Options,
+    native: &NativeCliInputs,
+) -> Result<rinzu_compiler::CompilationContext, String> {
+    let _timing = rinzu_compiler::timing::span("frontend");
+    let mut cache = SourceCache::default();
+    let mut sources = SourceSnapshot::new(&mut cache, Default::default());
+    rinzu_compiler::check_sdk_for_publication(path, &options.compiler()?, native, &mut sources)
+        .map_err(|errors| {
+            crate::cli_diagnostics::emit_snapshot(&errors, &sources);
+            "SDK input failed to check for publication".into()
+        })
+}
+
 pub(crate) struct CheckedRun {
     pub context: rinzu_compiler::CompilationContext,
     pub dependencies: Option<crate::native_package::PreparedDependencies>,
