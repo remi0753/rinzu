@@ -19,9 +19,10 @@ The launcher builds the Wasm compiler with the toolchain selected by
 its `playground` subdirectory. Dependencies come from npm at build time.
 
 Open [the local playground](http://127.0.0.1:8080) and press **Run**. The
-two-file sample writes `Hello, World!` to **Output**. Use **Ctrl+Enter**
-(**⌘+Enter** on macOS) to run from the editor and **Stop** to interrupt a
-run. **Ctrl+C** in the terminal stops the local HTTP server.
+sample writes `Hello, World!` from `greeting.rinzu` and `42` from the
+preloaded `math.wasm` to **Output**. Use **Ctrl+Enter** (**⌘+Enter** on macOS)
+to run from the editor and **Stop** to interrupt a run. **Ctrl+C** in the
+terminal stops the local HTTP server.
 
 ## Build for static hosting
 
@@ -36,9 +37,20 @@ and execution use a browser Worker.
 
 ## Edit a workspace
 
-The entry file is `main.rinzu`. Choose **New file** in the file list and enter
-a path such as `math/totals.rinzu`. Define and export symbols in that file,
-then import them in `main.rinzu` with `import math.totals;` or
+The entry file is `main.rinzu`. It uses `import greeting;` to call the function
+exported by `greeting.rinzu`.
+
+```rinzu
+fn message(name: String) -> String {
+    return f"Hello, {name}!";
+}
+
+export message;
+```
+
+Choose **New file** in the file list and enter a path such as
+`math/totals.rinzu`. Define and export symbols in that file, then import them
+in `main.rinzu` with `import math.totals;` or
 `import "math/totals.rinzu" as totals;`. Relative paths are resolved from
 the importing file.
 
@@ -59,7 +71,7 @@ unique export across the selected files, as with repeated `--native-wasm`
 options. The compiler checks the module and the declaration's ABI before the
 browser executes the program.
 
-To try it, compile this WAT as `math.wasm` and attach the resulting binary.
+The preloaded `math.wasm` is the binary form of this WAT.
 
 ```wat
 (module
@@ -69,9 +81,10 @@ To try it, compile this WAT as `math.wasm` and attach the resulting binary.
     i64.add))
 ```
 
-Place this source in `main.rinzu` and press **Run** to print `42`.
+The initial `main.rinzu` declares and calls its `add_i64` export.
 
 ```rinzu
+import greeting;
 import rinzu.stdio;
 
 native {
@@ -80,6 +93,7 @@ native {
 
 fn main() {
     try {
+        rinzu.stdio.writeLine(greeting.message("World"));
         rinzu.stdio.writeLine(add(20, 22));
     }
     catch errors {

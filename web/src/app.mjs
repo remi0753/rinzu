@@ -2,6 +2,7 @@ import "@fontsource-variable/comfortaa";
 import "@fontsource-variable/source-sans-3";
 import { setupDocumentation } from "./docs.mjs";
 import { createWorkspace } from "./editor.mjs";
+import { initialProject } from "./initial-project.mjs";
 import { setupNativeWasmFiles } from "./native-wasm.mjs";
 
 const run = document.querySelector("#run");
@@ -13,8 +14,12 @@ const terminal = document.querySelector("#console");
 const output = document.querySelector("#output");
 const emptyOutput = document.querySelector("#empty-output");
 const clear = document.querySelector("#clear-output");
-const workspace = await createWorkspace();
-const snapshotNativeWasm = setupNativeWasmFiles();
+const workspace = await createWorkspace(initialProject);
+const snapshotNativeWasm = setupNativeWasmFiles(
+  initialProject.nativeWasm.map(
+    ({ name, bytes }) => new File([bytes], name, { type: "application/wasm" }),
+  ),
+);
 setupDocumentation();
 
 let worker;

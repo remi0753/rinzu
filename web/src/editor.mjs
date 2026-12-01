@@ -18,27 +18,6 @@ import languageConfiguration from "../../tools/vscode-rinzu/language-configurati
 const language = "rinzu";
 const theme = "rinzu-playground";
 const markerOwner = "rinzu-compiler";
-const entry = "main.rinzu";
-const initialFiles = {
-  [entry]: `import greeting;
-import rinzu.stdio;
-
-fn main() {
-    try {
-        rinzu.stdio.writeLine(greeting.message("World"));
-    }
-    catch problems {
-        panic("output failed");
-    }
-}
-`,
-  "greeting.rinzu": `fn message(name: String) -> String {
-    return f"Hello, {name}!";
-}
-
-export message;
-`,
-};
 
 async function registerRinzu() {
   const response = await fetch(new URL(onigWasm, import.meta.url));
@@ -130,7 +109,7 @@ function fileButton(path, onSelect) {
   return button;
 }
 
-export async function createWorkspace() {
+export async function createWorkspace({ entry, files: initialFiles }) {
   globalThis.MonacoEnvironment = {
     getWorker: () =>
       new Worker(new URL("./monaco.worker.mjs", import.meta.url), {

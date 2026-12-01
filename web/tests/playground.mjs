@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { compilerFor } from "../src/compiler.mjs";
+import { initialProject } from "../src/initial-project.mjs";
 import { runProgram } from "../src/runtime.mjs";
 import { snapshotTransferable } from "../src/transfer.mjs";
 import { verifyNativeWasm } from "./native-wasm.mjs";
@@ -48,6 +49,7 @@ for (const program of [hello, unicode]) {
   runProgram(program, (text) => output.push(text));
 }
 assert.deepEqual(output, ["Hello, World!", greeting]);
+assert.equal(stdout(initialProject), "Hello, World!\n42\n");
 assert.throws(
   () =>
     runProgram(hello, () => {

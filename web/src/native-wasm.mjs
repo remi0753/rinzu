@@ -1,4 +1,4 @@
-export function setupNativeWasmFiles() {
+export function setupNativeWasmFiles(initialFiles) {
   const upload = document.querySelector("#upload-wasm");
   const input = document.querySelector("#wasm-input");
   const list = document.querySelector("#wasm-files");
@@ -41,6 +41,8 @@ export function setupNativeWasmFiles() {
     row.append(icon, label, remove);
     list.append(row);
   }
+
+  for (const file of initialFiles) addFile(file);
 
   help.addEventListener("click", () => helpDialog.showModal());
   help.disabled = false;
