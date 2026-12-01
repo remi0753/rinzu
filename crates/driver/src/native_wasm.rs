@@ -4,19 +4,13 @@ use crate::native_contract::{CFunction, CType, NativeContract};
 use crate::source_receipt::InputSnapshot;
 use rinzu_bindgen::source_package::sha256;
 use rinzu_compiler::ast::NativeBinding;
-use rinzu_compiler::{
-    AbiScalar, Manifest, SourceAbiType, SourceNativeInterface, SourceNativeSignature,
-};
+use rinzu_compiler::native_wasm::{MAX_MODULE_BYTES, Module as ValidatedModule};
+use rinzu_compiler::{AbiScalar, Manifest, SourceNativeInterface};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use wasmparser::{ExternalKind, FuncType, Parser, Payload, ValType, Validator, WasmFeatures};
-
-const MAX_MODULE_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_MEMORY_PAGES: u64 = 256;
-const MAX_TABLE_ENTRIES: u64 = 4096;
 
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
@@ -43,7 +37,7 @@ struct Module {
     path: PathBuf,
     bytes: Vec<u8>,
     digest: String,
-    exports: BTreeMap<String, Option<FuncType>>,
+    validated: ValidatedModule,
 }
 
 struct Binding {
@@ -84,14 +78,15 @@ impl WasmBindings {
             let NativeBinding::Symbol(symbol) = &signature.binding else {
                 continue;
             };
-            let mut candidates = modules.iter().enumerate().filter_map(|(index, module)| {
-                module.exports.get(symbol).map(|ty| (index, module, ty))
-            });
-            let Some((index, module, ty)) = candidates.next() else {
+            let mut candidates = modules
+                .iter()
+                .enumerate()
+                .filter(|(_, module)| module.validated.exports(symbol));
+            let Some((index, module)) = candidates.next() else {
                 continue;
             };
             let location = || crate::native_binding::declaration_position(source, &signature.name);
-            if let Some((_, other, _)) = candidates.next() {
+            if let Some((_, other)) = candidates.next() {
                 return Err(format!(
                     "{}: duplicate definitions of Wasm export `{symbol}` in {} and {}",
                     location(),
@@ -99,10 +94,9 @@ impl WasmBindings {
                     other.path.display(),
                 ));
             }
-            let binding = ty
-                .as_ref()
-                .ok_or_else(|| "export is not a function".to_owned())
-                .and_then(|ty| Binding::check(signature, symbol, index, ty))
+            let abi = module
+                .validated
+                .signature(symbol, signature)
                 .map_err(|error| {
                     format!(
                         "{}: Wasm export `{symbol}` in {} for `{}`: {error}",
@@ -111,7 +105,19 @@ impl WasmBindings {
                         signature.name
                     )
                 })?;
-            bindings.insert(signature.name.clone(), binding);
+            bindings.insert(
+                signature.name.clone(),
+                Binding {
+                    module: index,
+                    symbol: symbol.clone(),
+                    implementation: format!(
+                        "__rinzu_wasm_{index}_{}",
+                        &sha256(symbol.as_bytes())[..24]
+                    ),
+                    parameters: abi.parameters,
+                    result: abi.result,
+                },
+            );
         }
         Ok(Self { modules, bindings })
     }
@@ -226,119 +232,17 @@ impl Module {
         std::fs::File::open(root.join(path))
             .and_then(|file| file.take(MAX_MODULE_BYTES + 1).read_to_end(&mut bytes))
             .map_err(|error| error.to_string())?;
-        if bytes.len() as u64 > MAX_MODULE_BYTES {
-            return Err(format!("module exceeds {MAX_MODULE_BYTES} bytes"));
-        }
-        if !Parser::is_core_wasm(&bytes) {
-            return Err("expected a core Wasm binary module".into());
-        }
-        let features = WasmFeatures::WASM2 - WasmFeatures::SIMD;
-        let types = Validator::new_with_features(features)
-            .validate_all(&bytes)
-            .map_err(|error| error.to_string())?;
-        let types = types.as_ref();
-        let mut exports = BTreeMap::new();
-        for payload in Parser::new(0).parse_all(&bytes) {
-            let payload = payload.map_err(|error| error.to_string())?;
-            match payload {
-                Payload::ImportSection(imports) if imports.count() > 0 => {
-                    return Err("native Wasm modules must have zero imports".into());
-                }
-                Payload::StartSection { .. } => {
-                    return Err("native Wasm modules cannot have a start section".into());
-                }
-                Payload::MemorySection(memories) => {
-                    for memory in memories {
-                        if memory.map_err(|error| error.to_string())?.initial > MAX_MEMORY_PAGES {
-                            return Err(format!(
-                                "initial memory exceeds {MAX_MEMORY_PAGES} Wasm pages"
-                            ));
-                        }
-                    }
-                }
-                Payload::TableSection(tables) => {
-                    let mut entries = 0;
-                    for table in tables {
-                        let ty = table.map_err(|error| error.to_string())?.ty;
-                        // WAMR's default is at least 1024 entries or twice the initial size.
-                        let maximum = ty.maximum.unwrap_or_else(|| (2 * ty.initial).max(1024));
-                        entries += maximum;
-                        if entries > MAX_TABLE_ENTRIES {
-                            return Err(format!("table limits exceed {MAX_TABLE_ENTRIES} entries"));
-                        }
-                    }
-                }
-                Payload::CustomSection(custom) if custom.name() == "linking" => {
-                    return Err(
-                        "use a linked Wasm module instead of a relocatable Wasm object".into(),
-                    );
-                }
-                Payload::ExportSection(section) => {
-                    for export in section {
-                        let export = export.map_err(|error| error.to_string())?;
-                        let ty = (export.kind == ExternalKind::Func).then(|| {
-                            types[types.core_function_at(export.index)]
-                                .unwrap_func()
-                                .clone()
-                        });
-                        exports.insert(export.name.to_owned(), ty);
-                    }
-                }
-                _ => {}
-            }
-        }
+        let validated = ValidatedModule::validate(&bytes)?;
         Ok(Self {
             path: path.into(),
             digest: sha256(&bytes),
             bytes,
-            exports,
+            validated,
         })
     }
 }
 
 impl Binding {
-    fn check(
-        signature: &SourceNativeSignature,
-        symbol: &str,
-        module: usize,
-        ty: &FuncType,
-    ) -> Result<Self, String> {
-        if signature.is_async || signature.is_supplant {
-            return Err("Wasm requires an ordinary synchronous native declaration".into());
-        }
-        let parameters = signature
-            .parameters
-            .iter()
-            .map(scalar)
-            .collect::<Result<Vec<_>, _>>()?;
-        let result = match &signature.result {
-            SourceAbiType::Unit => None,
-            ty => Some(scalar(ty)?),
-        };
-        let actual_parameters = parameters
-            .iter()
-            .copied()
-            .map(value_type)
-            .collect::<Vec<_>>();
-        let actual_results = result.map(value_type);
-        if ty.params() != actual_parameters || ty.results() != actual_results.as_slice() {
-            return Err(format!(
-                "signature mismatch: declaration requires {:?} -> {:?}, export has {:?} -> {:?}",
-                actual_parameters,
-                actual_results.as_slice(),
-                ty.params(),
-                ty.results(),
-            ));
-        }
-        Ok(Self {
-            module,
-            symbol: symbol.into(),
-            implementation: format!("__rinzu_wasm_{module}_{}", &sha256(symbol.as_bytes())[..24]),
-            parameters,
-            result,
-        })
-    }
-
     fn host_function(&self) -> CFunction {
         CFunction {
             result: CType::Value(self.result.map_or("void", AbiScalar::c_type).into()),
@@ -361,7 +265,7 @@ impl Binding {
         writeln!(output, "uint32_t words[{}] = {{0}};", argument_cells.max(2)).unwrap();
         let mut position = 0;
         for (index, ty) in self.parameters.iter().copied().enumerate() {
-            if value_type(ty) == ValType::I32 {
+            if ty.size() <= 4 && ty != AbiScalar::F32 {
                 writeln!(output, "words[{position}] = (uint32_t)a{index};").unwrap();
             } else {
                 writeln!(
@@ -402,30 +306,8 @@ impl Binding {
     }
 }
 
-fn scalar(ty: &SourceAbiType) -> Result<AbiScalar, String> {
-    match ty {
-        SourceAbiType::Scalar(scalar) => Ok(*scalar),
-        _ => Err(format!(
-            "native Wasm expects scalar arguments and a scalar or Unit result, found {}",
-            ty.canonical_name()
-        )),
-    }
-}
-
-fn value_type(scalar: AbiScalar) -> ValType {
-    match scalar {
-        AbiScalar::I64 | AbiScalar::U64 => ValType::I64,
-        AbiScalar::F32 => ValType::F32,
-        AbiScalar::F64 => ValType::F64,
-        _ => ValType::I32,
-    }
-}
-
 fn cells(scalar: AbiScalar) -> usize {
-    match value_type(scalar) {
-        ValType::I64 | ValType::F64 => 2,
-        _ => 1,
-    }
+    scalar.size().div_ceil(4) as usize
 }
 
 fn c_string(text: &str) -> String {

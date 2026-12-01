@@ -7,6 +7,7 @@ rust-version.workspace = true
 [features]
 default = ["host"]
 host = ["dep:rmp-serde", "dep:sha2"]
+native-wasm = ["dep:wasmparser"]
 
 [dependencies]
 rinzu-abi = { path = "../abi" }
@@ -14,6 +15,7 @@ rmp-serde = { version = "1.3", optional = true }
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 sha2 = { workspace = true, optional = true }
+wasmparser = { version = "0.263.0", default-features = false, features = ["std", "validate", "features"], optional = true }
 
 [lints]
 workspace = true

@@ -52,6 +52,8 @@ mod methods;
 #[cfg(feature = "host")]
 pub mod modules_lock;
 mod native_interface;
+#[cfg(feature = "native-wasm")]
+pub mod native_wasm;
 #[cfg(feature = "host")]
 pub mod official_sdk;
 #[cfg(feature = "host")]
