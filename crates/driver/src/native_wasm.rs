@@ -57,27 +57,29 @@ struct Binding {
 impl WasmBindings {
     pub(crate) fn read(
         manifest: &Manifest,
-        source: &SourceNativeInterface,
+        cli_modules: &[PathBuf],
+        source: Option<&SourceNativeInterface>,
     ) -> Result<Self, String> {
         let mut seen = BTreeSet::new();
         let modules = manifest
             .native
             .wasm_sources()
-            .filter(|path| seen.insert((*path).clone()))
+            .chain(cli_modules)
+            .filter(|path| seen.insert(manifest.root.join(path)))
             .map(|path| {
                 Module::read(&manifest.root, path).map_err(|error| {
                     format!(
-                        "SDK `{}`, Wasm input {}: {error}",
+                        "package `{}`, Wasm input {}: {error}",
                         manifest.name,
                         path.display()
                     )
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        if modules.is_empty() {
-            return Ok(Self::default());
-        }
         let mut bindings = BTreeMap::new();
+        let Some(source) = source.filter(|_| !modules.is_empty()) else {
+            return Ok(Self { modules, bindings });
+        };
         for signature in &source.signatures {
             let NativeBinding::Symbol(symbol) = &signature.binding else {
                 continue;

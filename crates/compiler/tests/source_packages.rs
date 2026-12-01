@@ -1293,7 +1293,7 @@ fn cli_native_inputs_are_saved_in_the_application_build_graph() {
         search_paths: vec!["native/..".into()],
         libraries: vec!["objc".into()],
         objects: vec!["native/shim.o".into()],
-        headers: Vec::new(),
+        ..Default::default()
     };
     let (_, artifact) =
         rinzu_compiler::check_package_with_native_inputs(&package.0, &inputs).unwrap();

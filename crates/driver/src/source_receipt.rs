@@ -202,7 +202,7 @@ impl InputSnapshot {
         {
             self.add(&manifest.root.join(path), None)?;
         }
-        for path in cli.objects.iter().chain(&cli.headers) {
+        for path in cli.files() {
             self.add(&manifest.root.join(path), None)?;
         }
         Ok(())
@@ -379,7 +379,7 @@ pub fn fingerprint(
             .map(|path| identity(root, &root.join(path)))
             .collect::<Vec<_>>()
     };
-    let scope = serde_json::json!({
+    let mut scope = serde_json::json!({
         "owner": manifest.name, "kind": format!("{:?}", manifest.kind),
         "manifest": {"sources": paths(&manifest.native.sources), "objects": paths(&manifest.native.objects),
             "headers": paths(&manifest.native.headers), "includeDirs": paths(&manifest.native.include_dirs),
@@ -388,6 +388,9 @@ pub fn fingerprint(
         "cli": {"objects": paths(&cli.objects), "headers": paths(&cli.headers),
             "searchPaths": paths(&cli.search_paths), "libraries": cli.libraries},
     });
+    if !cli.wasm.is_empty() {
+        scope["cli"]["wasm"] = serde_json::json!(paths(&cli.wasm));
+    }
     let mut scope_files = BTreeMap::new();
     for path in manifest
         .native
@@ -395,8 +398,7 @@ pub fn fingerprint(
         .iter()
         .chain(&manifest.native.headers)
         .chain(&manifest.native.objects)
-        .chain(&cli.objects)
-        .chain(&cli.headers)
+        .chain(cli.files())
     {
         let path = root.join(path);
         scope_files.insert(

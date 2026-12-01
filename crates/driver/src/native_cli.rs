@@ -47,6 +47,10 @@ pub fn parse(
                 .native
                 .objects
                 .push(PathBuf::from(value(&mut arguments, "--native-object")?)),
+            "--native-wasm" => result
+                .native
+                .wasm
+                .push(PathBuf::from(value(&mut arguments, "--native-wasm")?)),
             "--native-header" => result
                 .native
                 .headers
@@ -181,6 +185,10 @@ mod tests {
                 "-lobjc",
                 "--native-object",
                 "native/shim.o",
+                "--native-wasm",
+                "native/math.wasm",
+                "--native-wasm",
+                "native/rules.wasm",
                 "--native-header",
                 "native/api.h",
             ]
@@ -191,6 +199,13 @@ mod tests {
         assert_eq!(result.path, Some(PathBuf::from("pkg")));
         assert_eq!(result.native.libraries, ["objc"]);
         assert_eq!(result.native.objects, [PathBuf::from("native/shim.o")]);
+        assert_eq!(
+            result.native.wasm,
+            [
+                PathBuf::from("native/math.wasm"),
+                PathBuf::from("native/rules.wasm")
+            ]
+        );
         assert_eq!(result.native.headers, [PathBuf::from("native/api.h")]);
         for args in [
             vec!["-Wl,-rpath,x"],
@@ -198,6 +213,7 @@ mod tests {
             vec!["-L"],
             vec!["-l", "-evil"],
             vec!["--native-object", "--trace"],
+            vec!["--native-wasm"],
             vec!["--native-header"],
         ] {
             assert!(parse("check", args.into_iter().map(str::to_owned)).is_err());

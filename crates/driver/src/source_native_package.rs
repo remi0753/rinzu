@@ -163,6 +163,11 @@ pub fn build_with_mode(
 ) -> Result<BuiltSourcePackage, String> {
     let _timing = rinzu_compiler::timing::span("native.package").detail(&package.manifest.name);
     if let Some(artifacts) = &package.manifest.native.artifacts {
+        if !inputs.wasm.is_empty()
+            && crate::native_binding::cli_belongs_to(package, application_root)?
+        {
+            return Err("--native-wasm requires source declarations and cannot add inputs to a precompiled SDK".into());
+        }
         return crate::published_sdk::load(package, artifacts);
     }
     let no_cli_inputs = NativeCliInputs::default();
@@ -195,7 +200,8 @@ pub fn build_with_mode(
     let mut input_snapshot = InputSnapshot::checked(&checked, &source.module_graph)?;
     input_snapshot.native(&package.manifest, inputs)?;
     crate::native_binding::validate_signatures(source)?;
-    let wasm = crate::native_wasm::WasmBindings::read(&package.manifest, source)?;
+    let wasm =
+        crate::native_wasm::WasmBindings::read(&package.manifest, &inputs.wasm, Some(source))?;
     wasm.verify_inputs(&package.manifest, &input_snapshot)?;
     let has_native = source
         .signatures
@@ -222,18 +228,20 @@ pub fn build_with_mode(
     let linux = toolchain.target == Target::X86_64UnknownLinuxGnu;
     // Early restoration records the host compiler's preprocessing and link
     // selection. Wasm providers use the completed artifact cache instead.
-    let early = (has_native && package.manifest.native.wasm_sources().next().is_none())
-        .then(|| {
-            early_cache::EarlyCache::open(
-                package,
-                &toolchain,
-                inputs,
-                &checked,
-                dependency_inputs.as_ref().ok()?,
-                mode,
-            )
-        })
-        .flatten();
+    let early = (has_native
+        && inputs.wasm.is_empty()
+        && package.manifest.native.wasm_sources().next().is_none())
+    .then(|| {
+        early_cache::EarlyCache::open(
+            package,
+            &toolchain,
+            inputs,
+            &checked,
+            dependency_inputs.as_ref().ok()?,
+            mode,
+        )
+    })
+    .flatten();
     if let Some(built) = early.as_ref().and_then(|cache| {
         cache.restore(
             package,

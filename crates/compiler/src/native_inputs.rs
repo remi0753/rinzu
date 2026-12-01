@@ -12,6 +12,8 @@ pub struct NativeCliInputs {
     /// Optional physical prototypes; these never grant symbol references.
     #[serde(default)]
     pub headers: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wasm: Vec<PathBuf>,
 }
 
 impl NativeCliInputs {
@@ -20,6 +22,10 @@ impl NativeCliInputs {
             && self.libraries.is_empty()
             && self.objects.is_empty()
             && self.headers.is_empty()
+            && self.wasm.is_empty()
+    }
+    pub fn files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.objects.iter().chain(&self.headers).chain(&self.wasm)
     }
     pub fn normalize(&self, manifest: &Manifest) -> Result<Self, Vec<Diagnostic>> {
         if self.libraries.iter().any(|name| {
@@ -41,6 +47,7 @@ impl NativeCliInputs {
             objects: normalize_paths(&manifest.root, &self.objects, "object", false)?,
             search_paths: normalize_paths(&manifest.root, &self.search_paths, "search path", true)?,
             headers: normalize_paths(&manifest.root, &self.headers, "header", false)?,
+            wasm: normalize_paths(&manifest.root, &self.wasm, "Wasm module", false)?,
             libraries: self
                 .libraries
                 .iter()
@@ -94,15 +101,16 @@ fn normalize_paths(
                 ),
             ));
         }
-        if kind == "object"
-            && !matches!(
-                canonical.extension().and_then(|value| value.to_str()),
-                Some("o" | "a" | "dylib" | "so" | "dll" | "lib")
-            )
-        {
+        let extension = canonical.extension().and_then(|value| value.to_str());
+        let valid_extension = match kind {
+            "object" => matches!(extension, Some("o" | "a" | "dylib" | "so" | "dll" | "lib")),
+            "Wasm module" => extension == Some("wasm"),
+            _ => true,
+        };
+        if !valid_extension {
             return Err(error(
                 &canonical,
-                "unsupported native object extension".into(),
+                format!("unsupported native {kind} extension"),
             ));
         }
         #[cfg(unix)]

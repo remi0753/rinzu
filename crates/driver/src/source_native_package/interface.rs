@@ -391,7 +391,7 @@ pub(super) fn build(
         "sdk.source-options".to_owned(),
         serde_json::to_string(&source_options).map_err(|error| error.to_string())?,
     );
-    for path in &inputs.objects {
+    for path in inputs.objects.iter().chain(&inputs.wasm) {
         build_inputs.insert(
             format!("cli:{}", path.display()),
             sha256(&std::fs::read(application_root.join(path)).map_err(|error| error.to_string())?),

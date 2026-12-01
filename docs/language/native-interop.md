@@ -42,35 +42,52 @@ rinzu build absolute.rinzu -lc --output ./absolute
 ./absolute
 ```
 
-A caller's native scope is empty by default. Runtime or SDK dependencies do not grant direct access to their symbols. `-L` supplies search paths, `-l` selects libraries, and `--native-object` selects objects. An optional `--native-header` checks declarations; a header or search path alone grants no symbol access.
+A caller's native scope is empty by default. Runtime or SDK dependencies do not grant direct access to their symbols. `-L` supplies search paths and `-l` selects libraries. Repeat `--native-object` to select individual native inputs. Both supported targets accept `.o` object files and `.a` static archives. Use `.dylib` on macOS arm64 or `.so` on x86_64 Linux for compatible shared libraries. An optional `--native-header` checks declarations; a header or search path alone grants no symbol access.
 
 ## Call a Wasm export
 
-Add a linked Core Wasm binary to the SDK manifest.
-
-```toml
-[native]
-sources = ["native/math.wasm"]
-```
-
-Declare the function export in the SDK source.
+For a standalone file, declare the Wasm export with `native`, as with a C
+symbol. Save this program as `main.rinzu`.
 
 ```rinzu
 native {
     fn wasmAdd(left: Int, right: Int) -> Int symbol "add_i64";
 }
 
-fn add(left: Int, right: Int) -> Int {
-    return wasmAdd(left, right);
+fn main() {
+    if wasmAdd(20, 22) != 42 {
+        panic("unexpected Wasm result");
+    }
 }
+```
 
-export add;
+Pass the linked Core Wasm binary that exports `add_i64`.
+
+```sh
+rinzu check main.rinzu --native-wasm math.wasm
+rinzu run main.rinzu --native-wasm math.wasm
+rinzu build main.rinzu --native-wasm math.wasm --output ./math-example
+```
+
+Repeat `--native-wasm` for additional `.wasm` modules. The same option works
+with an application package. Each module belongs to the current build's root
+package or file, and its exports are available to declarations in that scope.
+Relative CLI paths start at the working directory for a standalone file and at
+the package root for a package. Use the same inputs for checking, running,
+testing, locking a package, and building.
+
+To provide a Wasm implementation as part of an SDK, list the binary in the SDK
+manifest and declare its exports in the SDK source.
+
+```toml
+[native]
+sources = ["native/math.wasm"]
 ```
 
 The module's `add_i64` export must take two `i64` arguments and return an
 `i64`. `rinzu check` validates the Wasm binary and its function signatures.
-An export must have a unique provider in the SDK, including its C-family link
-inputs.
+An export must have a unique provider in the declaring package or file scope,
+including its C-family link inputs.
 
 Wasm bindings accept synchronous scalar arguments and a scalar or `Unit`
 result. Integer types up to 32 bits and `Bool` use `i32`. Signed narrow

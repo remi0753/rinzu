@@ -110,6 +110,10 @@ impl BuiltNativePackages {
             }
         }
         snapshot.native(manifest, &artifact.native_inputs)?;
+        if own.is_none() && !artifact.native_inputs.wasm.is_empty() {
+            crate::native_wasm::WasmBindings::read(manifest, &artifact.native_inputs.wasm, None)?
+                .verify_inputs(manifest, &snapshot)?;
+        }
         let mut inputs = if self
             .source_packages
             .iter()

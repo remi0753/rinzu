@@ -41,6 +41,17 @@ fn main() {
     }
 }
 "#;
+const DIRECT_MAIN: &str = r#"
+native {
+    fn raw() -> Int symbol "value";
+}
+
+fn main() {
+    if raw() != 42 {
+        panic("unexpected Wasm result");
+    }
+}
+"#;
 
 fn fixture(root: &Path, source: &str, main: &str, input: &str) {
     for directory in ["sdk/src", "sdk/native", "app/src", "app/tests"] {
@@ -82,6 +93,108 @@ fn rejected(output: Output, expected: &str) {
     assert!(
         !output.status.success() && String::from_utf8_lossy(&output.stderr).contains(expected),
         "expected {expected:?}: {output:?}"
+    );
+}
+
+#[test]
+fn standalone_file_uses_repeated_wasm_inputs_and_embeds_them_in_aot() {
+    let scratch = Scratch::new("rinzu-native-wasm-file");
+    let root = scratch.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("src/main.rinzu"),
+        r#"
+native {
+    fn value() -> Int symbol "value";
+    fn offset() -> Int symbol "offset";
+}
+
+fn main() {
+    if value() + offset() != 44 {
+        panic("unexpected Wasm result");
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(root.join("math.wasm"), wat::parse_str(VALUE_WASM).unwrap()).unwrap();
+    fs::write(
+        root.join("offset.wasm"),
+        wat::parse_str(r#"(module (func (export "offset") (result i64) i64.const 2))"#).unwrap(),
+    )
+    .unwrap();
+    let inputs = [
+        "src/main.rinzu",
+        "--native-wasm",
+        "math.wasm",
+        "--native-wasm",
+        "offset.wasm",
+    ];
+    let run = |command, extra: &[&str]| cli(root, &[&[command][..], &inputs, extra].concat());
+    for command in ["check", "run", "verify-aot"] {
+        success(run(command, &[]));
+    }
+    rejected(
+        run("build", &["--output", "math.wasm"]),
+        "output collides with input",
+    );
+    success(run("build", &["--output", "program"]));
+
+    fs::write(
+        root.join("math.wasm"),
+        wat::parse_str(VALUE_WASM.replace("42", "41")).unwrap(),
+    )
+    .unwrap();
+    rejected(run("run", &[]), "unexpected Wasm result");
+    fs::remove_file(root.join("math.wasm")).unwrap();
+    fs::remove_file(root.join("offset.wasm")).unwrap();
+    success(bounded(&mut Command::new(root.join("program"))));
+}
+
+#[test]
+fn application_wasm_inputs_reach_file_tests_and_package_locks() {
+    let scratch = Scratch::new("rinzu-native-wasm-app");
+    let root = scratch.path();
+    fs::create_dir_all(root.join("app/src")).unwrap();
+    fs::create_dir_all(root.join("app/tests")).unwrap();
+    fs::write(root.join("app/rinzu.toml"), APP).unwrap();
+    fs::write(root.join("app/src/main.rinzu"), DIRECT_MAIN).unwrap();
+    fs::write(root.join("app/tests/math.test.rinzu"), DIRECT_MAIN).unwrap();
+    let module = root.join("app/math.wasm");
+    fs::write(&module, wat::parse_str(VALUE_WASM).unwrap()).unwrap();
+    success(cli(root, &["lock", "app", "--native-wasm", "math.wasm"]));
+    success(cli(root, &["run", "app", "--native-wasm", "math.wasm"]));
+    success(cli(
+        root,
+        &["test", "app/tests", "--native-wasm", "math.wasm"],
+    ));
+    fs::write(
+        &module,
+        wat::parse_str(VALUE_WASM.replace("42", "41")).unwrap(),
+    )
+    .unwrap();
+    rejected(
+        cli(
+            root,
+            &["lock", "app", "--check", "--native-wasm", "math.wasm"],
+        ),
+        "package lock mismatch",
+    );
+}
+
+#[test]
+fn cli_wasm_inputs_stay_in_the_root_scope() {
+    let scratch = Scratch::new("rinzu-native-wasm-scope");
+    let root = scratch.path();
+    fixture(root, VALUE, VALUE_MAIN, "");
+    fs::write(
+        root.join("app/math.wasm"),
+        wat::parse_str(VALUE_WASM).unwrap(),
+    )
+    .unwrap();
+    rejected(
+        cli(root, &["check", "app", "--native-wasm", "math.wasm"]),
+        "unresolved native symbol `value`",
     );
 }
 

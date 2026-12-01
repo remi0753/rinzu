@@ -566,6 +566,9 @@ fn native_flags(inputs: &NativeCliInputs) -> Vec<String> {
     for path in &inputs.objects {
         result.extend(["--native-object".into(), path.display().to_string()]);
     }
+    for path in &inputs.wasm {
+        result.extend(["--native-wasm".into(), path.display().to_string()]);
+    }
     for path in &inputs.headers {
         result.extend(["--native-header".into(), path.display().to_string()]);
     }

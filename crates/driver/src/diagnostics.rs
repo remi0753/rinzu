@@ -354,7 +354,7 @@ pub(crate) fn run_package(
                 .iter()
                 .map(|package| package.manifest.root.join("rinzu.lock")),
         )
-        .chain(artifact.native_inputs.objects.iter().cloned())
+        .chain(artifact.native_inputs.files().cloned())
         .chain(
             std::iter::once(&manifest)
                 .chain(

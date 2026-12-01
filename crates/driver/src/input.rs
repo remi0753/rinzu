@@ -334,9 +334,7 @@ pub fn protect_outputs(
         context
             .artifact
             .native_inputs
-            .objects
-            .iter()
-            .chain(&context.artifact.native_inputs.headers)
+            .files()
             .map(|path| context.metadata.root.join(path)),
     );
     if !context.artifact.native_inputs.libraries.is_empty() {

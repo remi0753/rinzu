@@ -553,6 +553,9 @@ fn write_metadata_with_native_inputs(
             "rinzu_baseline_native_invoke"
         ]
     });
+    if !inputs.wasm.is_empty() {
+        metadata["nativeInputs"]["wasm"] = json!(inputs.wasm);
+    }
     if source_async {
         metadata["sourceAsync"] =
             json!({"continuation": "main-thread-native-stack", "transport": "typed-scalar-v1"});

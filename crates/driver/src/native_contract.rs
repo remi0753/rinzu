@@ -115,18 +115,32 @@ pub fn check_artifact(
                 }
             }
         }
+        let cli_modules = if owner.root == manifest.root {
+            artifact.native_inputs.wasm.as_slice()
+        } else {
+            &[]
+        };
         if source
             .signatures
             .iter()
             .all(|signature| matches!(signature.binding, NativeBinding::Runtime(_)))
             && source.native_records.is_empty()
             && owner.native.headers.is_empty()
+            && cli_modules.is_empty()
         {
             continue;
         }
         crate::native_binding::validate_signatures(source)?;
         let directory = temporary.0.join(index.to_string());
-        let contract = validate_package(&owner, source, &directory)?;
+        let wasm = WasmBindings::read(&owner, cli_modules, Some(source))?;
+        let contract = validate_package_with_cache_inputs(
+            &owner,
+            source,
+            &directory,
+            &TargetClang::resolve()?,
+            false,
+            &wasm,
+        )?;
         let layouts: BTreeMap<_, _> = contract.records.iter().map(|(name, layout)| (name, serde_json::json!({ "cType": layout.c_type, "size": layout.size, "alignment": layout.alignment, "offsets": layout.offsets }))).collect();
         let report = serde_json::json!({ "header": contract.header, "prototypes": contract.prototypes, "records": layouts, "observedTypes": contract.observed_types, "functions": contract.functions, "fingerprint": contract.fingerprint });
         std::fs::write(
@@ -136,24 +150,6 @@ pub fn check_artifact(
         .map_err(|error| error.to_string())?;
     }
     Ok(())
-}
-
-pub fn validate_package(
-    manifest: &rinzu_compiler::Manifest,
-    source: &rinzu_compiler::SourceSdkInterface,
-    directory: &Path,
-) -> Result<NativeContract, String> {
-    validate_package_with_toolchain(manifest, source, directory, &TargetClang::resolve()?)
-}
-
-pub fn validate_package_with_toolchain(
-    manifest: &rinzu_compiler::Manifest,
-    source: &rinzu_compiler::SourceSdkInterface,
-    directory: &Path,
-    toolchain: &TargetClang,
-) -> Result<NativeContract, String> {
-    let wasm = WasmBindings::read(manifest, source)?;
-    validate_package_with_cache_inputs(manifest, source, directory, toolchain, false, &wasm)
 }
 
 pub(crate) fn validate_package_with_cache_inputs(

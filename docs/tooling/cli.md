@@ -32,7 +32,7 @@ The `release`, `verify-appkit`, `verify-async`, `run-empty`, and `native-quality
 
 File inputs to check/run/build/verify-aot accept `--language 0.5` and the host `--target`. Explicit files do not inherit a nearby manifest.
 
-Native input options are `-L path`, `-l name`, `--native-object path`, and optional `--native-header path`. They are available for test files as well. Repeat the same inputs for checking, locks, execution, and builds. See [Native interoperability](../language/native-interop.md).
+Native input options are `-L path`, `-l name`, `--native-object path`, `--native-wasm path`, and optional `--native-header path`. Repeat `--native-object` or `--native-wasm` once for each input file. They are available for test files as well. Pass the same inputs for checking, locks, execution, and builds. See [Native interoperability](../language/native-interop.md).
 
 ## Program arguments
 
