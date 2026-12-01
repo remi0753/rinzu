@@ -139,6 +139,7 @@ function startWorker(afterStop = false) {
           if (!emptyOutput.hidden)
             emptyOutput.textContent = "No output to display.";
           finish("Run complete", "ready");
+          clear.disabled = false;
         }
         break;
       case "failure":
@@ -202,6 +203,7 @@ stop.addEventListener("click", () => {
 });
 clear.addEventListener("click", () => {
   resetOutput(run.hidden ? "Waiting for output…" : "Output cleared.");
+  if (worker && !run.hidden && !run.disabled) setStatus("", "ready");
   terminal.focus();
 });
 
