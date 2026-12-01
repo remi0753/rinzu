@@ -41,12 +41,6 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<bool, String> {
                     Mode::Write
                 };
             }
-            "--help" | "-h" if !positional => {
-                println!(
-                    "rinzu fmt <file|directory>... [--check | --write]\nrinzu fmt - [--check]\nWithout a mode, one file or stdin is formatted to stdout.\nDirectories require --check or --write; hidden/build/target directories and discovered symlinks are skipped."
-                );
-                return Ok(false);
-            }
             "-" => paths.push(PathBuf::from("-")),
             other if other.starts_with('-') && !positional => {
                 return Err(format!(

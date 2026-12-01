@@ -1,6 +1,6 @@
 # CLI commands
 
-Use `rinzu help` for the complete command list and `rinzu --version` for the toolchain version. Explicit paths make file/package selection clear.
+Use `rinzu --help` to find commands by purpose. `rinzu <command> --help` and `rinzu help <command>` show the arguments, options, and examples for a command. Use `rinzu modules add --help` to see the inputs required by that subcommand. `rinzu --version` prints the toolchain version.
 
 | Command                                              | Purpose                                                                  |
 | ---------------------------------------------------- | ------------------------------------------------------------------------ |

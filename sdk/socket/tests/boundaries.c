@@ -1,5 +1,39 @@
 /* Deterministic native boundary/race probes; source API processes are separate. */
+#include <errno.h>
+#include <stdbool.h>
+#include <sys/event.h>
+#include <sys/socket.h>
+
+/* Read and written under the SDK lock. Only the cancellation case sets it. */
+static bool hold_connect_readiness;
+
+static int fixture_connect(int fd, const struct sockaddr *address, socklen_t size) {
+  int status = connect(fd, address, size);
+  /* Exercise registration even if the real nonblocking connect succeeds immediately. */
+  if (hold_connect_readiness && status == 0) {
+    errno = EINPROGRESS;
+    return -1;
+  }
+  return status;
+}
+
+static int fixture_kevent(int queue, const struct kevent *changes, int count, struct kevent *events,
+                          int capacity, const struct timespec *timeout) {
+  if (count == 1 && changes->filter == EVFILT_WRITE && (changes->flags & EV_ADD) &&
+      hold_connect_readiness) {
+    /* Register the event disabled so cancellation can remove the real registration. */
+    struct kevent disabled = *changes;
+    disabled.flags = (disabled.flags & ~EV_ENABLE) | EV_DISABLE;
+    return kevent(queue, &disabled, count, events, capacity, timeout);
+  }
+  return kevent(queue, changes, count, events, capacity, timeout);
+}
+
+#define connect fixture_connect
+#define kevent(...) fixture_kevent(__VA_ARGS__)
 #include "../native/src/socket.c"
+#undef kevent
+#undef connect
 #include "accounting-check.h"
 #include <assert.h>
 #include <stdio.h>
@@ -171,27 +205,25 @@ static void failures(void) {
   clean();
 }
 static void connect_cancellation(void) {
-  void *listener = value(rinzu_socket_listen("127.0.0.1", 0, 1));
-  void *pending[32];
-  for (unsigned i = 0; i < 32; ++i)
-    pending[i] =
-        admitted(rinzu_socket_connect("127.0.0.1", (int32_t)rinzu_socket_port(listener), 0));
-  for (unsigned i = 0; i < 200; ++i)
-    pause_once();
-  size_t waiting = 0;
-  for (unsigned i = 0; i < 32; ++i) {
-    rinzu_native_completion_t *completion = rinzu_socket_completion(pending[i]);
-    waiting += !rinzu_native_completion_is_done(completion);
-    rinzu_socket_cancel(pending[i]);
-  }
-  assert(waiting > 0);
-  for (unsigned i = 0; i < 32; ++i) {
-    wait_operation(pending[i]);
-    rinzu_socket_finish(pending[i]);
-  }
+  void *listener = value(rinzu_socket_listen("127.0.0.1", 0, 16));
+  pthread_mutex_lock(&lock);
+  hold_connect_readiness = true;
+  pthread_mutex_unlock(&lock);
+  void *op = admitted(rinzu_socket_connect("127.0.0.1", (int32_t)rinzu_socket_port(listener), 0));
+  await_registration(op);
+  assert(!rinzu_native_completion_is_done(rinzu_socket_completion(op)));
+  rinzu_socket_cancel(op);
+  wait_operation(op);
+  assert(rinzu_socket_status(op) == ECANCELED);
+  pthread_mutex_lock(&lock);
+  struct Operation *cancelled = owned(op);
+  assert(!cancelled->registered && cancelled->handle->fd == -1);
+  hold_connect_readiness = false;
+  pthread_mutex_unlock(&lock);
+  finish(op);
   close_value(listener);
   clean();
-  printf("connect-pending-cancel:%zu;stale:%lld;control:%lld;cleanup=0\n", waiting,
+  printf("connect-pending-cancel:1;stale:%lld;control:%lld;cleanup=0\n",
          (long long)rinzu_socket_stale_events(),
          (long long)rinzu_socket_stat(RINZU_SOCKET_RETAINED_CONTROL_BYTES));
 }

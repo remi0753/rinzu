@@ -339,6 +339,11 @@ fn options_paths_and_empty_inputs_are_checked() {
             .unwrap(),
     );
     assert!(std::fs::read_to_string(dashed).unwrap().ends_with('\n'));
+    fixture.file("--help", b"fn main(){}");
+    rejected(
+        fixture.command().args(["--", "--help"]).output().unwrap(),
+        "fmt source must have .rinzu extension",
+    );
     let help = success(fixture.command().arg("--help").output().unwrap());
     assert!(String::from_utf8_lossy(&help.stdout).contains("--check"));
 }

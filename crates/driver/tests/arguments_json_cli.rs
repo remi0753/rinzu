@@ -69,6 +69,8 @@ fn raw_program_arguments_cross_all_launch_boundaries() {
         " ",
         "\n",
         "--",
+        "--help",
+        "-h",
         "-L",
         "@file",
         "--resource-report",
@@ -132,11 +134,12 @@ fn raw_program_arguments_cross_all_launch_boundaries() {
         expected.as_bytes(),
     );
     assert_eq!(ok(scratch.cli().arg("test").arg(&app)).stdout, b"");
-    ok(scratch
+    let verified = ok(scratch
         .cli()
         .arg("verify-aot")
         .arg(&app)
-        .args(["--", "--", "-1"]));
+        .args(["--", "--", "-1", "--help", "-h"]));
+    assert!(String::from_utf8_lossy(&verified.stdout).contains("JIT/AOT equivalent"));
     assert_eq!(fs::read(app.join("rinzu.lock")).unwrap(), lock);
 }
 

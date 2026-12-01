@@ -20,7 +20,6 @@ use rinzu_compiler::{
 use archive::{Request, Store};
 use project::State;
 
-const USAGE: &str = "usage: rinzu modules add <SDK name> <HTTPS URL or archive path>\n       rinzu modules sync [--offline]\n       rinzu modules relock";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 pub fn run(arguments: impl Iterator<Item = String>) -> std::result::Result<(), String> {
@@ -30,13 +29,9 @@ pub fn run(arguments: impl Iterator<Item = String>) -> std::result::Result<(), S
 fn execute(arguments: &[String]) -> Result<()> {
     let command: Vec<_> = arguments.iter().map(String::as_str).collect();
     let offline = match command.as_slice() {
-        [] | ["help" | "-h" | "--help"] | ["add" | "sync" | "relock", "-h" | "--help"] => {
-            println!("{USAGE}");
-            return Ok(());
-        }
         ["sync", "--offline"] => true,
         ["sync" | "relock"] | ["add", _, _] => false,
-        _ => return Err(USAGE.into()),
+        _ => return Err("invalid modules arguments. See `rinzu modules --help`.".into()),
     };
     let cwd = std::env::current_dir()?.canonicalize()?;
     let path = find_manifest(&cwd).map_err(manifest_error)?;

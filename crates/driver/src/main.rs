@@ -28,6 +28,7 @@ mod aot_source_native;
 mod app_layout;
 mod appkit;
 mod cli_diagnostics;
+mod cli_help;
 mod compile_cache;
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
@@ -141,6 +142,11 @@ fn run(mut arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
         .map(cli_text)
         .collect::<Result<_, _>>()?;
     let program_arguments: Vec<_> = arguments.collect();
+    if let Some(command) = command.as_deref()
+        && cli_help::show(command, &options)?
+    {
+        return Ok(());
+    }
     let mut arguments = options.into_iter();
     match command.as_deref() {
         Some("__test-worker") => package_tests::worker(arguments),
@@ -523,13 +529,11 @@ fn run(mut arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
             println!("manifest: {}", artifact.manifest.display());
             Ok(())
         }
-        Some("help" | "--help" | "-h") | None => {
-            println!(
-                "Rinzu toolchain\n\nCommands:\n  editor --stdio [workspace-path] (versioned JSON lines)\n  fmt <file|directory>... [--check | --write] (use - for stdin)\n  check [file|directory] [input options] [native inputs]\n  run [file|directory] [input options] [--progress auto|always|never] [--trace] [--diagnostic-report file] [resource options] [native inputs] [-- args...]\n  diagnose report.json [--resources file] [--native-log file] [--trace file] [--exit-record file] [--format text|json]\n  test [path] [resource options] [native inputs] (run test package main)\n  test tests[/directory] [--list] [--filter text] [--format text|json] [--timeout-ms n]\n  test tests/file.test.rinzu [--case name] [test options] [native inputs]\n  test [path] --doc file (explicit rinzu-test blocks)\n  resource options: --resource-report file, --resource-interval-ms n (default 100; 0=start/end)\n  JIT progress: --progress=auto|always|never (default auto; terminals only, disabled in CI)\n  build [file|directory] [input options] [--output file] [native inputs]\n  build <SDK directory> --public --output archive.tar.gz\n  bundle [package] [--config macos-app.json] [--output path.app] [native inputs]\n  bundle-verify path.app (inventory + code-signature integrity)\n  modules add <SDK name> <HTTPS URL or archive path>\n  modules sync [--offline]\n  modules relock\n  lock [path] [--check] [native inputs]\n  api [SDK path] [--output file] [--compare previous.json] [--markdown file] [native inputs]\n  input options: --language 0.5 (file only), --target host-target\n  file mode: standard/local imports, ordinary native modules and async standard libraries; no manifest needed\n  native inputs (file/package): -L path, -l name, --native-object path, --native-wasm path\n  optional ABI headers (file/package): --native-header path; no header required\n  native scope: explicitly link providers (such as -lSystem on macOS or -lc on Linux); -L/headers do not grant access\n  native validation: unresolved/duplicate/target/header mismatch rejected; no guarantee for wrong ABI/native faults\n  AOT distribution: move executable with .source-packages/.resources/native artifacts; native image identities must match\n  migration: rebuild source-package 2.6; SDK cache v4; refresh package locks explicitly\n  verify-aot [file|directory] [input options] [native inputs] [--cancel-after-polls n | --cancel-worker-after-polls n | --max-allocations n | --shutdown-after-polls n] [-- args...]\n  package-only commands below and lock/api/editor workspace require a directory; editor initialize.entry selects a file\n  verify-appkit [path] [--output bundle]\n  verify-async [path]\n  dev [path] [--once] [--poll-ms n] [-- args...]\n  dev [path] --restart cooperative [--shutdown-timeout-ms n] [--on-timeout force] [--stdin null] [-- args...]\n  release [path] [--output directory]\n  toolchain-bundle --output directory [--precompile-sdk name]...\n  standard imports: core/error/string/bytes/number/future/native/list/map/option/stdio/timer/io/process/json/stream/testing/shutdown/http/http.server/httpcodec/socket; no SDK path needed\n  official SDK imports: codec/log/sqlite/sdl2 (toolchain bundle)\n  doctor [--sdk name]\n  run-empty\n  --version"
-            );
+        None => {
+            cli_help::print_root();
             Ok(())
         }
-        Some(other) => Err(format!("unknown command `{other}`")),
+        Some(other) => Err(format!("unknown command `{other}`. See `rinzu --help`.")),
     }
 }
 
