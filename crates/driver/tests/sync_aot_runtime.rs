@@ -125,6 +125,10 @@ fn two_apps_use_the_same_verified_runtime_from_a_toolchain_bundle() {
             .output()
             .unwrap(),
     );
+    assert_eq!(
+        fs::read(bundle.join("share/rinzu/LICENSE-WAMR.txt")).unwrap(),
+        include_bytes!("../vendor/wamr/LICENSE").as_slice()
+    );
     let manifest = bundle.join("bundle.json");
     let mut receipt: serde_json::Value =
         serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
@@ -260,7 +264,7 @@ fn embedded_runtime_recovers_a_damaged_archive_and_rejects_an_incompatible_app()
     let mut linker = native::clang();
     linker.arg(tampered).arg(archive).arg("-pthread");
     if target == Target::X86_64UnknownLinuxGnu {
-        linker.arg("-lm");
+        linker.args(["-lm", "-lcrypto", "-ldl"]);
     }
     success(linker.arg("-o").arg(&rejected).output().unwrap());
     let output = Command::new(rejected).output().unwrap();

@@ -111,7 +111,7 @@ impl EarlyCache {
             provider: toolchain
                 .target
                 .shared_library_name(&format!("provider-{label}")),
-            sources: manifest.native.sources.len(),
+            sources: manifest.native.compiled_sources().count(),
         })
     }
 

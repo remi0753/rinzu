@@ -1,5 +1,7 @@
 use sha2::{Digest, Sha256};
 
+mod build_wasm;
+
 fn main() {
     let target = std::env::var("TARGET").expect("Cargo target");
     if !matches!(
@@ -108,6 +110,7 @@ fn main() {
         "cargo:rustc-env=RINZU_AOT_ARCHIVE_SHA256={:x}",
         Sha256::digest(bytes)
     );
+    build_wasm::compile(&target, &out);
 
     // JIT loads per-run copies of this image. Its only app-specific input is
     // the relocated in-memory descriptor, published before the entry call.

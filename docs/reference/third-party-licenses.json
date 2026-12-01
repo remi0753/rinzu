@@ -95,6 +95,14 @@
       "source": "https://github.com/ulfjack/ryu/tree/v2.0",
       "license": "BSL-1.0",
       "licensePath": "include/rinzu/vendor/ryu/LICENSE-Boost"
+    },
+    {
+      "name": "WebAssembly Micro Runtime",
+      "version": "2.4.6",
+      "owner": "Rinzu native Wasm providers",
+      "source": "https://github.com/wasm-micro-runtime/wasm-micro-runtime/releases/tag/WAMR-2.4.6",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "licensePath": "crates/driver/vendor/wamr/LICENSE"
     }
   ]
 }

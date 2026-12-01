@@ -147,6 +147,11 @@ fn export(output: &Path, precompiled: &BTreeSet<String>) -> Result<(), String> {
         rinzu_compiler::standard_library::write_resources(&resources)?;
         rinzu_compiler::official_sdk::write_resources(&resources)?;
         crate::aot::runtime_archive::export(&resources, target)?;
+        std::fs::write(
+            resources.join(crate::native_wasm::LICENSE_NAME),
+            crate::native_wasm::LICENSE,
+        )
+        .map_err(|error| error.to_string())?;
         let (catalog, catalog_digest) = rinzu_compiler::official_sdk::catalog_metadata()?;
         let mut metadata = serde_json::json!({
             "schema": rinzu_compiler::official_sdk::BUNDLE_SCHEMA,

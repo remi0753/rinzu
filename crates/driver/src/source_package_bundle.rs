@@ -100,6 +100,16 @@ pub fn save_to(packages: &[BuiltSourcePackage], destinations: &[&Path]) -> Resul
                 files.insert(relative, sha256(&bytes));
             }
         }
+        if descriptor
+            .interface
+            .package
+            .build_inputs
+            .contains_key(crate::native_wasm::RUNTIME_KEY)
+        {
+            let relative = format!("{directory_name}/{}", crate::native_wasm::LICENSE_NAME);
+            write(&relative, crate::native_wasm::LICENSE)?;
+            files.insert(relative, sha256(crate::native_wasm::LICENSE));
+        }
         let library = package
             .artifact
             .library

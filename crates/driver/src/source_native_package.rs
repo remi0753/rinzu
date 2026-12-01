@@ -1,3 +1,4 @@
+use crate::native_binding::ProviderOutput;
 use crate::native_clang::{BuildToolchain, TargetClang};
 use crate::native_contract::validate_package_with_cache_inputs;
 use crate::source_receipt::InputSnapshot;
@@ -194,6 +195,8 @@ pub fn build_with_mode(
     let mut input_snapshot = InputSnapshot::checked(&checked, &source.module_graph)?;
     input_snapshot.native(&package.manifest, inputs)?;
     crate::native_binding::validate_signatures(source)?;
+    let wasm = crate::native_wasm::WasmBindings::read(&package.manifest, source)?;
+    wasm.verify_inputs(&package.manifest, &input_snapshot)?;
     let has_native = source
         .signatures
         .iter()
@@ -217,7 +220,9 @@ pub fn build_with_mode(
     let toolchain = build_toolchain.resolve()?;
     input_snapshot.merge(&toolchain.inputs)?;
     let linux = toolchain.target == Target::X86_64UnknownLinuxGnu;
-    let early = has_native
+    // Early restoration records the host compiler's preprocessing and link
+    // selection. Wasm providers use the completed artifact cache instead.
+    let early = (has_native && package.manifest.native.wasm_sources().next().is_none())
         .then(|| {
             early_cache::EarlyCache::open(
                 package,
@@ -251,10 +256,11 @@ pub fn build_with_mode(
             directory,
             &toolchain,
             early.is_some(),
+            &wasm,
         )
     };
     let (contract, compiled) = if has_native
-        && !package.manifest.native.sources.is_empty()
+        && package.manifest.native.compiled_sources().next().is_some()
         && !package.manifest.native.headers.is_empty()
         && package.manifest.native.config_tools.is_empty()
         && std::thread::available_parallelism().is_ok_and(|count| count.get() > 1)
@@ -318,9 +324,11 @@ pub fn build_with_mode(
             &sha256(signature.name.as_bytes())[..24]
         );
         let original = &contract.prototypes[&signature.name];
-        if package.manifest.native.headers.is_empty() {
+        let implementation = wasm.implementation(&signature.name);
+        if package.manifest.native.headers.is_empty() || implementation.is_some() {
             wrappers.push_str(&format!("{original};\n"));
         }
+        let symbol = implementation.unwrap_or(symbol);
         wrappers.push_str(&format!(
             "static __typeof__(&{symbol}) volatile __rinzu_native_slot_{slot_index};\n"
         ));
@@ -442,11 +450,14 @@ pub fn build_with_mode(
         let (plan, binding_inputs) = index
             .bind(
                 source,
-                directory,
                 &toolchain,
-                &provider_name,
                 package,
-                early.as_ref().map(|_| &mut provider_input_key),
+                ProviderOutput {
+                    directory,
+                    name: &provider_name,
+                    record: early.as_ref().map(|_| &mut provider_input_key),
+                    wasm: &wasm,
+                },
             )
             .map_err(|error| {
                 format!(
@@ -977,14 +988,20 @@ fn compile_sources(
         !linux && crate::native_consumption::supported(package, &mut consumption);
     let mut header_inputs = BTreeMap::new();
     let mut object_digests = BTreeMap::new();
-    let mut input_keys = Vec::with_capacity(package.manifest.native.sources.len());
-    for (index, source_path) in package.manifest.native.sources.iter().enumerate() {
+    let mut input_keys = Vec::new();
+    for (index, source_path) in package.manifest.native.compiled_sources().enumerate() {
         let output = directory.join(format!("source-{index}.o"));
         let dependencies = directory.join(format!("source-{index}.d"));
         let ir = directory.join(format!("source-{index}.ll"));
         let source = package.manifest.root.join(source_path);
         let destination = if analyze_consumption { &ir } else { &output };
-        let command = source_command(package, directory, toolchain, index, analyze_consumption)?;
+        let command = source_command(
+            package,
+            directory,
+            toolchain,
+            (index, source_path),
+            analyze_consumption,
+        )?;
         let input_key = crate::compile_cache::compile(
             toolchain,
             command,
@@ -1029,10 +1046,9 @@ fn source_command(
     package: &ResolvedSdkPackage,
     directory: &Path,
     toolchain: &TargetClang,
-    index: usize,
+    (index, path): (usize, &Path),
     analyze_consumption: bool,
 ) -> Result<std::process::Command, String> {
-    let path = &package.manifest.native.sources[index];
     let mut command = toolchain.command();
     if analyze_consumption {
         command.args(crate::native_consumption::IR_FLAGS);
@@ -1094,9 +1110,14 @@ fn source_input_keys(
     {
         return None;
     }
-    (0..package.manifest.native.sources.len())
-        .map(|index| {
-            let mut command = source_command(package, directory, toolchain, index, false).ok()?;
+    package
+        .manifest
+        .native
+        .compiled_sources()
+        .enumerate()
+        .map(|(index, path)| {
+            let mut command =
+                source_command(package, directory, toolchain, (index, path), false).ok()?;
             crate::compile_cache::map_generated_paths(&mut command, directory);
             crate::compile_cache::input_key(
                 toolchain,

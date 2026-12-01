@@ -14,6 +14,8 @@ The build command accepts an explicit `.rinzu` entry file and compiles without e
 
 An executable can have `.source-packages`, `.resources`, and native library sidecars. Move these with the executable and preserve their relative layout. Do not copy only the executable when a build generated companions.
 
+Wasm native providers include `LICENSE-WAMR.txt` in published SDK archives and application source-package directories. Keep this file with the provider when packaging an application.
+
 On macOS, custom dylib load/re-export dependencies are bundled with relative loader paths. On Linux, explicitly selected custom ELF shared libraries travel with the source packages under their SONAME. Linux startup checks ELF build IDs, SHA-256 hashes, and symbol ownership. macOS startup uses Mach-O UUIDs for image identity. Source directories and SDK caches are unnecessary at runtime. Both platforms require compatible system libraries.
 
 After changing toolchain, ABI, or source packages, rebuild generated artifacts and refresh intended package locks. Current source-package descriptors are version 2.6, and the checked SDK cache format is v4. API snapshots use v4 to describe private storage, generic method owners, interfaces and Error contracts; regenerate older snapshots before treating an API comparison as definitive.
@@ -73,8 +75,12 @@ release="$(./target/release/rinzu --version | cut -d ' ' -f 2)"
 target="$(rustc --print host-tuple)"
 bundle="rinzu-${release}-${target}"
 ./target/release/rinzu toolchain-bundle --output "$bundle"
-tar -czf "$bundle.tar.gz" "$bundle"
-shasum -a 256 "$bundle.tar.gz" > "$bundle.tar.gz.sha256"
+tar -czf "$bundle.tar.gz" "$bundle" &&
+  tar -xOzf "$bundle.tar.gz" "$bundle/share/rinzu/LICENSE-WAMR.txt" |
+    cmp crates/driver/vendor/wamr/LICENSE - &&
+  shasum -a 256 "$bundle.tar.gz" > "$bundle.tar.gz.sha256"
 ```
+
+The comparison checks the full WAMR license inside the release archive against the copy in the tagged source.
 
 In the GitHub Release for that tag, summarize the main changes and migration steps, and link to the [changelog](../../CHANGELOG.md) at the tag. Attach the versioned archive and its `.sha256` file. Install by running `shasum -a 256 -c "$bundle.tar.gz.sha256"` alongside the archive, extracting to a new directory, and selecting the executable in its `bin/`. Keep each release in its own directory.

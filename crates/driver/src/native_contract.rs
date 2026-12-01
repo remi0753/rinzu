@@ -1,7 +1,9 @@
 use crate::native_clang::TargetClang;
+use crate::native_wasm::WasmBindings;
 use rinzu_compiler::ast::NativeBinding;
 use rinzu_compiler::{AbiScalar, SourceAbiType, SourceNativeSignature};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -150,7 +152,8 @@ pub fn validate_package_with_toolchain(
     directory: &Path,
     toolchain: &TargetClang,
 ) -> Result<NativeContract, String> {
-    validate_package_with_cache_inputs(manifest, source, directory, toolchain, false)
+    let wasm = WasmBindings::read(manifest, source)?;
+    validate_package_with_cache_inputs(manifest, source, directory, toolchain, false, &wasm)
 }
 
 pub(crate) fn validate_package_with_cache_inputs(
@@ -159,6 +162,7 @@ pub(crate) fn validate_package_with_cache_inputs(
     directory: &Path,
     toolchain: &TargetClang,
     record: bool,
+    wasm: &WasmBindings,
 ) -> Result<NativeContract, String> {
     let _timing = rinzu_compiler::timing::span("native.contract.validate").detail(&manifest.name);
     let (flags, config_fingerprint) = package_flags(manifest)?;
@@ -168,12 +172,24 @@ pub(crate) fn validate_package_with_cache_inputs(
         .iter()
         .map(|path| manifest.root.join(path))
         .collect();
+    let signatures: Cow<'_, [SourceNativeSignature]> = if wasm.is_empty() {
+        Cow::Borrowed(&source.signatures)
+    } else {
+        Cow::Owned(
+            source
+                .signatures
+                .iter()
+                .filter(|signature| wasm.implementation(&signature.name).is_none())
+                .cloned()
+                .collect(),
+        )
+    };
     let mut contract = validate(
         toolchain,
         directory,
         &headers,
         &flags,
-        &source.signatures,
+        &signatures,
         &source.native_records,
         record,
     )?;
@@ -186,6 +202,7 @@ pub(crate) fn validate_package_with_cache_inputs(
         &mut contract.fingerprint,
     )?;
     contract.fingerprint.extend(config_fingerprint);
+    wasm.add_contract(&mut contract);
     Ok(contract)
 }
 

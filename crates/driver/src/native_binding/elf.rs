@@ -168,6 +168,7 @@ impl ReferenceIndex {
             directory,
             name: provider_name,
             record: record_provider,
+            wasm,
         } = output;
         let mut inputs = self.inputs.clone();
         let mut images = Vec::new();
@@ -205,35 +206,12 @@ impl ReferenceIndex {
         {
             return Err("ELF reference scope selects multiple images with the same SONAME".into());
         }
-        let provider = if self.link_paths.iter().any(|path| {
-            path.extension()
-                .is_some_and(|ext| matches!(ext.to_str(), Some("o" | "a")))
-        }) {
-            let companion = directory.join("native-addresses.c");
-            let mut anchors = String::from("#include <stdint.h>\n");
-            if package.manifest.native.headers.is_empty() {
-                anchors.push_str("#include \"native-contract.h\"\n");
-            }
-            for path in &package.manifest.native.headers {
-                let header = spelling(&package.manifest.root.join(path))?;
-                if header.contains(['"', '\\']) {
-                    return Err("native provider header cannot be encoded".into());
-                }
-                anchors.push_str(&format!("#include \"{header}\"\n"));
-            }
-            let mut local = BTreeSet::new();
-            for (signature, definition) in &selections {
-                if definition.owner.is_none()
-                    && let NativeBinding::Symbol(symbol) = &signature.binding
-                    && local.insert(symbol)
-                {
-                    anchors.push_str(&format!(
-                        "__attribute__((visibility(\"default\"))) uintptr_t {}(void) {{ return (uintptr_t)&{symbol}; }}\n",
-                        address_getter(symbol)
-                    ));
-                }
-            }
-            std::fs::write(&companion, anchors).map_err(|error| error.to_string())?;
+        let provider = if !wasm.is_empty()
+            || self.link_paths.iter().any(|path| {
+                path.extension()
+                    .is_some_and(|ext| matches!(ext.to_str(), Some("o" | "a")))
+            }) {
+            write_provider_anchors(package, directory, &selections, wasm)?;
             let output = directory.join(provider_name);
             let mut command = provider_source(toolchain, package, directory, provider_name)?;
             if let Some(key) = record_provider {
@@ -250,6 +228,7 @@ impl ReferenceIndex {
                     command.arg(path);
                 }
             }
+            wasm.link(&mut command, directory)?;
             let link = rinzu_compiler::timing::span("native.package.link.provider")
                 .detail(&package.manifest.name);
             let linked = crate::cli_diagnostics::tool_output(

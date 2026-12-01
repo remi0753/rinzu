@@ -3,6 +3,7 @@
 use crate::native_clang::TargetClang;
 pub use crate::native_image::image_info;
 use crate::native_image::{ImageProbe, inspection_arch};
+use crate::native_wasm::WasmBindings;
 use object::{Object, ObjectSection, ObjectSymbol};
 use rinzu_abi::target::Target;
 use rinzu_bindgen::native_binding::{NativeBindingPlan, NativeBindingSlot, NativeProviderImage};
@@ -45,10 +46,11 @@ struct ReferenceMode {
     record_links: bool,
 }
 
-struct ProviderOutput<'a> {
-    directory: &'a Path,
-    name: &'a str,
-    record: Option<&'a mut Option<String>>,
+pub(crate) struct ProviderOutput<'a> {
+    pub directory: &'a Path,
+    pub name: &'a str,
+    pub record: Option<&'a mut Option<String>>,
+    pub wasm: &'a WasmBindings,
 }
 
 #[derive(Default)]
@@ -904,7 +906,7 @@ impl ReferenceIndex {
             ..Self::default()
         };
         let mut discovered = DiscoveredPaths::default();
-        for position in 0..package.manifest.native.sources.len() {
+        for position in 0..package.manifest.native.compiled_sources().count() {
             index.add_path(
                 &directory.join(format!("source-{position}.o")),
                 &format!("compiled:{position}"),
@@ -1116,14 +1118,26 @@ impl ReferenceIndex {
     }
 
     pub fn bind(
-        self,
+        mut self,
         source: &SourceNativeInterface,
-        directory: &Path,
         toolchain: &TargetClang,
-        provider_name: &str,
         package: &ResolvedSdkPackage,
-        record_provider: Option<&mut Option<String>>,
+        provider_output: ProviderOutput<'_>,
     ) -> Result<(NativeBindingPlan, BTreeMap<String, String>), String> {
+        let directory = provider_output.directory;
+        let provider_name = provider_output.name;
+        let wasm = provider_output.wasm;
+        for (symbol, identity) in wasm.definitions() {
+            self.insert(
+                symbol.into(),
+                Definition {
+                    identity,
+                    owner: None,
+                    root: None,
+                    executable: true,
+                },
+            );
+        }
         let mut selections = Vec::new();
         let target = toolchain.target.triple();
         for signature in &source.signatures {
@@ -1167,17 +1181,7 @@ impl ReferenceIndex {
         }
         self.verify_inputs()?;
         if toolchain.target == Target::X86_64UnknownLinuxGnu {
-            return self.bind_elf(
-                source,
-                toolchain,
-                package,
-                selections,
-                ProviderOutput {
-                    directory,
-                    name: provider_name,
-                    record: record_provider,
-                },
-            );
+            return self.bind_elf(source, toolchain, package, selections, provider_output);
         }
         let mut inputs = self.inputs.clone();
         let local = selections
@@ -1190,36 +1194,9 @@ impl ReferenceIndex {
         });
         let provider = if local || has_objects {
             let output = directory.join(provider_name);
-            let mut anchors = String::from("#include <stdint.h>\n");
-            let headers = &package.manifest.native.headers;
-            if headers.is_empty() {
-                anchors.push_str("#include \"native-contract.h\"\n");
-            }
-            for header in headers {
-                let header = spelling(&package.manifest.root.join(header))?;
-                if header.contains(['"', '\\', '\n', '\r']) {
-                    return Err("native provider header cannot be encoded".into());
-                }
-                anchors.push_str(&format!("#include \"{header}\"\n"));
-            }
-            let mut names = BTreeSet::new();
-            for (signature, definition) in &selections {
-                if definition.owner.is_none() {
-                    let NativeBinding::Symbol(symbol) = &signature.binding else {
-                        unreachable!()
-                    };
-                    if names.insert(symbol) {
-                        anchors.push_str(&format!(
-                            "uintptr_t {}(void) {{ return (uintptr_t)&{symbol}; }}\n",
-                            address_getter(symbol)
-                        ));
-                    }
-                }
-            }
-            std::fs::write(directory.join("native-addresses.c"), anchors)
-                .map_err(|error| error.to_string())?;
+            write_provider_anchors(package, directory, &selections, wasm)?;
             let mut command = provider_source(toolchain, package, directory, provider_name)?;
-            if let Some(key) = record_provider {
+            if let Some(key) = provider_output.record {
                 *key = record_provider_input(&mut command, toolchain, directory);
             }
             command
@@ -1238,6 +1215,7 @@ impl ReferenceIndex {
             for path in &self.runtime_paths {
                 command.args(["-Xlinker", "-rpath", "-Xlinker"]).arg(path);
             }
+            wasm.link(&mut command, directory)?;
             command.arg("-o").arg(&output);
             let link = rinzu_compiler::timing::span("native.package.link.provider")
                 .detail(&package.manifest.name);
@@ -1392,6 +1370,41 @@ impl ReferenceIndex {
         )?;
         self.verify_inputs()
     }
+}
+
+fn write_provider_anchors(
+    package: &ResolvedSdkPackage,
+    directory: &Path,
+    selections: &[(&rinzu_compiler::SourceNativeSignature, &Definition)],
+    wasm: &WasmBindings,
+) -> Result<(), String> {
+    use std::fmt::Write as _;
+    let mut anchors = String::from("#include <stdint.h>\n");
+    if package.manifest.native.headers.is_empty() {
+        anchors.push_str("#include \"native-contract.h\"\n");
+    }
+    for header in &package.manifest.native.headers {
+        let header = spelling(&package.manifest.root.join(header))?;
+        if header.contains(['"', '\\', '\n', '\r']) {
+            return Err("native provider header cannot be encoded".into());
+        }
+        writeln!(anchors, "#include \"{header}\"").unwrap();
+    }
+    wasm.adapters(&mut anchors);
+    let mut names = BTreeSet::new();
+    for (signature, definition) in selections {
+        if definition.owner.is_none()
+            && let NativeBinding::Symbol(symbol) = &signature.binding
+            && names.insert(symbol)
+        {
+            let implementation = wasm.implementation(&signature.name).unwrap_or(symbol);
+            writeln!(anchors,
+                "__attribute__((visibility(\"default\"))) uintptr_t {}(void) {{ return (uintptr_t)&{implementation}; }}",
+                address_getter(symbol),
+            ).unwrap();
+        }
+    }
+    std::fs::write(directory.join("native-addresses.c"), anchors).map_err(|error| error.to_string())
 }
 
 /// The private initializer validates the entire immutable transaction first.

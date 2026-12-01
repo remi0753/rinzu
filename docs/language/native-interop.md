@@ -1,6 +1,9 @@
 # Native interoperability
 
-A `native` block declares the Rinzu view of C-compatible symbols. It does not provide their implementation. Supply native sources through a package manifest, or object files and libraries through CLI inputs.
+A `native` block declares functions implemented by a C-compatible provider or
+a WebAssembly module. Supply SDK build inputs through a package manifest. For
+standalone calls to C-compatible providers, select object files and libraries
+through CLI inputs.
 
 ## Call a system symbol
 
@@ -40,6 +43,47 @@ rinzu build absolute.rinzu -lc --output ./absolute
 ```
 
 A caller's native scope is empty by default. Runtime or SDK dependencies do not grant direct access to their symbols. `-L` supplies search paths, `-l` selects libraries, and `--native-object` selects objects. An optional `--native-header` checks declarations; a header or search path alone grants no symbol access.
+
+## Call a Wasm export
+
+Add a linked Core Wasm binary to the SDK manifest.
+
+```toml
+[native]
+sources = ["native/math.wasm"]
+```
+
+Declare the function export in the SDK source.
+
+```rinzu
+native {
+    fn wasmAdd(left: Int, right: Int) -> Int symbol "add_i64";
+}
+
+fn add(left: Int, right: Int) -> Int {
+    return wasmAdd(left, right);
+}
+
+export add;
+```
+
+The module's `add_i64` export must take two `i64` arguments and return an
+`i64`. `rinzu check` validates the Wasm binary and its function signatures.
+An export must have a unique provider in the SDK, including its C-family link
+inputs.
+
+Wasm bindings accept synchronous scalar arguments and a scalar or `Unit`
+result. Integer types up to 32 bits and `Bool` use `i32`. Signed narrow
+integers are sign-extended and unsigned values are zero-extended. Narrow
+integer results must fit their declared type, and `Bool` results must be 0
+or 1. The 64-bit integer types use `i64`, `CFloat` uses `f32`, `Float`
+uses `f64`, and `Unit` uses zero return values.
+
+Use a module with zero imports and no start section. Each call gets a fresh
+instance with up to 16 MiB of linear memory and a fixed instruction budget.
+A trap, exhausted budget, or out-of-range result produces a native diagnostic
+and exit status 86. Published SDKs and AOT builds carry the module in their
+native provider for the selected host target.
 
 ## Data at the boundary
 

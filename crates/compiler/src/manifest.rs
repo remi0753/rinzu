@@ -52,6 +52,21 @@ pub struct NativeManifest {
     pub artifacts: Option<NativeArtifacts>,
 }
 
+impl NativeManifest {
+    pub fn compiled_sources(&self) -> impl Iterator<Item = &PathBuf> {
+        self.sources.iter().filter(|path| !is_wasm_source(path))
+    }
+
+    pub fn wasm_sources(&self) -> impl Iterator<Item = &PathBuf> {
+        self.sources.iter().filter(|path| is_wasm_source(path))
+    }
+}
+
+fn is_wasm_source(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == "wasm")
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NativeArtifacts {
     pub directory: PathBuf,
@@ -617,12 +632,12 @@ pub(crate) fn canonicalize_native_inputs_with(
     for source in &manifest.native.sources {
         if !matches!(
             source.extension().and_then(|extension| extension.to_str()),
-            Some("c" | "m" | "cpp" | "mm")
+            Some("c" | "m" | "cpp" | "mm" | "wasm")
         ) {
             return Err(ManifestError::new(
                 &manifest_path,
-                "native sources must be .c, .m, .cpp or .mm files",
-                "use a typed C-compatible shim; C++/ObjC++ must contain exceptions and declare their runtime library",
+                "native sources must be .c, .m, .cpp, .mm or .wasm files",
+                "use a typed C-compatible shim or a core Wasm module",
             ));
         }
     }

@@ -379,8 +379,7 @@ pub(super) fn build(
     let source_options: BTreeMap<_, _> = package
         .manifest
         .native
-        .sources
-        .iter()
+        .compiled_sources()
         .map(|path| {
             (
                 path.to_string_lossy().into_owned(),

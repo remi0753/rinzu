@@ -57,6 +57,7 @@ mod native_deployment;
 mod native_fingerprint;
 mod native_image;
 mod native_package;
+mod native_wasm;
 mod package_commands;
 mod package_tests;
 mod platform;

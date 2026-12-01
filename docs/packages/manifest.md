@@ -93,6 +93,10 @@ libraries = ["System"]
 
 Other supported keys are `objects`, `search-paths`, `frameworks`, and `config-tools`. Paths are relative to their owning package. Headers support ABI checks; link inputs select providers. Unknown sections and keys are errors, so custom metadata should live in a separate file. `macos-app.json` holds application bundle settings.
 
+Add Core WebAssembly binary modules to `sources` alongside C-family inputs. Each
+`symbol` in a `native` declaration selects a unique provider in the owning
+package. [Calling a Wasm export](../language/native-interop.md#call-a-wasm-export)
+
 Applications can use native SDK dependencies and supply extra link inputs with the CLI's `-L`, `-l`, `--native-object`, and `--native-header` options. The same options are available for file tests. [CLI inputs](../tooling/cli.md#shared-inputs)
 
 Use `[native.platform.macos]` and `[native.platform.linux]` to add sources or link inputs for one operating system. The selected table extends the common `[native]` table. Linux native package locks use `rinzu.lock.x86_64-unknown-linux-gnu`. macOS package locks use `rinzu.lock`.

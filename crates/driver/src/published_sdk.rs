@@ -74,6 +74,17 @@ fn payload_files(descriptor: &SourceDescriptor, target: Target) -> Result<Payloa
     } else if has_native {
         return Err("published native SDK is missing its provider plan".into());
     }
+    if descriptor
+        .interface
+        .package
+        .build_inputs
+        .contains_key(crate::native_wasm::RUNTIME_KEY)
+    {
+        files.insert(
+            crate::native_wasm::LICENSE_NAME.into(),
+            Some(sha256(crate::native_wasm::LICENSE)),
+        );
+    }
     Ok(PayloadFiles {
         facade,
         digests: files,
@@ -554,7 +565,11 @@ pub(crate) fn export_payload(context: &CompilationContext, directory: &Path) -> 
         .ok_or("missing SDK build directory")?;
     let mut payload = BTreeMap::new();
     for (name, expected) in files {
-        let bytes = read(&source.join(&name))?;
+        let bytes = if name == crate::native_wasm::LICENSE_NAME {
+            crate::native_wasm::LICENSE.to_vec()
+        } else {
+            read(&source.join(&name))?
+        };
         let expected = if facade.as_ref() == Some(&name) {
             package.artifact.facade_digest.as_deref()
         } else {

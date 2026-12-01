@@ -100,6 +100,7 @@ def native_files():
             if path
             and Path(os.fsdecode(path)).suffix in EXTENSIONS
             and not Path(os.fsdecode(path)).is_relative_to("include/rinzu/vendor")
+            and not Path(os.fsdecode(path)).is_relative_to("crates/driver/vendor")
             and (ROOT / os.fsdecode(path)).is_file()
         }
     )
@@ -317,6 +318,8 @@ def compilation_database(driver=None):
                 ]
         if file.name == "native_abi_aot.c":
             extra += ["-include", str(file.parent / "native_abi.c")]
+        if file == ROOT / "crates/driver/src/native_wasm.c":
+            extra += ["-I", str(ROOT / "crates/driver/vendor/wamr/core/iwasm/include")]
         if file.relative_to(ROOT).as_posix() == "sdk/socket/tests/accounting-check.h":
             extra += ["-include", str(ROOT / "sdk/socket/native/src/socket.c")]
         if (
