@@ -4,13 +4,14 @@ mod display;
 mod errors;
 mod instructions;
 
+use crate::native::Bindings;
 use rinzu_compiler::{
-    BlockId, Diagnostic, IrFunction, IrModule, Operation, SourceFile, SourceRange, Terminator,
-    ValueId,
+    BlockId, Diagnostic, IrFunction, IrModule, Operation, OperationKind, SourceFile, SourceRange,
+    Terminator, ValueId,
 };
 use std::collections::HashMap;
 
-pub(crate) const VERSION: u8 = 4;
+pub(crate) const VERSION: u8 = 5;
 
 // Keep the wire tags in sync with web/src/wire.mjs.
 #[repr(u8)]
@@ -74,6 +75,7 @@ enum Opcode {
     Timer,
     TaskControl,
     Spawn,
+    NativeWasmCall,
 }
 
 struct Packet(Vec<u8>);
@@ -162,6 +164,7 @@ struct Reachable<'a> {
     ids: HashMap<&'a str, u32>,
     functions: Vec<&'a IrFunction>,
     display: display::Catalog,
+    native_ids: &'a HashMap<&'a str, u32>,
 }
 
 impl Reachable<'_> {
@@ -175,12 +178,13 @@ impl Reachable<'_> {
     }
 }
 
-pub(crate) fn program(ir: &IrModule) -> Result<Vec<u8>, Vec<Diagnostic>> {
+pub(crate) fn program(ir: &IrModule, native: &Bindings<'_>) -> Result<Vec<u8>, Vec<Diagnostic>> {
     let mut reachable = Reachable {
         by_name: ir.functions.iter().map(|f| (f.name.as_str(), f)).collect(),
         ids: HashMap::new(),
         functions: Vec::new(),
         display: display::Catalog::default(),
+        native_ids: &native.ids,
     };
     let entry = reachable
         .include("main")
@@ -194,9 +198,34 @@ pub(crate) fn program(ir: &IrModule) -> Result<Vec<u8>, Vec<Diagnostic>> {
     let mut packet = Packet(vec![VERSION, 0]);
     packet.word(entry);
     reachable.display.write(&mut packet, ir);
+    write_native(&mut packet, native);
     packet.word(index as u32);
     packet.0.extend(bodies.0);
     Ok(packet.0)
+}
+
+fn write_native(packet: &mut Packet, native: &Bindings<'_>) {
+    use display::Kind;
+
+    packet.word(native.modules.len() as u32);
+    for module in &native.modules {
+        packet.word(module.bounded_sections.len() as u32);
+        for patch in &module.bounded_sections {
+            packet.word(patch.start);
+            packet.word(patch.end);
+            packet.bytes(&patch.bytes);
+        }
+    }
+    packet.word(native.functions.len() as u32);
+    for binding in &native.functions {
+        packet.word(binding.module);
+        packet.text(binding.symbol);
+        packet.word(binding.signature.parameters.len() as u32);
+        for &parameter in &binding.signature.parameters {
+            packet.byte(Kind::scalar(parameter) as u8);
+        }
+        packet.byte(binding.signature.result.map_or(Kind::Unit, Kind::scalar) as u8);
+    }
 }
 
 fn encode_function(
@@ -210,11 +239,22 @@ fn encode_function(
     packet.word(function.failure.0);
     packet.word(function.blocks.len() as u32);
     let control = control::Layout::new(function);
+    let native_results = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.operations)
+        .filter_map(|operation| match operation.kind {
+            OperationKind::ReadNativeResult { call, .. } => {
+                Some((call, operation.result.as_ref().expect("verified result").id))
+            }
+            _ => None,
+        })
+        .collect();
     let mut instruction = Packet(Vec::new());
     for block in &function.blocks {
         let mut body = Packet(Vec::new());
         for operation in &block.operations {
-            if !instructions::encode(&mut instruction, operation, reachable, ir) {
+            if !instructions::encode(&mut instruction, operation, reachable, ir, &native_results) {
                 return Err(super::unsupported(
                     operation.range,
                     "this operation is not supported by the playground",

@@ -4,6 +4,7 @@ import { createError, matchErrors, option, readLocation } from "./errors.mjs";
 import { collection, RinzuMap } from "./collections.mjs";
 import { display } from "./display.mjs";
 import { FailureFlow, readRoutes } from "./failure.mjs";
+import { invokeNative } from "./native-link.mjs";
 import { Scheduler } from "./tasks.mjs";
 
 const encoder = new TextEncoder();
@@ -73,7 +74,14 @@ export function runProgram(
   return scheduler.run(program.entry);
 }
 
-function* execute({ functions, layouts }, index, args, scheduler, task, write) {
+function* execute(
+  { functions, layouts, native },
+  index,
+  args,
+  scheduler,
+  task,
+  write,
+) {
   const callers = [];
   let frame = new Frame(functions[index], args);
   for (;;) {
@@ -133,6 +141,24 @@ function* execute({ functions, layouts }, index, args, scheduler, task, write) {
       case op.parameter:
         values.set(reader.word(), frame.args[reader.word()]);
         break;
+      case op.nativeWasmCall: {
+        const result = reader.word();
+        const binding = native[reader.word()];
+        const args = frame.readValues();
+        const [file, line, column] =
+          readLocation(reader).fields[0]?.fields ?? [];
+        try {
+          values.set(result, invokeNative(binding, args));
+        } catch (error) {
+          const failure = file
+            ? new Error(`${file}:${line}:${column}: ${error.message}`, {
+                cause: error,
+              })
+            : error;
+          frame.raise([failure], routes);
+        }
+        break;
+      }
       case op.spawn: {
         const result = reader.word();
         const index = reader.word();

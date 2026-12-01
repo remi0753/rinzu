@@ -65,41 +65,94 @@
           id="files-panel"
           aria-labelledby="files-heading"
         >
-          <header class="panel-bar">
-            <h2 id="files-heading">Files</h2>
-            <button
-              id="new-file"
-              class="icon-button"
-              aria-label="New file"
-              aria-controls="add-file"
-              aria-expanded="false"
-              title="New file"
-              type="button"
-              disabled
-            >
-              <span class="codicon codicon-new-file" aria-hidden="true"></span>
-            </button>
-          </header>
-          <form id="add-file" class="file-form" hidden>
-            <label for="file-path">File path</label>
-            <input
-              id="file-path"
-              name="path"
-              placeholder="math/totals.rinzu"
-              autocomplete="off"
-              spellcheck="false"
-              aria-describedby="file-error"
-              required
-            />
-            <p id="file-error" role="alert" hidden></p>
-            <div class="form-actions">
-              <button type="submit" class="tool compact">Create</button>
-              <button id="cancel-file" type="button" class="tool compact quiet">
-                Cancel
+          <div class="source-files">
+            <header class="panel-bar">
+              <h2 id="files-heading">Files</h2>
+              <button
+                id="new-file"
+                class="icon-button"
+                aria-label="New file"
+                aria-controls="add-file"
+                aria-expanded="false"
+                title="New file"
+                type="button"
+                disabled
+              >
+                <span
+                  class="codicon codicon-new-file"
+                  aria-hidden="true"
+                ></span>
               </button>
+            </header>
+            <div class="files-content">
+              <form id="add-file" class="file-form" hidden>
+                <label for="file-path">File path</label>
+                <input
+                  id="file-path"
+                  name="path"
+                  placeholder="math/totals.rinzu"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-describedby="file-error"
+                  required
+                />
+                <p id="file-error" role="alert" hidden></p>
+                <div class="form-actions">
+                  <button type="submit" class="tool compact">Create</button>
+                  <button
+                    id="cancel-file"
+                    type="button"
+                    class="tool compact quiet"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+              <ul id="files" class="file-list"></ul>
             </div>
-          </form>
-          <ul id="files" class="file-list"></ul>
+          </div>
+          <section class="native-wasm" aria-labelledby="native-wasm-heading">
+            <header class="panel-bar">
+              <h2 id="native-wasm-heading">Native Wasm</h2>
+              <div class="wasm-actions">
+                <button
+                  id="show-wasm-help"
+                  class="icon-button"
+                  type="button"
+                  title="About Native Wasm"
+                  aria-label="About Native Wasm"
+                  aria-haspopup="dialog"
+                  aria-controls="wasm-help"
+                  disabled
+                >
+                  <span
+                    class="codicon codicon-question"
+                    aria-hidden="true"
+                  ></span>
+                </button>
+                <button
+                  id="upload-wasm"
+                  class="icon-button"
+                  type="button"
+                  title="Upload .wasm files"
+                  aria-label="Upload .wasm files"
+                  disabled
+                >
+                  <span
+                    class="codicon codicon-folder-opened"
+                    aria-hidden="true"
+                  ></span>
+                </button>
+              </div>
+            </header>
+            <input id="wasm-input" type="file" accept=".wasm" multiple hidden />
+            <ul
+              id="wasm-files"
+              class="wasm-file-list"
+              aria-label="Uploaded Wasm files"
+            ></ul>
+            <p id="wasm-error" class="wasm-error" role="alert" hidden></p>
+          </section>
           <p class="workspace-note">
             <span class="codicon codicon-info" aria-hidden="true"></span>
             Files live in this tab
@@ -124,6 +177,7 @@
             <div id="editor" class="editor">
               <p id="editor-placeholder" class="placeholder">Loading editor…</p>
             </div>
+            <p id="cursor-position" class="editor-status" hidden></p>
           </section>
 
           <section class="output-panel panel" aria-labelledby="output-heading">
@@ -135,6 +189,7 @@
                 ></span>
                 Output
               </h2>
+              <p id="status" class="run-status" role="status"></p>
               <button
                 id="clear-output"
                 class="tool compact quiet"
@@ -204,17 +259,38 @@
           </article>
         </aside>
       </main>
-
-      <footer class="statusbar" aria-label="Playground status">
-        <p id="status" class="run-status" role="status" data-state="loading">
-          Loading editor…
-        </p>
-        <div class="editor-status">
-          <span id="cursor-position" hidden></span>
-          <span>Rinzu</span>
-        </div>
-      </footer>
     </div>
+    <dialog
+      id="wasm-help"
+      class="wasm-help"
+      aria-labelledby="wasm-help-heading"
+      aria-describedby="wasm-help-description"
+    >
+      <header class="panel-bar">
+        <h2 id="wasm-help-heading">Native Wasm help</h2>
+        <form method="dialog">
+          <button
+            class="icon-button"
+            type="submit"
+            title="Close help"
+            aria-label="Close help"
+            autofocus
+          >
+            <span class="codicon codicon-close" aria-hidden="true"></span>
+          </button>
+        </form>
+      </header>
+      <div id="wasm-help-description" class="wasm-help-description">
+        <p>
+          <strong>Run</strong> links each attached Wasm file as one
+          <code>--native-wasm</code> input.
+        </p>
+        <p>
+          Use a linked Core Wasm module with zero imports and declare its
+          function export in a Rinzu <code>native</code> block.
+        </p>
+      </div>
+    </dialog>
     <noscript>Enable JavaScript to use the Rinzu playground.</noscript>
     <script type="module">
       const status = document.querySelector("#status");
@@ -223,7 +299,8 @@
         document.querySelector("#launch-help").hidden = false;
         status.dataset.state = "error";
         status.textContent = "HTTP required";
-        placeholder.textContent = "Open the playground over HTTP to start the editor.";
+        placeholder.textContent =
+          "Open the playground over HTTP to start the editor.";
       } else {
         try {
           await import("./src/app.mjs");

@@ -47,11 +47,58 @@ the current tab's memory and resets on reload. **Run** compiles a snapshot of
 all its source files. Select a compiler diagnostic in **Output** to open the
 corresponding source location.
 
+## Attach Native Wasm files
+
+Use the folder icon under **Native Wasm** at the bottom of the **Files**
+sidebar to select one or more `.wasm` files. Selecting a file with the same
+name replaces the previous selection. Remove a file from the list to exclude
+it from the next **Run**. The question-mark icon opens **Native Wasm help**.
+
+The files stay in the current tab. **Run** resolves each `native` symbol to a
+unique export across the selected files, as with repeated `--native-wasm`
+options. The compiler checks the module and the declaration's ABI before the
+browser executes the program.
+
+To try it, compile this WAT as `math.wasm` and attach the resulting binary.
+
+```wat
+(module
+  (func (export "add_i64") (param i64 i64) (result i64)
+    local.get 0
+    local.get 1
+    i64.add))
+```
+
+Place this source in `main.rinzu` and press **Run** to print `42`.
+
+```rinzu
+import rinzu.stdio;
+
+native {
+    fn add(left: Int, right: Int) -> Int symbol "add_i64";
+}
+
+fn main() {
+    try {
+        rinzu.stdio.writeLine(add(20, 22));
+    }
+    catch errors {
+        panic("output failed");
+    }
+}
+```
+
+Each call gets a fresh instance in the execution Worker. Native declarations
+use scalar arguments and a scalar or `Unit` result. Use linked Core Wasm files
+with zero imports and no start section. Traps appear in **Output**, and **Stop**
+terminates the Worker running a long call.
+
 ## Supported programs
 
 - Synchronous and asynchronous functions, parameters, return values, recursion,
   closures, `Future<T>`, and `await`.
 - `spawn` of synchronous WorkerSafe functions with Transferable arguments and results.
+- Synchronous scalar native calls to uploaded Core Wasm modules.
 - Scalar values, fixed bytes, numeric operations and conversions, and formatted strings.
 - `if`, `while`, iteration over a List, and enum `switch`.
 - Record construction and updates, class construction and mutation, and enum payloads.
@@ -66,7 +113,7 @@ corresponding source location.
   `rinzu.string`, and `rinzu.timer`. The error helpers cover creation, code,
   message, and cause. The string and bytes modules provide length operations.
 
-`supplant`, native bindings, and disk-installed SDKs remain outside the browser
+`supplant`, native object files, and disk-installed SDKs remain outside the browser
 runtime. The compiler reports source diagnostics for unsupported imports and
 operations.
 

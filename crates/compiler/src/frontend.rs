@@ -2,6 +2,8 @@
 mod project;
 
 pub use project::compile_project;
+#[cfg(feature = "native-wasm")]
+pub use project::compile_project_with_native;
 
 use crate::{
     CheckedModule, CompilerOptions, Diagnostic, IrModule, Module, SourceFile,

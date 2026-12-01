@@ -2,9 +2,10 @@
 #![cfg(all(target_family = "wasm", target_os = "unknown"))]
 
 mod input;
+mod native;
 mod wire;
 
-use rinzu_compiler::{Diagnostic, SourceRange, compile_project};
+use rinzu_compiler::{Diagnostic, SourceRange, compile_project_with_native};
 use std::cell::RefCell;
 
 #[derive(Default)]
@@ -31,10 +32,15 @@ pub extern "C" fn rinzu_source(length: u32) -> *mut u8 {
 pub extern "C" fn rinzu_compile() -> u32 {
     let bytes = EXCHANGE.with_borrow_mut(|exchange| std::mem::take(&mut exchange.source));
     let result = match input::decode(&bytes) {
-        Ok((entry, files)) => {
-            match compile_project(entry, &files, BUILTINS).and_then(|ir| wire::program(&ir)) {
+        Ok(project) => {
+            let result = compile_project_with_native(project.entry, &project.files, BUILTINS)
+                .and_then(|(syntax, ir)| {
+                    let bindings = native::link(&project.native_wasm, &syntax, &ir)?;
+                    wire::program(&ir, &bindings)
+                });
+            match result {
                 Ok(program) => program,
-                Err(errors) => wire::diagnostics(entry, &files, &errors),
+                Err(errors) => wire::diagnostics(project.entry, &project.files, &errors),
             }
         }
         Err(errors) => wire::diagnostics("main.rinzu", &[], &errors),

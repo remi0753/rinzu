@@ -101,6 +101,8 @@ pub use editor_index::{
 pub use fallback::FallbackConstant;
 #[cfg(feature = "host")]
 pub use formatter::format_source;
+#[cfg(feature = "native-wasm")]
+pub use frontend::compile_project_with_native;
 pub use frontend::{compile_ir, compile_project, parse_source};
 pub use ir::{
     BasicBlock, BlockId, CallbackArgumentPlan, ConstantValue, ErrorEdge, FrameProofs, IrFunction,

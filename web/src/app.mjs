@@ -2,6 +2,7 @@ import "@fontsource-variable/comfortaa";
 import "@fontsource-variable/source-sans-3";
 import { setupDocumentation } from "./docs.mjs";
 import { createWorkspace } from "./editor.mjs";
+import { setupNativeWasmFiles } from "./native-wasm.mjs";
 
 const run = document.querySelector("#run");
 const runLabel = document.querySelector("#run-label");
@@ -13,6 +14,7 @@ const output = document.querySelector("#output");
 const emptyOutput = document.querySelector("#empty-output");
 const clear = document.querySelector("#clear-output");
 const workspace = await createWorkspace();
+const snapshotNativeWasm = setupNativeWasmFiles();
 setupDocumentation();
 
 let worker;
@@ -111,10 +113,7 @@ function startWorker(afterStop = false) {
     switch (data.type) {
       case "ready":
         run.disabled = false;
-        setStatus(
-          afterStop ? "Stopped" : "Ready",
-          afterStop ? "stopped" : "ready",
-        );
+        setStatus(afterStop ? "Stopped" : "", afterStop ? "stopped" : "ready");
         break;
       case "running":
         setStatus("Running…", "loading");
@@ -169,7 +168,7 @@ function runProject() {
   resetOutput("Waiting for output…");
   showRunControls(true);
   setStatus("Compiling…", "loading");
-  worker.postMessage(snapshot.project);
+  worker.postMessage({ ...snapshot.project, nativeWasm: snapshotNativeWasm() });
 }
 
 const appleKeys = /Mac|iPhone|iPad/.test(navigator.platform);

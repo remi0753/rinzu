@@ -1,23 +1,19 @@
 use super::{Opcode, Packet, Reachable, display::Kind};
 use rinzu_compiler::{
     AbiScalar, BinaryOperator, ConstantValue, CoreLengthKind, DataOperation as Intrinsic, IrModule,
-    Operation, RuntimeFunction, Type, TypedValue, UnaryOperator, ValueId, ast::NativeBinding,
+    NativeCallId, Operation, RuntimeFunction, Type, TypedValue, UnaryOperator, ValueId,
+    ast::NativeBinding,
 };
+use std::collections::HashMap;
 
 pub(super) fn encode(
     packet: &mut Packet,
     operation: &Operation,
     reachable: &mut Reachable<'_>,
     ir: &IrModule,
+    native_results: &HashMap<NativeCallId, ValueId>,
 ) -> bool {
     use rinzu_compiler::OperationKind::*;
-    if operation
-        .unwind
-        .as_ref()
-        .is_some_and(|plan| !plan.release_native_calls.is_empty())
-    {
-        return false;
-    }
     let result = || operation.result.as_ref().expect("verified result");
     match &operation.kind {
         // JS retains live values in each frame and owns its heap. The checker enforces scope.
@@ -107,6 +103,27 @@ pub(super) fn encode(
         Await { future, .. } => {
             packet.result(Opcode::Await, operation);
             packet.word(future.0);
+        }
+        // A linked scalar Wasm call completes synchronously with no host resources to release.
+        PrepareNativeCall { .. }
+        | CloseNativeCall { .. }
+        | SettleNativeAdmissions { .. }
+        | ReadNativeResult { .. }
+        | ReleaseNativeCall { .. } => (),
+        SourceNativeCall {
+            call: Some(call),
+            signature,
+            arguments,
+            ..
+        } => {
+            let Some(&binding) = reachable.native_ids.get(signature.name.as_str()) else {
+                return false;
+            };
+            packet.opcode(Opcode::NativeWasmCall);
+            packet.word(native_results[call].0);
+            packet.word(binding);
+            packet.values(arguments);
+            packet.location(ir, operation.range);
         }
         SourceNativeCall {
             call: None,

@@ -1,22 +1,25 @@
 import { Reader, version } from "./wire.mjs";
 import { readLayouts } from "./display.mjs";
+import { readNativeBindings } from "./native-link.mjs";
 
 const encoder = new TextEncoder();
 
-function encodeProject(project) {
-  const { entry, files } =
-    typeof project === "string"
-      ? { entry: "main.rinzu", files: { "main.rinzu": project } }
-      : project;
+function encodeProject({ entry, files }, nativeWasm) {
   const name = encoder.encode(entry);
   const sources = Object.entries(files).map(([path, source]) => [
     encoder.encode(path),
     encoder.encode(source),
   ]);
-  const length = sources.reduce(
-    (total, [path, source]) => total + 8 + path.length + source.length,
-    9 + name.length,
-  );
+  const modules = nativeWasm.map(({ name, bytes }) => [
+    encoder.encode(name),
+    bytes,
+  ]);
+  const groups = [sources, modules];
+  let length = 5 + name.length;
+  for (const entries of groups) {
+    length += 4;
+    for (const [path, data] of entries) length += 8 + path.length + data.length;
+  }
   const bytes = new Uint8Array(length);
   const view = new DataView(bytes.buffer);
   bytes[0] = version;
@@ -31,10 +34,12 @@ function encodeProject(project) {
     offset += value.length;
   }
   field(name);
-  word(sources.length);
-  for (const [path, source] of sources) {
-    field(path);
-    field(source);
+  for (const entries of groups) {
+    word(entries.length);
+    for (const [path, data] of entries) {
+      field(path);
+      field(data);
+    }
   }
   return bytes;
 }
@@ -43,7 +48,10 @@ export function compilerFor(instance) {
   const { memory, rinzu_source, rinzu_compile, rinzu_result } =
     instance.exports;
   return function compile(project) {
-    const input = encodeProject(project);
+    if (typeof project === "string")
+      project = { entry: "main.rinzu", files: { "main.rinzu": project } };
+    const { nativeWasm = [] } = project;
+    const input = encodeProject(project, nativeWasm);
     const start = rinzu_source(input.length) >>> 0;
     new Uint8Array(memory.buffer, start, input.length).set(input);
 
@@ -72,6 +80,7 @@ export function compilerFor(instance) {
     }
     const entry = reader.word();
     const layouts = readLayouts(reader);
+    const native = readNativeBindings(reader, nativeWasm);
     const functions = reader.items(() => {
       const entry = reader.word();
       const isAsync = reader.byte() === 1;
@@ -88,7 +97,7 @@ export function compilerFor(instance) {
       );
       return { entry, isAsync, failure, blocks };
     });
-    return { program: { entry, functions, layouts } };
+    return { program: { entry, functions, layouts, native } };
   };
 }
 

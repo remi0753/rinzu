@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { compilerFor } from "../src/compiler.mjs";
 import { runProgram } from "../src/runtime.mjs";
 import { snapshotTransferable } from "../src/transfer.mjs";
+import { verifyNativeWasm } from "./native-wasm.mjs";
 
 const path = process.argv[2];
 assert.ok(path, "pass the path to rinzu_compiler_wasm.wasm");
@@ -718,4 +719,5 @@ assert.equal(copiedRecord.fields[0], copiedBytes);
 copiedBytes[0] = 0;
 assert.equal(originalBytes[0], 42);
 
+await verifyNativeWasm(compile);
 console.log("Rinzu Wasm compiler and JavaScript interpreter passed");

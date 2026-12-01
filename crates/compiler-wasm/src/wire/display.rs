@@ -27,20 +27,24 @@ impl Kind {
             Type::Unit => Self::Unit,
             Type::String => Self::String,
             Type::FixedBytes(_) | Type::Bytes => Self::Bytes,
-            _ => match ty.scalar()? {
-                AbiScalar::I8 => Self::I8,
-                AbiScalar::I16 => Self::I16,
-                AbiScalar::I32 => Self::I32,
-                AbiScalar::I64 => Self::I64,
-                AbiScalar::U8 => Self::U8,
-                AbiScalar::U16 => Self::U16,
-                AbiScalar::U32 => Self::U32,
-                AbiScalar::U64 => Self::U64,
-                AbiScalar::F32 => Self::F32,
-                AbiScalar::F64 => Self::F64,
-                AbiScalar::Bool => Self::Bool,
-            },
+            _ => Self::scalar(ty.scalar()?),
         })
+    }
+
+    pub(super) fn scalar(ty: AbiScalar) -> Self {
+        match ty {
+            AbiScalar::I8 => Self::I8,
+            AbiScalar::I16 => Self::I16,
+            AbiScalar::I32 => Self::I32,
+            AbiScalar::I64 => Self::I64,
+            AbiScalar::U8 => Self::U8,
+            AbiScalar::U16 => Self::U16,
+            AbiScalar::U32 => Self::U32,
+            AbiScalar::U64 => Self::U64,
+            AbiScalar::F32 => Self::F32,
+            AbiScalar::F64 => Self::F64,
+            AbiScalar::Bool => Self::Bool,
+        }
     }
 }
 

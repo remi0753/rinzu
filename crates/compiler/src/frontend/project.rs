@@ -24,6 +24,25 @@ pub fn compile_project(
     files: &[SourceFile],
     builtins: &[&str],
 ) -> Result<IrModule, Vec<Diagnostic>> {
+    compile(entry, files, builtins, false).map(|(_, ir)| ir)
+}
+
+/// Compile a virtual project for an embedder that links its checked native declarations.
+#[cfg(feature = "native-wasm")]
+pub fn compile_project_with_native(
+    entry: &str,
+    files: &[SourceFile],
+    builtins: &[&str],
+) -> Result<(Module, IrModule), Vec<Diagnostic>> {
+    compile(entry, files, builtins, true)
+}
+
+fn compile(
+    entry: &str,
+    files: &[SourceFile],
+    builtins: &[&str],
+    allow_native: bool,
+) -> Result<(Module, IrModule), Vec<Diagnostic>> {
     let mut sources = HashMap::new();
     let mut ids = HashSet::new();
     for file in files {
@@ -49,7 +68,7 @@ pub fn compile_project(
         .into_iter()
         .filter(|(name, _)| builtins.contains(&name.as_str()))
         .collect();
-    let loaded = load(entry_file, entry, &sources, &external)?;
+    let loaded = load(entry_file, entry, &sources, &external, allow_native)?;
     let entry = module_name(entry_file);
     let references: Vec<_> = loaded
         .iter()
@@ -72,7 +91,7 @@ pub fn compile_project(
         None,
     )?;
     let (_, ir) = check_and_lower(sources, &syntax, &CompilerOptions::default())?;
-    Ok(ir)
+    Ok((syntax, ir))
 }
 
 fn load<'a>(
@@ -80,6 +99,7 @@ fn load<'a>(
     entry_path: &str,
     sources: &HashMap<&str, &'a SourceFile>,
     external: &HashMap<String, HashMap<String, String>>,
+    allow_native: bool,
 ) -> Result<Vec<Loaded<'a>>, Vec<Diagnostic>> {
     let mut active = HashSet::new();
     let mut done = HashSet::new();
@@ -106,7 +126,7 @@ fn load<'a>(
         }
         let syntax = parse_source(file)?;
         validate_import_aliases(&syntax)?;
-        if let Some(native) = syntax.native_blocks.first() {
+        if !allow_native && let Some(native) = syntax.native_blocks.first() {
             return Err(vec![unsupported(
                 native.range,
                 "native declarations require a native target",
