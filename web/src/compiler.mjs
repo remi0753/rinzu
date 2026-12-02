@@ -45,17 +45,21 @@ function encodeProject({ entry, files }, nativeWasm) {
 }
 
 export function compilerFor(instance) {
-  const { memory, rinzu_source, rinzu_compile, rinzu_result } =
-    instance.exports;
-  return function compile(project) {
+  const {
+    memory,
+    rinzu_source,
+    rinzu_compile,
+    rinzu_check_syntax,
+    rinzu_result,
+  } = instance.exports;
+  function request(project, run, nativeWasm = []) {
     if (typeof project === "string")
       project = { entry: "main.rinzu", files: { "main.rinzu": project } };
-    const { nativeWasm = [] } = project;
     const input = encodeProject(project, nativeWasm);
     const start = rinzu_source(input.length) >>> 0;
     new Uint8Array(memory.buffer, start, input.length).set(input);
 
-    const length = rinzu_compile() >>> 0;
+    const length = run() >>> 0;
     const result = rinzu_result() >>> 0;
     // Compilation can grow memory. Keep a copy so later calls cannot change this program.
     const reader = new Reader(
@@ -72,6 +76,12 @@ export function compilerFor(instance) {
         column: reader.word(),
         code: reader.text(),
         message: reader.text(),
+        range: reader.byte()
+          ? {
+              start: { line: reader.word(), character: reader.word() },
+              end: { line: reader.word(), character: reader.word() },
+            }
+          : null,
       }));
       return { diagnostics };
     }
@@ -98,6 +108,10 @@ export function compilerFor(instance) {
       return { entry, isAsync, failure, blocks };
     });
     return { program: { entry, functions, layouts, native } };
+  }
+  return {
+    compile: (project) => request(project, rinzu_compile, project.nativeWasm),
+    checkSyntax: (project) => request(project, rinzu_check_syntax).diagnostics,
   };
 }
 

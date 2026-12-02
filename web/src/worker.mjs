@@ -5,11 +5,21 @@ import { runProgram } from "./runtime.mjs";
 const maxNativeWasmBytes = 4 * 1024 * 1024;
 
 try {
-  const compile = await loadCompiler();
-  addEventListener("message", async ({ data: project }) => {
+  const { compile, checkSyntax } = await loadCompiler();
+  addEventListener("message", async ({ data }) => {
+    const { type, id, project } = data;
+    if (type === "checkSyntax") {
+      try {
+        postMessage({ type: "syntax", id, diagnostics: checkSyntax(project) });
+      } catch (error) {
+        postMessage({ type: "syntax", id, message: error.message });
+      }
+      return;
+    }
+    if (type !== "run") return;
     try {
       const nativeWasm = await Promise.all(
-        (project.nativeWasm ?? []).map(async (file) => {
+        data.nativeWasm.map(async (file) => {
           if (file.size > maxNativeWasmBytes)
             throw new Error(
               `Wasm ${file.name}: module exceeds ${maxNativeWasmBytes} bytes`,

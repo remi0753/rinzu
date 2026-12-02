@@ -81,8 +81,9 @@ function diagnosticsByFile(items, output) {
       )
       .map((suggestion) => `\nHelp: ${suggestion.message}`)
       .join("");
+    const span = primary.displayRange ?? primary.range;
     const diagnostic = new vscode.Diagnostic(
-      primary.range ? range(primary.range) : new vscode.Range(0, 0, 0, 0),
+      span ? range(span) : new vscode.Range(0, 0, 0, 0),
       item.message + help,
       vscode.DiagnosticSeverity.Error,
     );

@@ -1,5 +1,5 @@
 // Keep these tags in sync with crates/compiler-wasm/src/wire.rs.
-export const version = 5;
+export const version = 6;
 export const none = 0xffffffff;
 export const op = Object.freeze({
   string: 0,

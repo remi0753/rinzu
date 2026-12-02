@@ -10,7 +10,9 @@ const path = process.argv[2];
 assert.ok(path, "pass the path to rinzu_compiler_wasm.wasm");
 const module = await WebAssembly.compile(await readFile(path));
 assert.deepEqual(WebAssembly.Module.imports(module), []);
-const compile = compilerFor(await WebAssembly.instantiate(module));
+const { compile, checkSyntax } = compilerFor(
+  await WebAssembly.instantiate(module),
+);
 
 function compileProgram(source) {
   const result = compile(source);
@@ -60,6 +62,58 @@ assert.throws(
 const syntaxError = compile("fn main(").diagnostics[0];
 assert.equal(syntaxError.file, "main.rinzu");
 assert.equal(syntaxError.line, 1);
+assert.equal(syntaxError.code, "RZ0101");
+assert.deepEqual(syntaxError.range, {
+  start: { line: 0, character: 7 },
+  end: { line: 0, character: 8 },
+});
+
+const unexpectedLine = 'fn main() { let label = "😀"; return else; }';
+const unexpectedSource = `\uFEFF// Heading\r\n${unexpectedLine}\r\n`;
+const unexpected = checkSyntax(unexpectedSource)[0];
+const afterEmoji = unexpectedLine.indexOf("else");
+assert.equal(unexpected.code, "RZ0101");
+assert.equal(
+  unexpected.column,
+  [...unexpectedLine.slice(0, afterEmoji)].length + 1,
+);
+assert.deepEqual(unexpected.range, {
+  start: { line: 1, character: afterEmoji },
+  end: { line: 1, character: afterEmoji + "else".length },
+});
+assert.deepEqual(compile(unexpectedSource).diagnostics, [unexpected]);
+
+const statement = '    let label = "😀"';
+const missingSemicolon = checkSyntax(`fn main() {\n${statement}\n}\n`)[0];
+assert.equal(missingSemicolon.code, "RZ0102");
+assert.equal(missingSemicolon.line, 2);
+assert.deepEqual(missingSemicolon.range, {
+  start: { line: 1, character: statement.length - 1 },
+  end: { line: 1, character: statement.length },
+});
+assert.deepEqual(checkSyntax(`fn main() {\n${statement};\n}\n`), []);
+
+const comment = checkSyntax("fn main() {}\r\n/* 未完😀\r\n続き")[0];
+assert.equal(comment.code, "RZ0003");
+assert.deepEqual(comment.range, {
+  start: { line: 1, character: 0 },
+  end: { line: 2, character: 2 },
+});
+for (const [badBinding, token] of [
+  ['native { fn add() alias "add"; }', "alias"],
+  ["native { fn add() symbol 42; }", "42"],
+]) {
+  const character = badBinding.indexOf(token);
+  assert.deepEqual(checkSyntax(badBinding)[0].range, {
+    start: { line: 0, character },
+    end: { line: 0, character: character + token.length },
+  });
+}
+assert.deepEqual(
+  checkSyntax("import missing; fn bad() { let x: Bool = 42; }"),
+  [],
+);
+
 assert.equal(
   compile('fn main() { let n: Bool = "text"; }').diagnostics[0].code,
   "RZ0301",
@@ -105,11 +159,19 @@ export make;
   },
 };
 assert.equal(stdout(workspace), "42\n");
+assert.deepEqual(
+  checkSyntax(workspace).map(({ file }) => file),
+  ["unused.rinzu"],
+);
 const broken = {
   ...workspace,
   files: { ...workspace.files, "lib/numbers.rinzu": "fn broken(" },
 };
 assert.equal(compile(broken).diagnostics[0].file, "lib/numbers.rinzu");
+assert.deepEqual(
+  checkSyntax(broken).map(({ file }) => file),
+  ["lib/numbers.rinzu", "unused.rinzu"],
+);
 assert.ok(
   compile({
     entry: "main.rinzu",

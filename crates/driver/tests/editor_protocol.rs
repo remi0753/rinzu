@@ -131,6 +131,37 @@ fn formatted(path: &Path, text: &str) -> String {
 }
 
 #[test]
+fn syntax_diagnostics_keep_the_insertion_position_and_a_visible_range() {
+    let fixture = Fixture::new();
+    let path = fixture.file("syntax.rinzu", "fn main() {}\n");
+    let statement = "    let message = \"😀\"";
+    let text = format!("fn main() {{\r\n{statement}\r\n}}\r\n");
+    let mut client = Client::new(None);
+    client.ok(
+        "open",
+        json!({"path":path,"version":1,"text":text,"bom":true}),
+    );
+    let response = client.query("diagnostics", &path, 1, Value::Null);
+    let diagnostic = &response["result"]["diagnostics"][0];
+    let primary = &diagnostic["primary"];
+    let column = statement.encode_utf16().count();
+    let position = json!({"line":1,"character":column});
+    let offset = text.find(statement).unwrap() + statement.len() + 3;
+    assert_eq!(diagnostic["code"], "RZ0102");
+    assert_eq!(primary["path"], json!(path));
+    assert_eq!(primary["range"], json!({"start":position,"end":position}));
+    assert_eq!(
+        primary["originalBytes"],
+        json!({"start":offset,"end":offset})
+    );
+    assert_eq!(
+        primary["displayRange"],
+        json!({"start":{"line":1,"character":column - 1},"end":position})
+    );
+    client.shutdown();
+}
+
+#[test]
 fn catch_diagnostics_preserve_ranges_and_help_in_overlays() {
     let fixture = Fixture::new();
     let path = fixture.file("save.rinzu", "fn main() {}\n");

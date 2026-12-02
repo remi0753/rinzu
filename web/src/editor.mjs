@@ -109,7 +109,16 @@ function fileButton(path, onSelect) {
   return button;
 }
 
-export async function createWorkspace(initialExample) {
+function showMarkers(file) {
+  const { model, syntaxMarkers, runMarkers } = file;
+  monaco.editor.setModelMarkers(
+    model,
+    markerOwner,
+    syntaxMarkers.length ? syntaxMarkers : runMarkers,
+  );
+}
+
+export async function createWorkspace(initialExample, onSourceChange) {
   globalThis.MonacoEnvironment = {
     getWorker: () =>
       new Worker(new URL("./monaco.worker.mjs", import.meta.url), {
@@ -192,17 +201,32 @@ export async function createWorkspace(initialExample) {
     });
     const model = monaco.editor.createModel(source, language, uri);
     model.updateOptions({ tabSize: 4, insertSpaces: true });
-    model.onDidChangeContent(() =>
-      monaco.editor.setModelMarkers(model, markerOwner, []),
-    );
 
     const row = fileButton(path, selectFile);
     const item = document.createElement("li");
     item.append(row);
     const tab = fileButton(path, selectFile);
-    const file = { path, model, row, item, tab };
+    const file = {
+      path, model, row, item, tab,
+      syntaxMarkers: [],
+      runMarkers: [],
+    };
+    model.onDidChangeContent(() => {
+      file.syntaxMarkers = [];
+      file.runMarkers = [];
+      showMarkers(file);
+      onSourceChange();
+    });
     project.files.set(path, file);
     return file;
+  }
+
+  function clearRunDiagnostics() {
+    for (const file of project.files.values()) {
+      if (!file.runMarkers.length) continue;
+      file.runMarkers = [];
+      showMarkers(file);
+    }
   }
 
   function showExample({ id, entry, files: initialFiles }) {
@@ -214,9 +238,8 @@ export async function createWorkspace(initialExample) {
       drafts.set(id, draft);
     }
     project = draft;
+    clearRunDiagnostics();
     const files = [...project.files.values()];
-    for (const { model } of files)
-      monaco.editor.setModelMarkers(model, markerOwner, []);
     fileList.replaceChildren(...files.map(({ item }) => item));
     tabs.replaceChildren(...files.map(({ tab }) => tab));
     setFormOpen(false);
@@ -283,6 +306,7 @@ export async function createWorkspace(initialExample) {
     tabs.append(file.tab);
     setFormOpen(false);
     selectFile(path);
+    onSourceChange();
   });
   remove.addEventListener("click", () => {
     if (active.path === project.entry) return;
@@ -292,15 +316,16 @@ export async function createWorkspace(initialExample) {
     file.item.remove();
     file.tab.remove();
     file.model.dispose();
+    onSourceChange();
   });
 
   return {
     showExample,
+    clearRunDiagnostics,
     snapshot() {
       const sources = [];
       const versions = new Map();
       for (const [path, { model }] of project.files) {
-        monaco.editor.setModelMarkers(model, markerOwner, []);
         versions.set(path, { model, version: model.getVersionId() });
         sources.push([
           path,
@@ -312,34 +337,31 @@ export async function createWorkspace(initialExample) {
         versions,
       };
     },
-    annotate(diagnostics, versions) {
-      const byModel = new Map();
+    annotate(diagnostics, versions, kind) {
+      const byFile = new Map();
       for (const diagnostic of diagnostics) {
-        const model = project.files.get(diagnostic.file)?.model;
-        const revision = versions.get(diagnostic.file);
-        if (
-          !model ||
-          model !== revision?.model ||
-          model.getVersionId() !== revision.version
-        )
-          continue;
-        const { lineNumber, column } = positionIn(model, diagnostic);
-        const line = model.getLineContent(lineNumber);
-        const width = line.codePointAt(column - 1) > 0xffff ? 2 : 1;
-        const markers = byModel.get(model) ?? [];
+        if (!diagnostic.range) continue;
+        const { start, end } = diagnostic.range;
+        const markers = byFile.get(diagnostic.file) ?? [];
         markers.push({
           code: diagnostic.code,
           message: diagnostic.message,
           severity: monaco.MarkerSeverity.Error,
-          startLineNumber: lineNumber,
-          endLineNumber: lineNumber,
-          startColumn: column,
-          endColumn: Math.min(column + width, line.length + 1),
+          startLineNumber: start.line + 1,
+          endLineNumber: end.line + 1,
+          startColumn: start.character + 1,
+          endColumn: end.character + 1,
         });
-        byModel.set(model, markers);
+        byFile.set(diagnostic.file, markers);
       }
-      for (const [model, markers] of byModel) {
-        monaco.editor.setModelMarkers(model, markerOwner, markers);
+      for (const [path, { model, version }] of versions) {
+        const file = project.files.get(path);
+        if (file?.model !== model || model.getVersionId() !== version)
+          continue;
+        const markers = byFile.get(path) ?? [];
+        if (kind === "syntax") file.syntaxMarkers = markers;
+        else file.runMarkers = markers;
+        showMarkers(file);
       }
     },
     hasFile: (path) => project.files.has(path),

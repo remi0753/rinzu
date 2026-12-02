@@ -882,6 +882,12 @@ impl DiagnosticScope {
     }
 }
 
+fn utf16_range(source: &SourceFile, range: SourceRange) -> Option<Value> {
+    let start = source.utf16_position(range.start_byte as usize).ok()?;
+    let end = source.utf16_position(range.end_byte as usize).ok()?;
+    Some(json!({"start":start,"end":end}))
+}
+
 fn location(
     range: SourceRange,
     sources: &BTreeMap<PathBuf, SourceFile>,
@@ -891,12 +897,9 @@ fn location(
     let mut result = json!({"path":source.map(SourceFile::path).or_else(||paths.get(&range.file_id.0).map(PathBuf::as_path)),
         "originalBytes":{"start":range.start_byte,"end":range.end_byte}});
     if let Some(source) = source
-        && let (Ok(start), Ok(end)) = (
-            source.utf16_position(range.start_byte as usize),
-            source.utf16_position(range.end_byte as usize),
-        )
+        && let Some(span) = utf16_range(source, range)
     {
-        result["range"] = json!({"start":start,"end":end});
+        result["range"] = span;
         let (line, column) = source.line_column(range.start_byte as usize);
         result["scalarStart"] = json!({"line":line,"column":column});
     }
@@ -911,6 +914,18 @@ fn diagnostic(
     let mut primary = location(d.primary, sources, paths);
     if let Some(path) = d.primary_path() {
         primary["path"] = json!(std::path::absolute(path).unwrap_or_else(|_| path.to_owned()));
+    }
+    if d.primary.start_byte == d.primary.end_byte
+        && let Some(source) = sources
+            .values()
+            .find(|source| source.id() == d.primary.file_id)
+    {
+        let display = source.diagnostic_display_range(d.primary);
+        if display != d.primary
+            && let Some(span) = utf16_range(source, display)
+        {
+            primary["displayRange"] = span;
+        }
     }
     json!({"code":d.code.as_str(),"severity":"error","message":d.message,"primary":primary,
         "secondary":d.secondary.iter().take(128).map(|(r,m)|json!({"location":location(*r,sources,paths),"message":m})).collect::<Vec<_>>(),

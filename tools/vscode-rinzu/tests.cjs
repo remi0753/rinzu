@@ -271,6 +271,14 @@ async function run() {
       const response = await client.check(main);
       assert.equal(response.result.syntaxOnly, true);
       assert.ok(response.result.diagnostics.length);
+      const syntaxError = await waitFor(
+        () =>
+          vscode.languages
+            .getDiagnostics(model.uri)
+            .find(({ code }) => code === "RZ0101"),
+        "syntax error in the dependency did not reach Problems",
+      );
+      assert.equal(model.getText(syntaxError.range), "{");
       const definitions = await vscode.commands.executeCommand(
         "vscode.executeDefinitionProvider",
         main.uri,
@@ -291,6 +299,36 @@ async function run() {
         noInvalidFormat: true,
         repaired: true,
       };
+    });
+    await test("Unsaved missing syntax gets an underline in Problems until repaired", async () => {
+      const statement = '    let message = "😀"';
+      const source = `fn value() -> Int {\n${statement}\n    return 42;\n}\nexport value;\n`;
+      const find = () =>
+        vscode.languages
+          .getDiagnostics(model.uri)
+          .find(({ code }) => code === "RZ0102");
+      await replace(model, source);
+      const semicolon = await waitFor(
+        find,
+        "missing semicolon did not reach Problems",
+      );
+      assert.equal(semicolon.severity, vscode.DiagnosticSeverity.Error);
+      assert.equal(semicolon.range.start.line, 1);
+      assert.equal(semicolon.range.end.character, statement.length);
+      assert.equal(model.getText(semicolon.range), '"');
+
+      await replace(model, "fn value() -> Int {\n    return 42;\n");
+      const brace = await waitFor(
+        find,
+        "missing closing brace did not reach Problems",
+      );
+      assert.match(brace.message, /expected .*}.*end of file/);
+      assert.equal(model.getText(brace.range), ";");
+
+      await replace(model, source.replace(statement, statement + ";"));
+      await waitFor(() => !find(), "repair left a syntax error in Problems");
+      assert.deepEqual((await client.check(main)).result.diagnostics, []);
+      return { error: semicolon.code, repaired: true };
     });
     await test("Formatting and import command edit buffers without saving BOM or literals", async () => {
       const text =

@@ -78,8 +78,10 @@ in `main.rinzu` with `import math.totals as totals;` or
 the importing file.
 
 Each file has its own Monaco model and undo history. The workspace lives in
-the current tab's memory and resets on reload. **Run** compiles a snapshot of
-all its source files. Select a compiler diagnostic in **Output** to open the
+the current tab's memory and resets on reload. The editor underlines syntax
+errors as you edit, including in files that the entry file does not import.
+Hover over an underline to read the error. **Run** compiles the entry file
+and its imports. Select a compiler diagnostic in **Output** to open the
 corresponding source location.
 
 ## Attach Native Wasm files

@@ -118,6 +118,29 @@ impl SourceFile {
         self.bom_bytes + text_offset
     }
 
+    /// Give an empty insertion range a visible underline without moving the reported position.
+    #[must_use]
+    pub fn diagnostic_display_range(&self, range: SourceRange) -> SourceRange {
+        if range.file_id != self.id || range.start_byte != range.end_byte {
+            return range;
+        }
+        let Some(prefix) = (range.start_byte as usize)
+            .checked_sub(self.bom_bytes)
+            .and_then(|offset| self.text.get(..offset))
+        else {
+            return range;
+        };
+        let prefix = prefix.trim_end();
+        match prefix.char_indices().next_back() {
+            Some((start, _)) => SourceRange {
+                start_byte: self.original_offset(start) as u32,
+                end_byte: self.original_offset(prefix.len()) as u32,
+                ..range
+            },
+            None => range,
+        }
+    }
+
     #[must_use]
     /// One-based scalar coordinates, clamping interior byte offsets to the character start.
     pub fn line_column(&self, original_offset: usize) -> (usize, usize) {

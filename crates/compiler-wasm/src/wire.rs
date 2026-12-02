@@ -11,7 +11,7 @@ use rinzu_compiler::{
 };
 use std::collections::HashMap;
 
-pub(crate) const VERSION: u8 = 5;
+pub(crate) const VERSION: u8 = 6;
 
 // Keep the wire tags in sync with web/src/wire.mjs.
 #[repr(u8)]
@@ -155,6 +155,18 @@ pub(crate) fn diagnostics(entry: &str, files: &[SourceFile], errors: &[Diagnosti
         packet.word(column as u32);
         packet.text(error.code.as_str());
         packet.text(&error.message);
+        let span = file.and_then(|file| {
+            let display = file.diagnostic_display_range(error.primary);
+            let start = file.utf16_position(display.start_byte as usize).ok()?;
+            let end = file.utf16_position(display.end_byte as usize).ok()?;
+            Some([start.line, start.character, end.line, end.character])
+        });
+        packet.byte(u8::from(span.is_some()));
+        if let Some(span) = span {
+            for coordinate in span {
+                packet.word(coordinate);
+            }
+        }
     }
     packet.0
 }

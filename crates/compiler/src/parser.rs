@@ -763,15 +763,15 @@ impl Parser<'_> {
         } else {
             TypeRef::unit(name_range)
         };
-        let (word, _) = self.identifier()?;
-        if word != "symbol" {
-            return Err(self.unexpected("symbol"));
+        if !self.at_identifier("symbol") {
+            return Err(self.unexpected("`symbol`"));
         }
-        let token = self.advance().clone();
-        let TokenKind::String(value) = token.kind else {
+        self.advance();
+        let TokenKind::String(value) = &self.current().kind else {
             return Err(self.unexpected("a String literal binding"));
         };
-        let binding = NativeBinding::Symbol(value);
+        let binding = NativeBinding::Symbol(value.clone());
+        let binding_range = self.advance().range;
         let end = self.take(&TokenKind::Semicolon)?.range;
         Ok(NativeFunctionDecl {
             name,
@@ -780,7 +780,7 @@ impl Parser<'_> {
             parameters,
             result,
             binding,
-            binding_range: token.range,
+            binding_range,
             range: start.join(end),
         })
     }
@@ -1726,15 +1726,26 @@ impl Parser<'_> {
         if self.at(kind) {
             Ok(self.advance())
         } else {
+            let (range, suggestion) = if matches!(kind, TokenKind::Semicolon) {
+                (
+                    SourceRange::empty(self.file_id, self.previous().range.end_byte as usize),
+                    "insert `;` after the preceding token".into(),
+                )
+            } else {
+                (
+                    self.current().range,
+                    format!("insert {} here", kind.label()),
+                )
+            };
             Err(Diagnostic::error(
                 DiagnosticCode::ExpectedToken,
-                self.current().range,
+                range,
                 format!(
                     "expected {}, found {}",
                     kind.label(),
                     self.current().kind.label()
                 ),
-                format!("insert {} here", kind.label()),
+                suggestion,
             ))
         }
     }

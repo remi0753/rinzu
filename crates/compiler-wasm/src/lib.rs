@@ -5,7 +5,7 @@ mod input;
 mod native;
 mod wire;
 
-use rinzu_compiler::{Diagnostic, SourceRange, compile_project_with_native};
+use rinzu_compiler::{Diagnostic, SourceRange, compile_project_with_native, parse_source};
 use std::cell::RefCell;
 
 #[derive(Default)]
@@ -18,7 +18,7 @@ thread_local! {
     static EXCHANGE: RefCell<Exchange> = RefCell::default();
 }
 
-// The caller writes into this buffer before calling compile. It stays owned by Wasm.
+// The caller writes into this buffer before checking or compiling. It stays owned by Wasm.
 #[unsafe(no_mangle)]
 pub extern "C" fn rinzu_source(length: u32) -> *mut u8 {
     EXCHANGE.with_borrow_mut(|exchange| {
@@ -27,22 +27,39 @@ pub extern "C" fn rinzu_source(length: u32) -> *mut u8 {
     })
 }
 
-// The result is valid until the next compile. JavaScript copies it before reusing the instance.
 #[unsafe(no_mangle)]
 pub extern "C" fn rinzu_compile() -> u32 {
+    respond(|project| {
+        let result = compile_project_with_native(project.entry, &project.files, BUILTINS).and_then(
+            |(syntax, ir)| {
+                let bindings = native::link(&project.native_wasm, &syntax, &ir)?;
+                wire::program(&ir, &bindings)
+            },
+        );
+        match result {
+            Ok(program) => program,
+            Err(errors) => wire::diagnostics(project.entry, &project.files, &errors),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rinzu_check_syntax() -> u32 {
+    respond(|project| {
+        let errors: Vec<_> = project
+            .files
+            .iter()
+            .filter_map(|file| parse_source(file).err())
+            .flatten()
+            .collect();
+        wire::diagnostics(project.entry, &project.files, &errors)
+    })
+}
+
+fn respond(run: impl FnOnce(input::Project<'_>) -> Vec<u8>) -> u32 {
     let bytes = EXCHANGE.with_borrow_mut(|exchange| std::mem::take(&mut exchange.source));
     let result = match input::decode(&bytes) {
-        Ok(project) => {
-            let result = compile_project_with_native(project.entry, &project.files, BUILTINS)
-                .and_then(|(syntax, ir)| {
-                    let bindings = native::link(&project.native_wasm, &syntax, &ir)?;
-                    wire::program(&ir, &bindings)
-                });
-            match result {
-                Ok(program) => program,
-                Err(errors) => wire::diagnostics(project.entry, &project.files, &errors),
-            }
-        }
+        Ok(project) => run(project),
         Err(errors) => wire::diagnostics("main.rinzu", &[], &errors),
     };
     EXCHANGE.with_borrow_mut(|exchange| {
@@ -51,6 +68,7 @@ pub extern "C" fn rinzu_compile() -> u32 {
     })
 }
 
+// JavaScript copies the result before the next call to check or compile.
 #[unsafe(no_mangle)]
 pub extern "C" fn rinzu_result() -> *const u8 {
     EXCHANGE.with_borrow(|exchange| exchange.result.as_ptr())

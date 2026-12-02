@@ -17,12 +17,27 @@ const emptyOutput = document.querySelector("#empty-output");
 const clear = document.querySelector("#clear-output");
 for (const { id, title } of examples) examplePicker.add(new Option(title, id));
 let activeExample = examples[0];
-const workspace = await createWorkspace(activeExample);
+const workspace = await createWorkspace(activeExample, scheduleSyntax);
 const nativeWasm = setupNativeWasmFiles(activeExample);
 setupDocumentation();
 
 let worker;
-let versions;
+let runVersions;
+let syntaxTimer;
+let syntaxRequest;
+let nextSyntaxId = 0;
+
+function scheduleSyntax() {
+  clearTimeout(syntaxTimer);
+  syntaxRequest = undefined;
+  if (!worker || run.disabled) return;
+  syntaxTimer = setTimeout(() => {
+    const { project, versions } = workspace.snapshot();
+    const id = ++nextSyntaxId;
+    syntaxRequest = { id, versions };
+    worker.postMessage({ type: "checkSyntax", id, project });
+  }, 180);
+}
 
 function setStatus(message, state) {
   status.textContent = message;
@@ -51,7 +66,7 @@ function appendMessage(message) {
 }
 
 function showDiagnostics(diagnostics) {
-  workspace.annotate(diagnostics, versions);
+  workspace.annotate(diagnostics, runVersions, "run");
   for (const diagnostic of diagnostics) {
     const sourceExists = workspace.hasFile(diagnostic.file);
     const row = document.createElement(sourceExists ? "button" : "span");
@@ -79,13 +94,15 @@ function showRunControls(running) {
 }
 
 function finish(message, state) {
-  versions = undefined;
+  runVersions = undefined;
   run.disabled = false;
   showRunControls(false);
   setStatus(message, state);
 }
 
 function unavailable(message) {
+  clearTimeout(syntaxTimer);
+  syntaxRequest = undefined;
   worker?.terminate();
   worker = undefined;
   finish("Compiler unavailable", "error");
@@ -95,6 +112,8 @@ function unavailable(message) {
 }
 
 function startWorker(afterStop = false) {
+  clearTimeout(syntaxTimer);
+  syntaxRequest = undefined;
   runLabel.textContent = "Run";
   run.title = "Compile and run main.rinzu";
   run.disabled = true;
@@ -121,6 +140,18 @@ function startWorker(afterStop = false) {
         run.disabled = false;
         examplePicker.disabled = false;
         setStatus(afterStop ? "Stopped" : "", afterStop ? "stopped" : "ready");
+        scheduleSyntax();
+        break;
+      case "syntax":
+        if (data.id !== syntaxRequest?.id) break;
+        if (data.diagnostics)
+          workspace.annotate(
+            data.diagnostics,
+            syntaxRequest.versions,
+            "syntax",
+          );
+        else console.error("Rinzu syntax check failed", data.message);
+        syntaxRequest = undefined;
         break;
       case "running":
         setStatus("Running…", "loading");
@@ -172,12 +203,14 @@ function runProject() {
     return;
   }
   const snapshot = workspace.snapshot();
-  versions = snapshot.versions;
+  runVersions = snapshot.versions;
+  workspace.clearRunDiagnostics();
   resetOutput("Waiting for output…");
   showRunControls(true);
   setStatus("Compiling…", "loading");
   worker.postMessage({
-    ...snapshot.project,
+    type: "run",
+    project: snapshot.project,
     nativeWasm: nativeWasm.snapshot(),
   });
 }
@@ -212,6 +245,7 @@ examplePicker.addEventListener("change", () => {
   activeExample = selected;
   workspace.showExample(selected);
   nativeWasm.showExample(selected);
+  scheduleSyntax();
   if (worker) {
     resetOutput("Run your code to see its output.");
     setStatus("", "ready");
