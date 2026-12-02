@@ -4,6 +4,13 @@ Write and run Rinzu in a browser workspace with a Monaco editor, a file list,
 and a read-only output panel. Open **Docs** to read the language guide beside
 your code.
 
+## Execution in the browser
+
+Once the Wasm compiler loads, **Run** compiles and executes Rinzu entirely in
+a browser Worker and works offline. Rinzu source files, attached Wasm files,
+and program output stay in the browser tab. The server supplies static
+assets such as the page, compiler, and documentation.
+
 ## Run locally
 
 With Rustup, Node.js 20 or later, npm, and Python 3 installed, run the launcher
@@ -36,8 +43,7 @@ sh web/serve.sh --build-only
 
 Upload the contents of `target/playground` to an HTTP or HTTPS static host
 and preserve its directory structure. The editor, grammar, documentation,
-fonts, workers, and Wasm compiler are served from that directory. Compilation
-and execution use a browser Worker.
+fonts, workers, and Wasm compiler are served from that directory.
 
 ## Edit a workspace
 
