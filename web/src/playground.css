@@ -149,6 +149,7 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  min-width: 0;
   margin-inline-start: auto;
   color: var(--muted);
   font-size: 0.875rem;
@@ -156,12 +157,13 @@ button:disabled {
 
 .example-control {
   position: relative;
+  width: 11.25rem;
   min-width: 0;
 }
 
 .example-control select {
   appearance: none;
-  width: 11.25rem;
+  width: 100%;
   min-height: 2.375rem;
   padding: 0.375rem 1.875rem 0.375rem 0.65rem;
   border: 1px solid var(--accent-line);
@@ -212,6 +214,12 @@ button:disabled {
   font-family: var(--heading-font);
   font-weight: 500;
   letter-spacing: 0.005em;
+}
+
+.tool.repository-link {
+  width: 2.375rem;
+  padding-inline: 0;
+  text-decoration: none;
 }
 
 .tool:is(:hover:not(:disabled), [aria-expanded="true"]),
@@ -403,7 +411,8 @@ button:disabled {
   white-space: nowrap;
 }
 
-.workspace-note {
+.workspace-note,
+.execution-note {
   display: flex;
   flex: none;
   align-items: center;
@@ -412,6 +421,10 @@ button:disabled {
   border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: 0.8125rem;
+}
+
+.execution-note {
+  padding-block: 0.375rem;
 }
 
 .native-wasm {
@@ -775,7 +788,7 @@ button.diagnostic .diagnostic-location {
   }
 }
 
-@media (max-width: 45rem) {
+@media (max-width: 50rem) {
   .topbar {
     flex-wrap: wrap;
   }
@@ -788,10 +801,6 @@ button.diagnostic .diagnostic-location {
 
   .example-control {
     flex: 1;
-  }
-
-  .example-control select {
-    width: 100%;
   }
 }
 
