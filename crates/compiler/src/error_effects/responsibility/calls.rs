@@ -475,8 +475,6 @@ impl Engine<'_> {
                 self.havoc_objects(&mut state, pending);
             }
         }
-        let initial = state.clone();
-        let effects: Vec<_> = values.iter().map(Tracked::effect).collect();
         if name == self.current {
             self.recursive_calls.set(true);
             if !self.structurally_smaller(values) {
@@ -521,15 +519,11 @@ impl Engine<'_> {
                 },
             )];
         }
+        let initial = state;
+        let effects: Vec<_> = values.iter().map(Tracked::effect).collect();
         for exit in &contract.exits {
-            let conditions = Language::from([language::Word {
-                tail: BTreeSet::new(),
-                prefix: Vec::new(),
-                longer: false,
-                guards: exit.guards.clone(),
-            }]);
-            for condition in substitution::language(&conditions, name, &effects, self.bound) {
-                let Some(mut state) = state.condition(&condition.guards) else {
+            for guards in substitution::guards(&exit.guards, name, &effects, self.bound) {
+                let Some(mut state) = initial.condition(&guards) else {
                     continue;
                 };
                 self.transfer_restrictions(&exit.restrictions, name, &effects, &mut state);
@@ -1607,17 +1601,7 @@ impl Engine<'_> {
             FutureResult::Cases(cases) => {
                 let mut next = Vec::new();
                 for case in cases {
-                    let conditions = substitution::language(
-                        &Language::from([language::Word {
-                            tail: BTreeSet::new(),
-                            prefix: Vec::new(),
-                            longer: false,
-                            guards: case.guards.clone(),
-                        }]),
-                        name,
-                        effects,
-                        self.bound,
-                    );
+                    let conditions = substitution::guards(&case.guards, name, effects, self.bound);
                     if conditions.is_empty() {
                         continue;
                     }
@@ -1665,7 +1649,7 @@ impl Engine<'_> {
                             );
                         }
                     }
-                    for condition in conditions {
+                    for guards in conditions {
                         for result in &results {
                             let completion = case.completion.as_ref().map(|completion| {
                                 let mut objects = BTreeMap::new();
@@ -1719,7 +1703,7 @@ impl Engine<'_> {
                                 }
                             });
                             next.push(FutureCase {
-                                guards: condition.guards.clone(),
+                                guards: guards.clone(),
                                 result: result.clone(),
                                 observed: observed.clone(),
                                 created: created.clone(),

@@ -7,17 +7,25 @@ use serde::{Deserialize, Serialize};
 use crate::ast::Declaration;
 use crate::{CheckedFunction, CheckedModule, FileId, SourceRange, Type};
 
+pub(crate) fn private_environments(checked: &CheckedModule) -> impl Iterator<Item = &str> {
+    checked
+        .syntax
+        .declarations
+        .iter()
+        .filter_map(|declaration| match declaration {
+            Declaration::Record(record)
+                if Some(record.range.file_id) == checked.closure_source
+                    && record.fields.len() == 1
+                    && record.fields[0].name == "environment" =>
+            {
+                Some(record.name.as_str())
+            }
+            _ => None,
+        })
+}
+
 pub(crate) fn private_environment(checked: &CheckedModule, ty: &str) -> bool {
-    let Some(file) = checked.closure_source else {
-        return false;
-    };
-    checked.syntax.declarations.iter().any(|declaration| {
-        matches!(declaration, Declaration::Record(record)
-            if record.name == ty
-            && record.range.file_id == file
-            && record.fields.len() == 1
-            && record.fields[0].name == "environment")
-    })
+    checked.closure_source.is_some() && private_environments(checked).any(|name| name == ty)
 }
 
 impl CheckedModule {

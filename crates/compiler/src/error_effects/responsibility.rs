@@ -175,6 +175,7 @@ pub(super) fn validate(
         .collect();
     let contexts = RefCell::new(BTreeMap::new());
     let data_functions = data_contracts::functions(checked);
+    let private_environments = crate::sema::facts::private_environments(checked).collect();
     let mut contracts = Contracts::new(
         checked
             .functions
@@ -186,6 +187,7 @@ pub(super) fn validate(
         contracts.observe(|name| Read::Future(name.into()));
     }
     let analyze = |contracts: &Contracts, name: &str, replay: Option<&RefCell<Replay>>| {
+        let _function_timing = crate::timing::span("frontend.responsibility.function").detail(name);
         let function = functions[name];
         let mut engine = Engine {
             checked,
@@ -201,6 +203,7 @@ pub(super) fn validate(
             disrupts_observers: std::cell::Cell::new(false),
             contexts: &contexts,
             data_functions: &data_functions,
+            private_environments: &private_environments,
             context: 0,
             stack: vec![name.to_owned()],
             allow_field_watch: false,
@@ -425,6 +428,7 @@ struct Engine<'a> {
     disrupts_observers: std::cell::Cell<bool>,
     contexts: &'a RefCell<BTreeMap<(u32, Site), u32>>,
     data_functions: &'a BTreeSet<String>,
+    private_environments: &'a BTreeSet<&'a str>,
     context: u32,
     stack: Vec<String>,
     allow_field_watch: bool,
@@ -437,7 +441,9 @@ impl Engine<'_> {
         at
     }
     fn private_environment(&self, ty: &str) -> bool {
-        self.checked.memo_private_environment(ty)
+        #[cfg(feature = "host")]
+        memo::read(|| Read::PrivateEnvironment(ty.into()));
+        self.private_environments.contains(ty)
     }
     fn immutable_type(&self, ty: &str) -> bool {
         self.checked.memo_schema(ty).is_some_and(|schema| {

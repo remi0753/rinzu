@@ -179,6 +179,26 @@ fn alternatives(
     }
     alternatives
 }
+/// Substitute conditions that carry no Error tags. Sort and deduplicate in
+/// the same order as the corresponding empty-prefix Error words.
+pub(super) fn guards(
+    conditions: &language::Guards,
+    name: &str,
+    arguments: &[Value],
+    bound: usize,
+) -> Vec<language::Guards> {
+    if conditions.is_empty() {
+        return vec![language::Guards::new()];
+    }
+    let mut guards: Vec<_> = alternatives(conditions, name, arguments, bound)
+        .into_iter()
+        .map(|(guards, _)| guards)
+        .collect();
+    guards.sort_unstable();
+    guards.dedup();
+    guards
+}
+
 pub(super) fn language(
     errors: &Language,
     name: &str,
@@ -187,6 +207,15 @@ pub(super) fn language(
 ) -> Language {
     let mut result = Language::new();
     for word in errors {
+        if word.guards.keys().all(|input| input.owner != name)
+            && word.prefix.iter().chain(&word.tail).all(|tag| match tag {
+                Tag::Parameter(input) | Tag::FutureElement(input, _) => input.owner != name,
+                _ => true,
+            })
+        {
+            result.insert(word.clone());
+            continue;
+        }
         for (guards, selected) in alternatives(&word.guards, name, arguments, bound) {
             let mut prefixes = vec![(Vec::new(), guards)];
             for tag in &word.prefix {
@@ -251,7 +280,11 @@ pub(super) fn language(
             }
         }
     }
-    language::normalize(result)
+    if result.iter().nth(1).is_some() {
+        language::normalize(result)
+    } else {
+        result
+    }
 }
 pub(super) fn value(input: &Value, name: &str, arguments: &[Value], bound: usize) -> Value {
     match input {

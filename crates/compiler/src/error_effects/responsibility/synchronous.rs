@@ -73,6 +73,7 @@ impl Engine<'_> {
             disrupts_observers: std::cell::Cell::new(false),
             contexts: self.contexts,
             data_functions: self.data_functions,
+            private_environments: self.private_environments,
             context,
             stack,
             allow_field_watch: self.allow_field_watch,

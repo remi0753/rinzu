@@ -30,6 +30,8 @@ The analyzer can also accept explicitly supplied resource, native-log, trace, an
 
 Set `RINZU_ERROR_TRACE=1` before execution to collect Error traces. Set `RINZU_COMPILE_TIMINGS=1` to print compilation phase timings to stderr. Trace collection changes diagnostic information, not which Errors are catchable.
 
+The `frontend.responsibility.function` timing records report each evaluation of a Future observation contract. The `detail` field names the function. Add elapsed times for repeated evaluations to compare total work by function. Analysis of a synchronous call with the caller’s state is included in the caller’s time.
+
 ## Resource reports
 
 ```sh
