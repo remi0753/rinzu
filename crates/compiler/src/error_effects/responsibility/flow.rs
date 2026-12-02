@@ -826,6 +826,9 @@ fn path_hash(path: &Path) -> u64 {
     hash.finish()
 }
 pub(super) fn unique(paths: Vec<Path>) -> Vec<Path> {
+    if paths.len() < 2 {
+        return paths;
+    }
     // Tiny sets are cheaper to compare directly than to hash deep Future
     // outcomes. The threshold chooses an algorithm, never drops a path.
     if paths.len() < 32 {

@@ -263,32 +263,33 @@ impl State {
     pub fn age_receiver_token(&mut self, current: &Token, old: &Token) {
         self.age_receivers(&BTreeMap::from([(current.clone(), old.clone())]));
     }
-    pub fn receiver_population(&self) -> BTreeSet<Token> {
-        self.pending
-            .keys()
-            .cloned()
-            .chain(
-                self.receivers
-                    .values()
-                    .flat_map(|receiver| receiver.producers.keys().cloned()),
-            )
-            .collect()
+    fn receiver_producers(&self) -> impl Iterator<Item = &Token> {
+        self.pending.keys().chain(
+            self.receivers
+                .values()
+                .flat_map(|receiver| receiver.producers.keys()),
+        )
     }
+
+    pub fn receiver_population(&self) -> BTreeSet<Token> {
+        self.receiver_producers().cloned().collect()
+    }
+
     pub fn task_population(&self) -> BTreeSet<Token> {
-        self.receiver_population()
-            .into_iter()
+        self.receiver_producers()
             .chain(
                 self.receivers
                     .iter()
                     .filter(|(_, receiver)| receiver.active)
-                    .map(|(owner, _)| owner.clone()),
+                    .map(|(owner, _)| owner),
             )
             .chain(
                 self.receivers
                     .values()
-                    .flat_map(|receiver| receiver.parents.iter().cloned()),
+                    .flat_map(|receiver| receiver.parents.iter()),
             )
-            .chain(self.mutations.keys().cloned())
+            .chain(self.mutations.keys())
+            .cloned()
             .collect()
     }
     pub fn age_receivers(&mut self, renames: &BTreeMap<Token, Token>) {

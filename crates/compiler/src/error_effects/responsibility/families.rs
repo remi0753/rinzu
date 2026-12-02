@@ -307,9 +307,9 @@ impl Tracked {
                     fields: other,
                 },
             ) if *ty == rhs && fields.keys().eq(other.keys()) => {
-                for (name, value) in fields {
+                for (value, right) in fields.values_mut().zip(other.into_values()) {
                     value.join_families(
-                        other[name].clone(),
+                        right,
                         left_pending,
                         right_pending,
                         left_population,

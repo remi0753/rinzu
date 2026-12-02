@@ -11,7 +11,11 @@ impl State {
     pub fn join_objects(&mut self, other: &Self) {
         self.mutable_inputs |= other.mutable_inputs;
         self.unknown_async_mutation |= other.unknown_async_mutation;
-        self.async_mutable.extend(other.async_mutable.clone());
+        self.async_mutable
+            .extend(other.async_mutable.iter().cloned());
+        if self.objects == other.objects {
+            return;
+        }
         let left_population = self.task_population();
         let right_population = other.task_population();
         let left_pending = self.pending.keys().cloned().collect();

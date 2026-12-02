@@ -30,6 +30,12 @@ impl Slots {
     }
 }
 
+#[derive(Default)]
+struct StoreTarget {
+    input: Option<Parameter>,
+    object: Option<Token>,
+}
+
 impl Engine<'_> {
     #[allow(clippy::too_many_arguments)]
     fn transfer_receivers(
@@ -458,6 +464,9 @@ impl Engine<'_> {
         state: State,
         asynchronous: bool,
     ) -> Vec<Evaluation> {
+        let at = self.at(expression.range);
+        let offset = u32::from(asynchronous);
+        let recursive = name == self.current;
         let mut state = state;
         // A summarized call can retain an argument through another task or
         // opaque storage even when it offers no guaranteed observation.
@@ -484,7 +493,7 @@ impl Engine<'_> {
                 self.havoc_objects(&mut state, pending);
             }
         }
-        if name == self.current {
+        if recursive {
             self.recursive_calls.set(true);
             if !self.structurally_smaller(values) {
                 self.non_decreasing.set(true);
@@ -497,7 +506,6 @@ impl Engine<'_> {
         let mut covers_common: Option<BTreeSet<Token>> = None;
         let mut observed_common: Option<BTreeSet<Token>> = None;
         if contract.exits.is_empty() {
-            let recursive = name == self.current;
             let held = if recursive {
                 values
                     .iter()
@@ -518,7 +526,7 @@ impl Engine<'_> {
                 }];
             }
             let mut state = state;
-            let token = state.fresh(self.at(expression.range), 0);
+            let token = state.fresh(at, 0);
             return vec![Evaluation::pure(
                 state,
                 Tracked::Future {
@@ -530,6 +538,9 @@ impl Engine<'_> {
         }
         let initial = state;
         let effects: Vec<_> = values.iter().map(Tracked::effect).collect();
+        // Store destinations are always resolved in the same incoming state.
+        // Each exit still instantiates its own values, tokens, and completion.
+        let mut store_targets = BTreeMap::new();
         for exit in &contract.exits {
             for guards in substitution::guards(&exit.guards, name, &effects, self.bound) {
                 let Some(mut state) = initial.condition(&guards) else {
@@ -555,11 +566,17 @@ impl Engine<'_> {
                         None
                     };
                     let value = self.resolve_parameter(input, values, Value::Plain, true, &state);
-                    if !field {
-                        cover_tokens.extend(self.completion_tokens(&value));
-                    }
-                    if exit.direct_observed.contains(input) {
-                        direct_tokens.extend(self.completion_tokens(&value));
+                    let direct = exit.direct_observed.contains(input);
+                    if asynchronous && (!field || direct) {
+                        let completions = self.completion_tokens(&value);
+                        if direct {
+                            if !field {
+                                cover_tokens.extend(completions.iter().cloned());
+                            }
+                            direct_tokens.extend(completions);
+                        } else {
+                            cover_tokens.extend(completions);
+                        }
                     }
                     // A projection can select one of several tasks. Only an
                     // identity present in every alternative is discharged.
@@ -573,43 +590,39 @@ impl Engine<'_> {
                             field_candidates
                                 .entry(token.clone())
                                 .or_default()
-                                .extend(objects.clone());
-                        } else {
+                                .extend(objects.iter().cloned());
+                        } else if asynchronous {
                             stable_tokens.insert(token.clone());
                         }
-                        observed_tokens.insert(token.clone());
-                        if asynchronous || !exit.direct_observed.contains(input) {
+                        if asynchronous {
+                            observed_tokens.insert(token.clone());
+                        }
+                        if asynchronous || !direct {
                             state.provisional_observe(&token);
                         } else {
                             state.observe(&token);
                         }
                     }
                 }
-                if let Some(common) = &mut stable_common {
-                    common.retain(|token| stable_tokens.contains(token));
-                } else {
-                    stable_common = Some(stable_tokens);
-                }
-                if let Some(common) = &mut observed_common {
-                    common.retain(|token| observed_tokens.contains(token));
-                } else {
-                    observed_common = Some(observed_tokens);
-                }
-                if let Some(common) = &mut direct_common {
-                    common.retain(|token| direct_tokens.contains(token));
-                } else {
-                    direct_common = Some(direct_tokens);
-                }
-                if let Some(common) = &mut covers_common {
-                    common.retain(|token| cover_tokens.contains(token));
-                } else {
-                    covers_common = Some(cover_tokens);
+                if asynchronous {
+                    for (common, tokens) in [
+                        (&mut stable_common, stable_tokens),
+                        (&mut observed_common, observed_tokens),
+                        (&mut direct_common, direct_tokens),
+                        (&mut covers_common, cover_tokens),
+                    ] {
+                        if let Some(common) = common {
+                            common.retain(|token| tokens.contains(token));
+                        } else {
+                            *common = Some(tokens);
+                        }
+                    }
                 }
                 for requirement in &exit.requirements {
                     let requirement = Requirement {
                         kind: requirement.kind,
                         origin: requirement.origin,
-                        exit: self.at(expression.range),
+                        exit: at,
                         errors: substitution::language(
                             &requirement.errors,
                             name,
@@ -630,15 +643,7 @@ impl Engine<'_> {
                     ..Slots::default()
                 };
                 self.transfer_receivers(
-                    exit,
-                    name,
-                    values,
-                    &effects,
-                    &initial,
-                    &mut state,
-                    self.at(expression.range),
-                    u32::from(asynchronous),
-                    &mut slots,
+                    exit, name, values, &effects, &initial, &mut state, at, offset, &mut slots,
                 );
                 let mut saved_tokens = BTreeSet::new();
                 for (token, obligation) in &exit.saved {
@@ -650,8 +655,8 @@ impl Engine<'_> {
                             name,
                             values,
                             &mut state,
-                            self.at(expression.range),
-                            u32::from(asynchronous),
+                            at,
+                            offset,
                             &mut slots,
                         ) {
                             saved_tokens.insert(token.clone());
@@ -660,7 +665,7 @@ impl Engine<'_> {
                                 .entry(token)
                                 .and_modify(|previous| previous.errors.extend(errors.clone()))
                                 .or_insert(Obligation {
-                                    origin: self.at(expression.range),
+                                    origin: at,
                                     errors: errors.clone(),
                                 });
                         }
@@ -690,60 +695,35 @@ impl Engine<'_> {
                 }
                 for (field, value) in &exit.stores {
                     let value = self.instantiate(
-                        value,
-                        name,
-                        values,
-                        &effects,
-                        &mut state,
-                        self.at(expression.range),
-                        u32::from(asynchronous),
-                        &mut slots,
+                        value, name, values, &effects, &mut state, at, offset, &mut slots,
                     );
-                    let mut base = field.clone();
-                    if let Some(last) = Arc::make_mut(&mut base.path).pop()
-                        && let Tracked::Input { mut parameter, .. } =
-                            self.resolve_parameter(&base, values, Value::Plain, false, &initial)
-                    {
-                        Arc::make_mut(&mut parameter.path).push(last);
-                        let entry = state.async_stores.entry(parameter).or_default();
-                        entry.extend(saved_tokens.clone());
+                    let target = store_targets
+                        .entry((field.index, field.path.as_slice()))
+                        .or_insert_with(|| self.resolve_store_target(field, values, &initial));
+                    if let Some(parameter) = &target.input {
+                        let entry = state.async_stores.entry(parameter.clone()).or_default();
+                        entry.extend(saved_tokens.iter().cloned());
                         entry.extend(value.tokens());
                     }
-                    if let Some(completion) = &mut completion {
-                        let mut base = field.clone();
-                        if let Some(Access::Field(_, name)) = Arc::make_mut(&mut base.path).pop()
-                            && let Some(identity) = self.mutation_identity(&self.resolve_parameter(
-                                &base,
-                                values,
-                                Value::Plain,
-                                false,
-                                &initial,
-                            ))
-                            && let Some(object) = completion.objects.get_mut(&identity)
-                        {
-                            object.fields.insert(name.as_ref().to_owned(), value);
-                        }
+                    if let Some(completion) = &mut completion
+                        && let Some(identity) = &target.object
+                        && let Some(Access::Field(_, name)) = field.path.last()
+                        && let Some(object) = completion.objects.get_mut(identity)
+                    {
+                        object.fields.insert(name.as_ref().to_owned(), value);
                     }
                 }
                 for (field, tokens) in &exit.async_stores {
                     let tokens = self.instantiate_tokens(
-                        tokens,
-                        name,
-                        values,
-                        &mut state,
-                        self.at(expression.range),
-                        u32::from(asynchronous),
-                        &mut slots,
+                        tokens, name, values, &mut state, at, offset, &mut slots,
                     );
-                    let mut base = field.clone();
-                    if let Some(last) = Arc::make_mut(&mut base.path).pop()
-                        && let Tracked::Input { mut parameter, .. } =
-                            self.resolve_parameter(&base, values, Value::Plain, false, &initial)
-                    {
-                        Arc::make_mut(&mut parameter.path).push(last);
+                    let target = store_targets
+                        .entry((field.index, field.path.as_slice()))
+                        .or_insert_with(|| self.resolve_store_target(field, values, &initial));
+                    if let Some(parameter) = &target.input {
                         state
                             .async_stores
-                            .entry(parameter)
+                            .entry(parameter.clone())
                             .or_default()
                             .extend(tokens);
                     }
@@ -771,17 +751,10 @@ impl Engine<'_> {
                 match &exit.result {
                     Ok(value) => {
                         let value = self.instantiate(
-                            value,
-                            name,
-                            values,
-                            &effects,
-                            &mut state,
-                            self.at(expression.range),
-                            u32::from(asynchronous),
-                            &mut slots,
+                            value, name, values, &effects, &mut state, at, offset, &mut slots,
                         );
                         if asynchronous {
-                            let token = state.fresh(self.at(expression.range), 0);
+                            let token = state.fresh(at, 0);
                             result.push(Evaluation::pure(
                                 state,
                                 Tracked::Future {
@@ -797,7 +770,7 @@ impl Engine<'_> {
                     Err(Stop::Diverges | Stop::Panic) => {
                         let panic = matches!(exit.result, Err(Stop::Panic));
                         if asynchronous {
-                            let token = state.fresh(self.at(expression.range), 0);
+                            let token = state.fresh(at, 0);
                             result.push(Evaluation::pure(
                                 state,
                                 Tracked::Future {
@@ -828,11 +801,11 @@ impl Engine<'_> {
                                 continue;
                             };
                             if asynchronous {
-                                let token = state.fresh(self.at(expression.range), 0);
+                                let token = state.fresh(at, 0);
                                 state.pending.insert(
                                     token.clone(),
                                     Obligation {
-                                        origin: self.at(expression.range),
+                                        origin: at,
                                         errors: Language::from([word.clone()]),
                                     },
                                 );
@@ -864,7 +837,7 @@ impl Engine<'_> {
                             for token in observed {
                                 state.observe(&token);
                             }
-                            let token = state.fresh(self.at(expression.range), 0);
+                            let token = state.fresh(at, 0);
                             result.push(Evaluation::pure(
                                 state,
                                 Tracked::Future {
@@ -905,6 +878,7 @@ impl Engine<'_> {
             let direct = direct_common.unwrap_or_default();
             let covers = covers_common.unwrap_or_default();
             field_candidates.retain(|token, _| observed.contains(token));
+            let receiver_observed = observed.union(&direct).cloned().collect();
             for outcome in &mut outcomes {
                 if let Ok(Tracked::Future { token, .. }) = &outcome.result {
                     for (owner, receiver) in &mut outcome.state.receivers {
@@ -912,7 +886,6 @@ impl Engine<'_> {
                             receiver.parents.insert(token.clone());
                         }
                     }
-                    let receiver_observed = observed.union(&direct).cloned().collect();
                     outcome.state.add_receiver(
                         &initial,
                         token.clone(),
@@ -936,7 +909,7 @@ impl Engine<'_> {
                         token.clone(),
                         &field_candidates,
                         &definitive,
-                        self.at(expression.range),
+                        at,
                     );
                 }
             }
@@ -945,6 +918,32 @@ impl Engine<'_> {
             result
         }
     }
+    fn resolve_store_target(
+        &self,
+        field: &Parameter,
+        values: &[Tracked],
+        initial: &State,
+    ) -> StoreTarget {
+        let Some((last, prefix)) = field.path.split_last() else {
+            return StoreTarget::default();
+        };
+        let base = self.resolve_projection(
+            prefix,
+            values.get(field.index).map(Cow::Borrowed),
+            || Value::Plain,
+            false,
+            initial,
+        );
+        let object = self.mutation_identity(&base);
+        let input = if let Tracked::Input { mut parameter, .. } = base {
+            Arc::make_mut(&mut parameter.path).push(last.clone());
+            Some(parameter)
+        } else {
+            None
+        };
+        StoreTarget { input, object }
+    }
+
     fn defer_outcomes(
         &self,
         expression: &Expression,
