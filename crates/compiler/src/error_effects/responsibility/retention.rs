@@ -120,14 +120,14 @@ impl Engine<'_> {
                 // an unbounded chain of summary projections. At that point
                 // only the sealed schema can prove the retained data safe.
                 let mut seen = BTreeSet::new();
-                for projection in path {
+                for projection in path.iter() {
                     let ty = match projection {
                         Projection::Field(ty, _) | Projection::Variant(ty, _, _) => ty,
                         _ => continue,
                     };
                     if !seen.insert(ty) {
                         restriction.forbidden |= self.retained_type(
-                            &Type::Named(ty.clone()),
+                            &Type::Named(ty.as_ref().to_owned()),
                             restriction.boundary,
                             &mut BTreeSet::new(),
                         );

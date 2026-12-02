@@ -51,7 +51,7 @@ impl Engine<'_> {
                     };
                     effect
                         .project(
-                            Projection::Field(ty.clone(), "environment".into()),
+                            Projection::Field(ty.as_str().into(), "environment".into()),
                             Value::Bottom,
                         )
                         .selection_guards(&format!("V{index}"))

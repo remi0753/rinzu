@@ -303,8 +303,8 @@ impl Engine<'_> {
                                                     binding.clone(),
                                                     candidate.project(
                                                         Access::Variant(
-                                                            ty.to_string(),
-                                                            variant.clone(),
+                                                            ty.to_string().into(),
+                                                            variant.as_str().into(),
                                                             index,
                                                         ),
                                                         self.typed(&field),

@@ -228,7 +228,7 @@ impl<'a> Analyzer<'a> {
                 Value::Error(BTreeSet::from([Tag::Parameter(Input {
                     owner: function.declaration.name.clone(),
                     index,
-                    path: Vec::new(),
+                    path: Default::default(),
                 })]))
             } else if tag(self.checked, ty).is_some() {
                 self.typed(ty)
@@ -236,7 +236,7 @@ impl<'a> Analyzer<'a> {
                 Value::Parameter {
                     owner: function.declaration.name.clone(),
                     index,
-                    path: Vec::new(),
+                    path: Default::default(),
                     fallback: Box::new(self.typed(ty)),
                 }
             };
@@ -540,9 +540,10 @@ impl<'a> Analyzer<'a> {
                 let Type::List(element) = ty else {
                     unreachable!("checked List")
                 };
-                let value = source
-                    .value
-                    .project(Projection::AllElements(ty.to_string()), self.typed(element));
+                let value = source.value.project(
+                    Projection::AllElements(ty.to_string().into()),
+                    self.typed(element),
+                );
                 let mut loop_env = env.clone();
                 let mut body_flow = Flow::default();
                 loop {
@@ -629,8 +630,9 @@ impl<'a> Analyzer<'a> {
                                 Projection::Variant(
                                     value_type
                                         .as_ref()
-                                        .map_or_else(String::new, ToString::to_string),
-                                    variant.clone(),
+                                        .map_or_else(String::new, ToString::to_string)
+                                        .into(),
+                                    variant.as_str().into(),
                                     index,
                                 ),
                                 fallback,

@@ -21,7 +21,8 @@ use families::FutureMembers;
 use observation_diagnostics::{Replay, Trace};
 use std::cell::RefCell;
 use value::{
-    Access, FutureCase, FutureResult, Key, Parameter, Site, Token, Tracked, choice, range, site,
+    Access, AccessPath, FutureCase, FutureResult, Key, Parameter, Site, Token, Tracked, choice,
+    range, site,
 };
 
 #[derive(
@@ -56,9 +57,9 @@ struct State {
     groups: Vec<Group>,
     caught: BTreeMap<Site, Language>,
     resolved: BTreeMap<Token, BTreeSet<usize>>,
-    iterated: BTreeSet<(Site, Vec<Access>)>,
+    iterated: BTreeSet<(Site, AccessPath)>,
     /// Variant facts for one representative element, never a whole population.
-    iteration_variants: BTreeMap<(Site, Vec<Access>), BTreeSet<String>>,
+    iteration_variants: BTreeMap<(Site, AccessPath), BTreeSet<String>>,
     map_appends: BTreeSet<Site>,
     objects: shared_map::SharedMap<Token, objects::Object>,
     async_mutable: BTreeSet<Token>,
@@ -501,12 +502,12 @@ impl Engine<'_> {
                     parameter: Parameter {
                         owner: name.clone(),
                         index,
-                        path: Vec::new(),
+                        path: Default::default(),
                     },
                     effect: Value::Parameter {
                         owner: name.clone(),
                         index,
-                        path: Vec::new(),
+                        path: Default::default(),
                         fallback: Box::new(self.typed(ty)),
                     },
                     future: matches!(ty, Type::Future(_)),

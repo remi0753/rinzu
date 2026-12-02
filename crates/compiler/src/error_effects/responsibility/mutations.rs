@@ -112,7 +112,7 @@ impl State {
         // child. Otherwise the parent still needs its own completion record.
         self.stores.keys().all(|field| {
             let mut base = field.clone();
-            base.path.pop();
+            Arc::make_mut(&mut base.path).pop();
             self.mutations
                 .values()
                 .any(|mutation| mutation.objects.contains(&Token::Input(base.clone())))
@@ -301,9 +301,10 @@ impl State {
                 if let Token::Input(base) = identity {
                     for (name, value) in &object.fields {
                         let mut field = base.clone();
-                        field
-                            .path
-                            .push(Access::Field(object.ty.clone(), name.clone()));
+                        Arc::make_mut(&mut field.path).push(Access::Field(
+                            object.ty.as_str().into(),
+                            name.as_str().into(),
+                        ));
                         self.stores.insert(field, value.clone());
                     }
                 }
@@ -452,7 +453,7 @@ impl Engine<'_> {
         for exit in &contract.exits {
             for field in exit.stores.keys() {
                 let mut base = field.clone();
-                base.path.pop()?;
+                Arc::make_mut(&mut base.path).pop()?;
                 if !self.stable_projection(&base) {
                     return None;
                 }
@@ -523,9 +524,10 @@ impl Engine<'_> {
                     *value = Tracked::unknown(self.typed(ty), value.tokens());
                     if let Token::Input(base) = identity {
                         let mut field = base.clone();
-                        field
-                            .path
-                            .push(Access::Field(object.ty.clone(), name.clone()));
+                        Arc::make_mut(&mut field.path).push(Access::Field(
+                            object.ty.as_str().into(),
+                            name.as_str().into(),
+                        ));
                         state.stores.insert(field, value.clone());
                         state.mutable_inputs = true;
                     }

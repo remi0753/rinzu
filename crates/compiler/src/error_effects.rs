@@ -18,9 +18,10 @@ use crate::function_cache::{self as memo, Facts, Memo, Memos, Read, SharedSummar
 use crate::{CheckedModule, Diagnostic, DiagnosticCode, SourceRange, Type};
 use language::{Input, Language, Match, Pattern, Tag};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::Arc;
 #[cfg(feature = "host")]
 use std::sync::atomic::{AtomicBool, Ordering};
-use value::{Projection, Value};
+use value::{Projection, ProjectionPath, Value};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Summary {

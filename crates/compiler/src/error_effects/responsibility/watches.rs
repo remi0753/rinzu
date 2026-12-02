@@ -283,12 +283,12 @@ impl Engine<'_> {
     ) -> Option<BTreeSet<Token>> {
         let mut value = values.get(input.index)?.clone();
         let mut objects = BTreeSet::new();
-        for access in &input.path {
+        for access in input.path.iter() {
             if let Access::Field(owner, name) = access {
                 if !self.stable_projection(&Parameter {
                     owner: input.owner.clone(),
                     index: input.index,
-                    path: vec![access.clone()],
+                    path: vec![access.clone()].into(),
                 }) {
                     let Tracked::Reference { identity, .. } = &value else {
                         return None;
@@ -303,7 +303,7 @@ impl Engine<'_> {
                     .memo_schema(owner)?
                     .fields
                     .iter()
-                    .find(|(field, _)| field == name)?
+                    .find(|(field, _)| field == name.as_ref())?
                     .1
                     .clone();
                 value = self.read_field(state, &value, owner, name, &ty);

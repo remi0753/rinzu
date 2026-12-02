@@ -18,7 +18,7 @@ pub(super) use sequence::{Count, Part, PartKind, Reception, Sequence, VISIBLE_ER
 pub(crate) struct Input {
     pub owner: String,
     pub index: usize,
-    pub path: Vec<super::Projection>,
+    pub path: super::ProjectionPath,
 }
 #[derive(
     Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
@@ -303,7 +303,7 @@ pub(super) fn independent_elements(errors: &Language) -> Language {
                     return None;
                 }
                 let mut input = input.clone();
-                for projection in &mut input.path {
+                for projection in Arc::make_mut(&mut input.path) {
                     if let super::Projection::Element(ty, _) | super::Projection::AllElements(ty) =
                         projection
                     {
@@ -502,7 +502,7 @@ pub(super) fn narrow_tag(word: &mut Word, index: usize, expected: &Tag) -> bool 
             Tag::Parameter(input) => Some(input.clone()),
             Tag::FutureElement(input, element) => {
                 let mut input = input.clone();
-                input.path.push(super::Projection::FailureElement(*element));
+                Arc::make_mut(&mut input.path).push(super::Projection::FailureElement(*element));
                 Some(input)
             }
             _ => None,
@@ -652,14 +652,14 @@ pub(super) fn future(input: Input, bound: usize) -> Language {
                 .collect();
             if element_input(&input) {
                 let mut capability = input.clone();
-                for projection in &mut capability.path {
+                for projection in Arc::make_mut(&mut capability.path) {
                     if let super::Projection::Element(ty, _) | super::Projection::AllElements(ty) =
                         projection
                     {
                         *projection = super::Projection::AnyFailure(ty.clone());
                     }
                 }
-                capability.path.push(super::Projection::FailureShape(
+                Arc::make_mut(&mut capability.path).push(super::Projection::FailureShape(
                     word.prefix.len(),
                     word.longer,
                 ));

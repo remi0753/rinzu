@@ -81,14 +81,14 @@ impl Engine<'_> {
             let source = Tracked::Iteration {
                 at,
                 base: Box::new(original.clone()),
-                path: Vec::new(),
+                path: AccessPath::default(),
                 effect: original.effect(),
             };
             if binding != "_" {
                 probe.env.insert(
                     binding.to_owned(),
                     source.project(
-                        Access::Each(ty.to_string()),
+                        Access::Each(ty.to_string().into()),
                         self.typed(element),
                         matches!(element.as_ref(), Type::Future(_)),
                     ),
@@ -135,7 +135,7 @@ impl Engine<'_> {
                     iteration.env.insert(
                         binding.to_owned(),
                         original.project(
-                            Access::Element(ty.to_string(), None, at),
+                            Access::Element(ty.to_string().into(), None, at),
                             self.typed(element),
                             matches!(element.as_ref(), Type::Future(_)),
                         ),
@@ -371,7 +371,7 @@ impl Engine<'_> {
             Tracked::Iteration {
                 at,
                 base: Box::new(original.clone()),
-                path: Vec::new(),
+                path: AccessPath::default(),
                 effect: original.effect(),
             },
         );
@@ -423,8 +423,8 @@ impl Engine<'_> {
         {
             return None;
         }
-        let mut observed: Option<BTreeSet<Vec<Access>>> = None;
-        let mut grouped: Vec<Option<BTreeSet<Vec<Access>>>> = vec![None; state.groups.len()];
+        let mut observed: Option<BTreeSet<AccessPath>> = None;
+        let mut grouped: Vec<Option<BTreeSet<AccessPath>>> = vec![None; state.groups.len()];
         let mut deltas = vec![Language::new(); state.groups.len()];
         let mut exit = state.clone();
         let mut observations = Vec::new();
@@ -586,13 +586,13 @@ impl Engine<'_> {
 fn projection_absent(
     at: Site,
     path: &[Access],
-    variants: &BTreeMap<(Site, Vec<Access>), BTreeSet<String>>,
+    variants: &BTreeMap<(Site, AccessPath), BTreeSet<String>>,
 ) -> bool {
     for (index, access) in path.iter().enumerate() {
         if let Access::Variant(_, variant, _) = access
             && variants
-                .get(&(at, path[..index].to_vec()))
-                .is_some_and(|known| !known.contains(variant))
+                .get(&(at, path[..index].to_vec().into()))
+                .is_some_and(|known| !known.contains(variant.as_ref()))
         {
             return true;
         }

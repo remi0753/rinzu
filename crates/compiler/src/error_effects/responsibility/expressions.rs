@@ -198,7 +198,7 @@ impl Engine<'_> {
                                 }
                                 let inner = self.type_at(at);
                                 let returned = value.project(
-                                    Access::Await(self.type_at(operand.range).to_string()),
+                                    Access::Await(self.type_at(operand.range).to_string().into()),
                                     self.typed(&inner),
                                     matches!(inner, Type::Future(_)),
                                 );

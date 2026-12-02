@@ -122,7 +122,7 @@ fn alternatives(
                 let mut base = input.clone();
                 let position = if let Some(Projection::FailureElement(index)) = base.path.last() {
                     let index = *index;
-                    base.path.pop();
+                    Arc::make_mut(&mut base.path).pop();
                     Some(index)
                 } else {
                     None

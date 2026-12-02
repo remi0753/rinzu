@@ -32,13 +32,17 @@ pub(super) enum Key {
     Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub(super) enum Access {
-    Field(String, String),
-    Element(String, Option<Key>, Site),
-    Each(String),
-    MapValues(String),
-    Variant(String, String, usize),
-    Await(String),
+    Field(Arc<str>, Arc<str>),
+    Element(Arc<str>, Option<Key>, Site),
+    Each(Arc<str>),
+    MapValues(Arc<str>),
+    Variant(Arc<str>, Arc<str>, usize),
+    Await(Arc<str>),
 }
+
+// Clone a path with its analysis state and copy the vector on extension.
+pub(super) type AccessPath = Arc<Vec<Access>>;
+
 impl Access {
     fn effect(&self) -> Projection {
         match self {
@@ -57,7 +61,7 @@ impl Access {
 pub(super) struct Parameter {
     pub owner: String,
     pub index: usize,
-    pub path: Vec<Access>,
+    pub path: AccessPath,
 }
 #[derive(
     Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
@@ -70,7 +74,7 @@ pub(super) enum Token {
     Family(Box<Token>),
     All(Box<Token>),
     Population(Box<Token>),
-    Iteration(Site, Vec<Access>),
+    Iteration(Site, AccessPath),
 }
 impl Token {
     pub fn observable(&self) -> bool {
@@ -293,7 +297,7 @@ pub(super) enum Tracked {
     Iteration {
         at: Site,
         base: Box<Tracked>,
-        path: Vec<Access>,
+        path: AccessPath,
         effect: Value,
     },
     Length {
@@ -615,7 +619,7 @@ impl Tracked {
                 _,
             ) => {
                 let mut path = path.clone();
-                path.push(access.clone());
+                Arc::make_mut(&mut path).push(access.clone());
                 Self::Iteration {
                     at: *at,
                     base: base.clone(),
@@ -624,11 +628,11 @@ impl Tracked {
                 }
             }
             (Self::Record { fields, .. }, Access::Field(_, name)) => fields
-                .get(name)
+                .get(name.as_ref())
                 .cloned()
                 .unwrap_or_else(|| Self::unknown(fallback, self.tokens())),
             (Self::Variant { name, fields, .. }, Access::Variant(_, expected, index))
-                if name == expected =>
+                if name == expected.as_ref() =>
             {
                 fields
                     .get(*index)
@@ -674,7 +678,7 @@ impl Tracked {
                     return Self::unknown(fallback, self.tokens());
                 }
                 let mut parameter = parameter.clone();
-                parameter.path.push(access.clone());
+                Arc::make_mut(&mut parameter.path).push(access.clone());
                 Self::Input {
                     parameter,
                     effect: effect.project(access.effect(), fallback),

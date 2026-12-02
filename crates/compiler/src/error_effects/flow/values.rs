@@ -83,7 +83,10 @@ impl Analyzer<'_> {
                 .and_then(|schema| schema.fields.iter().find(|(name, _)| name == field))
                 .map(|(_, ty)| ty.clone());
             value = value.project(
-                Projection::Field(owner.clone().unwrap_or_default(), field.clone()),
+                Projection::Field(
+                    owner.as_deref().unwrap_or_default().into(),
+                    field.as_str().into(),
+                ),
                 next.as_ref()
                     .map_or_else(|| fallback.clone(), |ty| self.typed(ty)),
             );
@@ -296,7 +299,7 @@ impl Analyzer<'_> {
                 let at = expression.range;
                 option(first.project(
                     Projection::Element(
-                        collection_type,
+                        collection_type.into(),
                         (at.file_id.0, at.start_byte, at.end_byte, at.instance, 0),
                     ),
                     fallback,
@@ -309,7 +312,8 @@ impl Analyzer<'_> {
                     Some(Type::Map(_, value)) => self.typed(value),
                     _ => Value::Plain,
                 };
-                let mut element = first.project(Projection::AllElements(collection_type), fallback);
+                let mut element =
+                    first.project(Projection::AllElements(collection_type.into()), fallback);
                 element.join(added);
                 let collection = Value::Collection(Box::new(element));
                 if *operation == ListSet {
@@ -325,10 +329,12 @@ impl Analyzer<'_> {
                     return None;
                 };
                 let part = Type::List(element.clone());
-                let lists =
-                    first.project(Projection::AllElements(collection_type), self.typed(&part));
+                let lists = first.project(
+                    Projection::AllElements(collection_type.into()),
+                    self.typed(&part),
+                );
                 Value::Collection(Box::new(lists.project(
-                    Projection::AllElements(part.to_string()),
+                    Projection::AllElements(part.to_string().into()),
                     self.typed(element),
                 )))
             }
@@ -350,7 +356,7 @@ impl Analyzer<'_> {
                         (
                             "value".into(),
                             first.project(
-                                Projection::AllElements(collection_type),
+                                Projection::AllElements(collection_type.into()),
                                 self.typed(value),
                             ),
                         ),

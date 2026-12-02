@@ -6,16 +6,19 @@ use super::*;
     Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub(crate) enum Projection {
-    Field(String, String),
-    Element(String, (u32, u32, u32, u32, u32)),
-    AllElements(String),
-    AnyFailure(String),
-    MapValues(String),
+    Field(Arc<str>, Arc<str>),
+    Element(Arc<str>, (u32, u32, u32, u32, u32)),
+    AllElements(Arc<str>),
+    AnyFailure(Arc<str>),
+    MapValues(Arc<str>),
     FailureShape(usize, bool),
     FailureElement(usize),
-    Variant(String, String, usize),
-    Await(String),
+    Variant(Arc<str>, Arc<str>, usize),
+    Await(Arc<str>),
 }
+
+// These paths recur in guards and summaries as they cross call boundaries.
+pub(crate) type ProjectionPath = Arc<Vec<Projection>>;
 
 #[cfg(test)]
 mod tests {
@@ -25,7 +28,7 @@ mod tests {
         let input = Input {
             owner: "choose".into(),
             index: 0,
-            path: vec![],
+            path: ProjectionPath::default(),
         };
         let yes = language::Guards::from([(input.clone(), language::Guard::Bool(true))]);
         let no = language::Guards::from([(input, language::Guard::Bool(false))]);
@@ -48,7 +51,7 @@ mod tests {
         let input = Input {
             owner: "route".into(),
             index: 0,
-            path: vec![],
+            path: ProjectionPath::default(),
         };
         let guards = language::Guards::from([(input, language::Guard::Bool(true))]);
         let first = Value::Callable(BTreeSet::from(["first".into()]));
@@ -121,7 +124,7 @@ pub(super) enum Value {
     Parameter {
         owner: String,
         index: usize,
-        path: Vec<Projection>,
+        path: ProjectionPath,
         fallback: Box<Value>,
     },
     Aggregate {
@@ -206,7 +209,8 @@ impl Value {
                             projection.clone()
                         }
                     })
-                    .collect(),
+                    .collect::<Vec<_>>()
+                    .into(),
                 fallback: fallback.clone(),
             },
             Self::Union(values) => {
@@ -410,7 +414,7 @@ impl Value {
                     return fallback;
                 }
                 let mut path = path.clone();
-                path.push(projection);
+                Arc::make_mut(&mut path).push(projection);
                 Self::Parameter {
                     owner: owner.clone(),
                     index: *index,
@@ -420,7 +424,7 @@ impl Value {
             }
             Self::Aggregate { fields, .. } => {
                 if let Projection::Field(_, name) = projection {
-                    fields.get(&name).cloned().unwrap_or(fallback)
+                    fields.get(name.as_ref()).cloned().unwrap_or(fallback)
                 } else {
                     fallback
                 }
@@ -428,7 +432,7 @@ impl Value {
             Self::Variants { variants, .. } => {
                 if let Projection::Variant(_, name, index) = projection {
                     variants
-                        .get(&name)
+                        .get(name.as_ref())
                         .and_then(|fields| fields.get(index))
                         .cloned()
                         .unwrap_or(fallback)
@@ -562,9 +566,7 @@ impl Value {
                     Self::Bottom
                 },
             ),
-            Self::Parameter { .. } => {
-                (true, self.project(Projection::Await(ty.to_owned()), result))
-            }
+            Self::Parameter { .. } => (true, self.project(Projection::Await(ty.into()), result)),
             Self::Union(values) => {
                 let mut success = false;
                 let mut returned = Self::Bottom;

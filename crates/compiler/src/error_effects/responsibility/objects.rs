@@ -141,7 +141,7 @@ impl Engine<'_> {
                         || schema
                             .fields
                             .iter()
-                            .position(|(field, _)| field == name)
+                            .position(|(field, _)| field == name.as_ref())
                             .is_some_and(|index| schema.const_fields.contains(&(index as u32)))
                 })
         })
@@ -160,7 +160,10 @@ impl Engine<'_> {
                         self.checked
                             .memo_schema(owner)
                             .and_then(|schema| {
-                                schema.fields.iter().find(|(field, _)| field == name)
+                                schema
+                                    .fields
+                                    .iter()
+                                    .find(|(field, _)| field == name.as_ref())
                             })
                             .map(|(_, ty)| ty)
                     } else {
@@ -218,18 +221,18 @@ impl Engine<'_> {
                     .position(|(field, _)| field == name)
                     .is_some_and(|index| schema.const_fields.contains(&(index as u32)))
         }) || self.private_environment(owner);
-        if let Tracked::Input { parameter, .. } = value {
+        if !state.stores.is_empty()
+            && let Tracked::Input { parameter, .. } = value
+        {
             let mut field = parameter.clone();
-            field
-                .path
-                .push(Access::Field(owner.to_owned(), name.to_owned()));
+            Arc::make_mut(&mut field.path).push(Access::Field(owner.into(), name.into()));
             if let Some(value) = state.stores.get(&field) {
                 return value.clone();
             }
         }
         if immutable || matches!(value, Tracked::Input { .. }) && !state.mutable_inputs {
             value.project(
-                Access::Field(owner.to_owned(), name.to_owned()),
+                Access::Field(owner.into(), name.into()),
                 self.typed(ty),
                 matches!(ty, Type::Future(_)),
             )
@@ -277,12 +280,10 @@ impl Engine<'_> {
             }
             let owner = effect.nominal().unwrap_or_default().to_owned();
             let mut field = parameter.clone();
-            field
-                .path
-                .push(Access::Field(owner.clone(), name.to_owned()));
+            Arc::make_mut(&mut field.path).push(Access::Field(owner.as_str().into(), name.into()));
             for (other, stored) in &mut state.stores {
                 if other != &field
-                    && matches!(other.path.last(),Some(Access::Field(ty,field)) if ty==&owner&&field==name)
+                    && matches!(other.path.last(),Some(Access::Field(ty,field)) if ty.as_ref() == owner && field.as_ref() == name)
                 {
                     let ty = self
                         .checked

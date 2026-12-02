@@ -1,5 +1,7 @@
 use super::*;
 use expressions::Evaluation;
+use std::borrow::Cow;
+use std::cell::LazyCell;
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Slot {
     Future(u32),
@@ -15,17 +17,16 @@ impl Slots {
     fn entry(&mut self, slot: Slot) -> std::collections::btree_map::Entry<'_, Slot, Token> {
         self.values.entry(slot)
     }
-    fn arguments(&self, values: &[Tracked]) -> Vec<Tracked> {
-        values
-            .iter()
-            .map(|value| {
-                let mut value = value.clone();
-                for (current, old) in &self.aged_objects {
-                    value.rename_object(current, old);
-                }
-                value
-            })
-            .collect()
+    fn argument<'a>(&self, values: &'a [Tracked], index: usize) -> Option<Cow<'a, Tracked>> {
+        let value = values.get(index)?;
+        if self.aged_objects.is_empty() {
+            return Some(Cow::Borrowed(value));
+        }
+        let mut value = value.clone();
+        for (current, old) in &self.aged_objects {
+            value.rename_object(current, old);
+        }
+        Some(Cow::Owned(value))
     }
 }
 
@@ -264,6 +265,7 @@ impl Engine<'_> {
                         &target.join("."),
                     ));
                 } else {
+                    let mut caller_state = Some(state);
                     for name in targets {
                         let conditions = if indirect.is_some() {
                             function.effect().target_guards(&name)
@@ -271,7 +273,14 @@ impl Engine<'_> {
                             vec![BTreeMap::new()]
                         };
                         for guards in conditions {
-                            let Some(state) = state.condition(&guards) else {
+                            let branch = if indirect.is_some() {
+                                caller_state
+                                    .as_ref()
+                                    .and_then(|state| state.condition(&guards))
+                            } else {
+                                caller_state.take()
+                            };
+                            let Some(state) = branch else {
                                 continue;
                             };
                             if let Some(contract) = self.contracts.get(&name).filter(|_| {
@@ -398,7 +407,7 @@ impl Engine<'_> {
         let future = matches!(value.as_ref(), Type::Future(_));
         let elements = if from_entries {
             let entry = crate::records::identity(&crate::collections::entry_fields(&key, &value));
-            let field = |name: &str| Access::Field(entry.clone(), name.into());
+            let field = |name: &str| Access::Field(entry.as_str().into(), name.into());
             if let Tracked::List(entries) = first {
                 let mut keys = BTreeSet::new();
                 let known = entries
@@ -419,7 +428,7 @@ impl Engine<'_> {
             }
             first
                 .project(
-                    Access::Each(self.call_input_type(expression)),
+                    Access::Each(self.call_input_type(expression).into()),
                     Value::Opaque(entry.clone()),
                     false,
                 )
@@ -430,7 +439,7 @@ impl Engine<'_> {
                 return None;
             }
             first.project(
-                Access::Each(self.call_input_type(expression)),
+                Access::Each(self.call_input_type(expression).into()),
                 self.typed(&value),
                 future,
             )
@@ -691,18 +700,18 @@ impl Engine<'_> {
                         &mut slots,
                     );
                     let mut base = field.clone();
-                    if let Some(last) = base.path.pop()
+                    if let Some(last) = Arc::make_mut(&mut base.path).pop()
                         && let Tracked::Input { mut parameter, .. } =
                             self.resolve_parameter(&base, values, Value::Plain, false, &initial)
                     {
-                        parameter.path.push(last);
+                        Arc::make_mut(&mut parameter.path).push(last);
                         let entry = state.async_stores.entry(parameter).or_default();
                         entry.extend(saved_tokens.clone());
                         entry.extend(value.tokens());
                     }
                     if let Some(completion) = &mut completion {
                         let mut base = field.clone();
-                        if let Some(Access::Field(_, name)) = base.path.pop()
+                        if let Some(Access::Field(_, name)) = Arc::make_mut(&mut base.path).pop()
                             && let Some(identity) = self.mutation_identity(&self.resolve_parameter(
                                 &base,
                                 values,
@@ -712,7 +721,7 @@ impl Engine<'_> {
                             ))
                             && let Some(object) = completion.objects.get_mut(&identity)
                         {
-                            object.fields.insert(name, value);
+                            object.fields.insert(name.as_ref().to_owned(), value);
                         }
                     }
                 }
@@ -727,11 +736,11 @@ impl Engine<'_> {
                         &mut slots,
                     );
                     let mut base = field.clone();
-                    if let Some(last) = base.path.pop()
+                    if let Some(last) = Arc::make_mut(&mut base.path).pop()
                         && let Tracked::Input { mut parameter, .. } =
                             self.resolve_parameter(&base, values, Value::Plain, false, &initial)
                     {
-                        parameter.path.push(last);
+                        Arc::make_mut(&mut parameter.path).push(last);
                         state
                             .async_stores
                             .entry(parameter)
@@ -1105,7 +1114,7 @@ impl Engine<'_> {
             if parameter.owner!=self.current||parameter.index!=index||parameter.path.is_empty(){return false;}
             if !matches!(function.parameter_types.get(index),Some(Type::Named(name)) if effect.nominal()==Some(name.as_str())){return false;}
             parameter.path.iter().all(|access|match access {
-                Access::Field(owner,field)=>self.immutable_type(owner)||self.checked.memo_schema(owner).is_some_and(|schema|schema.fields.iter().position(|(name,_)|name==field).is_some_and(|index|schema.const_fields.contains(&(index as u32)))),
+                Access::Field(owner,field)=>self.immutable_type(owner)||self.checked.memo_schema(owner).is_some_and(|schema|schema.fields.iter().position(|(name,_)|name==field.as_ref()).is_some_and(|index|schema.const_fields.contains(&(index as u32)))),
                 Access::Variant(owner,_,_)=>self.checked.memo_schema(owner).is_some_and(|schema|schema.kind=="enum"),
                     Access::Await(_)|Access::Element(_,_,_)|Access::Each(_)|Access::MapValues(_)=>false,
             })
@@ -1261,24 +1270,45 @@ impl Engine<'_> {
         future: bool,
         state: &State,
     ) -> Tracked {
-        let mut value = values
-            .get(input.index)
-            .cloned()
-            .unwrap_or_else(|| Tracked::unknown(fallback.clone(), BTreeSet::new()));
-        for access in &input.path {
-            value = if let Access::Field(owner, name) = access {
+        self.resolve_projection(
+            &input.path,
+            values.get(input.index).map(Cow::Borrowed),
+            || fallback,
+            future,
+            state,
+        )
+    }
+
+    fn resolve_projection(
+        &self,
+        path: &[Access],
+        argument: Option<Cow<'_, Tracked>>,
+        fallback: impl FnOnce() -> Value,
+        future: bool,
+        state: &State,
+    ) -> Tracked {
+        let fallback = LazyCell::new(fallback);
+        let mut value = argument
+            .unwrap_or_else(|| Cow::Owned(Tracked::unknown((*fallback).clone(), BTreeSet::new())));
+        for access in path {
+            value = Cow::Owned(if let Access::Field(owner, name) = access {
                 let ty = self
                     .checked
                     .memo_schema(owner)
-                    .and_then(|schema| schema.fields.iter().find(|(field, _)| field == name))
-                    .map(|(_, ty)| ty.clone())
-                    .unwrap_or(Type::Never);
-                self.read_field(state, &value, owner, name, &ty)
+                    .and_then(|schema| {
+                        schema
+                            .fields
+                            .iter()
+                            .find(|(field, _)| field == name.as_ref())
+                    })
+                    .map(|(_, ty)| ty)
+                    .unwrap_or(&Type::Never);
+                self.read_field(state, &value, owner, name, ty)
             } else {
-                value.project(access.clone(), fallback.clone(), future)
-            };
+                value.project(access.clone(), (*fallback).clone(), future)
+            });
         }
-        value
+        value.into_owned()
     }
     #[allow(clippy::too_many_arguments)]
     fn instantiate(
@@ -1310,10 +1340,10 @@ impl Engine<'_> {
                 parameter,
                 effect,
                 future,
-            } if parameter.owner == name => self.resolve_parameter(
-                parameter,
-                &slots.arguments(values),
-                substitution::value(effect, name, effects, self.bound),
+            } if parameter.owner == name => self.resolve_projection(
+                &parameter.path,
+                slots.argument(values, parameter.index),
+                || substitution::value(effect, name, effects, self.bound),
                 *future,
                 state,
             ),
@@ -1731,10 +1761,10 @@ impl Engine<'_> {
             .iter()
             .flat_map(|token| match token {
                 Token::Input(input) if input.owner == name => {
-                    self.completion_tokens(&self.resolve_parameter(
-                        input,
-                        &slots.arguments(values),
-                        Value::Plain,
+                    self.completion_tokens(&self.resolve_projection(
+                        &input.path,
+                        slots.argument(values, input.index),
+                        || Value::Plain,
                         true,
                         state,
                     ))
@@ -1799,10 +1829,10 @@ impl Engine<'_> {
                     BTreeSet::new()
                 }
                 Token::Input(input) if input.owner == name => {
-                    self.observation_tokens(&self.resolve_parameter(
-                        input,
-                        &slots.arguments(values),
-                        Value::Plain,
+                    self.observation_tokens(&self.resolve_projection(
+                        &input.path,
+                        slots.argument(values, input.index),
+                        || Value::Plain,
                         true,
                         state,
                     ))
@@ -2202,7 +2232,7 @@ impl Engine<'_> {
                 }
                 let value = &fields[1].1;
                 let values = first.project(
-                    Access::Each(self.call_input_type(expression)),
+                    Access::Each(self.call_input_type(expression).into()),
                     self.typed(value),
                     matches!(value, Type::Future(_)),
                 );
@@ -2228,12 +2258,12 @@ impl Engine<'_> {
                 };
                 let part = Type::List(element.clone());
                 let parts = first.project(
-                    Access::Each(self.call_input_type(expression)),
+                    Access::Each(self.call_input_type(expression).into()),
                     self.typed(&part),
                     false,
                 );
                 let elements = parts.project(
-                    Access::Each(part.to_string()),
+                    Access::Each(part.to_string().into()),
                     self.typed(&element),
                     matches!(element.as_ref(), Type::Future(_)),
                 );
@@ -2289,12 +2319,13 @@ impl Engine<'_> {
                         at: *at,
                         base: base.clone(),
                         path: vec![
-                            Access::MapValues(input.clone()),
-                            Access::Each(input.clone()),
-                        ],
+                            Access::MapValues(input.as_str().into()),
+                            Access::Each(input.as_str().into()),
+                        ]
+                        .into(),
                         effect: first
                             .effect()
-                            .project(Projection::AllElements(input), self.typed(&field)),
+                            .project(Projection::AllElements(input.into()), self.typed(&field)),
                     })];
                 }
                 if operation == ListGet
@@ -2305,7 +2336,7 @@ impl Engine<'_> {
                     && matches!(first,Tracked::Iteration{at:owner,path,..} if owner==at&&path.is_empty())
                 {
                     return vec![some(first.project(
-                        Access::Each(self.call_input_type(expression)),
+                        Access::Each(self.call_input_type(expression).into()),
                         self.typed(&field),
                         matches!(field, Type::Future(_)),
                     ))];
@@ -2335,7 +2366,7 @@ impl Engine<'_> {
                 }
                 let value = first.project(
                     Access::Element(
-                        self.call_input_type(expression),
+                        self.call_input_type(expression).into(),
                         key,
                         self.at(expression.range),
                     ),
