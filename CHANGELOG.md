@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.0
+
+Rinzu 0.6.0 adds precompiled SDK distribution, scalar Native Wasm providers, and a browser playground. The source language remains `0.5`.
+
+### Upgrade from 0.5.0
+
+- Update exact `[toolchain]` pins to `0.6.0`, refresh existing `rinzu.lock` files with `rinzu lock`, and rebuild native SDK and AOT artifacts. Install each toolchain bundle as a complete directory so the executable can find its matching runtime archive. [Manifests and dependencies](docs/packages/manifest.md#sdk-version-requirements) · [Toolchain bundles](docs/tooling/distribution.md#export-the-toolchain)
+- AOT builds link through Clang by default. Set `RINZU_AOT_LINKER=direct` to select the system linker directly. [Installation and environment](docs/getting-started/installation.md#prepare-the-toolchain)
+
+### New and improved
+
+- **SDK distribution.** `rinzu build --public` can publish checked native SDKs as target-specific archives. `rinzu toolchain-bundle --precompile-sdk` can include precompiled standard and official SDKs. [SDK archives](docs/packages/manifest.md#publish-an-sdk-archive) · [Toolchain bundles](docs/tooling/distribution.md#export-the-toolchain)
+- **Native Wasm.** Use linked Core Wasm in SDK manifests or pass it directly with `--native-wasm`. Scalar native declarations work with JIT and AOT on both supported hosts. The playground accepts Wasm attachments. [Native interoperability](docs/language/native-interop.md#call-a-wasm-export)
+- **Browser playground.** Edit multiple Rinzu files in Monaco and run examples with a Wasm compiler and a browser Worker. The playground includes the language guide. [Playground guide](web/README.md)
+- **Runtime and CLI.** Precompiled AOT and async JIT runtimes reduce repeated native compilation. The toolchain reuses build fingerprints and optimizes byte and managed collection operations. `rinzu help <command>` shows command-specific options and examples. [CLI reference](docs/tooling/cli.md)
+
 ## 0.5.0
 
 Rinzu 0.5.0 adds file-based tests, speeds up repeated JIT and AOT builds, and tightens the rules for observing asynchronous Errors. The source language remains `0.5`.

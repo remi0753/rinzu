@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compare URL values/errors against the bytewise model in Source/AOT and GC stress."""
+
 import argparse
 import json
 import os
@@ -118,9 +119,7 @@ fn main(){try{
     __CASES__
     rinzu.stdio.writeLine("URL-DIFFERENTIAL:passed");
 }catch errors{panic("unexpected");}}
-""".replace(
-        "__CASES__", calls
-    )
+""".replace("__CASES__", calls)
     entry = work / "differential.rinzu"
     entry.write_text(program)
     rows = []

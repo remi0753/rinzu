@@ -357,7 +357,7 @@ fn instrument(root: &Path, original: &Path, sanitized: bool) -> PathBuf {
     if sanitized {
         compiler.args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]);
     }
-    platform::link_aot_runtime(&mut compiler, &original);
+    platform::link_aot_runtime(&mut compiler, original);
     platform::success(&platform::bounded_tool(compiler.arg("-o").arg(&binary)));
     for extension in ["source-packages", "resources"] {
         if original.with_extension(extension).exists() {

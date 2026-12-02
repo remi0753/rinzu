@@ -430,11 +430,11 @@ static int64_t rinzu_error_operation(RinzuContext *context, int64_t operation, s
         return 0;
       }
     } else if (operation == RINZU_DATA_ERROR_CLEANUP) {
-      if ((size_t)root.cleanup_count > SIZE_MAX / sizeof(rinzu_managed_slot_t))
+      size_t cleanup_bytes;
+      if (__builtin_mul_overflow((size_t)root.cleanup_count, sizeof(rinzu_managed_slot_t),
+                                 &cleanup_bytes))
         rinzu_failure_fatal();
-      rinzu_managed_slot_t *slots =
-          root.cleanup_count ? rinzu_failure_allocate((size_t)root.cleanup_count * sizeof(*slots))
-                             : NULL;
+      rinzu_managed_slot_t *slots = cleanup_bytes ? rinzu_failure_allocate(cleanup_bytes) : NULL;
       for (uint32_t i = 0; i < root.cleanup_count; i++) {
         slots[i] = (rinzu_managed_slot_t){
             rinzu_error_prefix(data, blob.bytes, blob.length,

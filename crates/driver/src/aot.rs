@@ -579,7 +579,7 @@ fn write_metadata_with_native_inputs(
         .map_err(|error| format!("write AOT metadata {}: {error}", path.display()))
 }
 
-#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+#[cfg(all(test, unix))]
 #[path = "../tests/support/source_platform.rs"]
 #[allow(dead_code)]
 pub(crate) mod test_platform;

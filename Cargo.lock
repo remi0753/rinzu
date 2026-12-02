@@ -576,7 +576,7 @@ dependencies = [
 
 [[package]]
 name = "rinzu-abi"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "cc",
  "serde",
@@ -584,7 +584,7 @@ dependencies = [
 
 [[package]]
 name = "rinzu-bindgen"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "rinzu-abi",
  "serde",
@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "rinzu-codegen"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "cranelift-codegen",
@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "rinzu-compiler"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "rinzu-abi",
  "rmp-serde",
@@ -629,14 +629,14 @@ dependencies = [
 
 [[package]]
 name = "rinzu-compiler-wasm"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "rinzu-compiler",
 ]
 
 [[package]]
 name = "rinzu-conformance"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -648,7 +648,7 @@ dependencies = [
 
 [[package]]
 name = "rinzu-driver"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "cc",
  "flate2",
@@ -671,7 +671,7 @@ dependencies = [
 
 [[package]]
 name = "rinzu-runtime"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "cc",
  "libc",
@@ -688,7 +688,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rinzu-trace"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -696,7 +696,7 @@ dependencies = [
 
 [[package]]
 name = "rinzu-xtask"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "rmp"

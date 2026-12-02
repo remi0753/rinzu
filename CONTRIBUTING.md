@@ -81,6 +81,6 @@ The `fuzz/` package contains trace-schema and source-formatter fuzz targets. Ins
 
 Run the opt-in JIT memory timing probe with `cargo test -p rinzu-codegen --lib readonly_allocation_cost_probe -- --ignored --nocapture`.
 
-`cargo xtask ci --artifacts artifacts/ci` runs extended conformance checks and stores local reports. These checks have platform-specific SDK and fixture requirements. GitHub Actions is not configured; run the relevant build, formatting, and test commands locally for each change.
+`cargo xtask ci --artifacts artifacts/ci` runs extended conformance checks and stores local reports. These checks have platform-specific SDK and fixture requirements. Run the relevant build, formatting, and test commands locally. The GitHub Actions workflow builds and checks the browser playground before publishing it. [Playground deployment](web/README.md#publish-on-github-pages)
 
 Build output, diagnostic captures, benchmark results, task notes, and progress records are not publication inputs. Keep them outside tracked source. The root ignore rules cover conventional local artifact directories.

@@ -8,7 +8,9 @@ rust-version.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-rinzu-compiler = { path = "../compiler", default-features = false, features = ["native-wasm"] }
+rinzu-compiler = { path = "../compiler", default-features = false, features = [
+  "native-wasm",
+] }
 
 [lints]
 workspace = true

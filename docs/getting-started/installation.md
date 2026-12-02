@@ -27,7 +27,7 @@ cargo build --release -p rinzu-driver --bin rinzu
 ./target/release/rinzu doctor
 ```
 
-Check the target and available execution modes printed by `doctor`. On x86_64 Linux, async JIT builds its accompanying ELF runtime with Clang. Build all workspace tools from source with `cargo build --locked --workspace`.
+Check the target and available execution modes printed by `doctor`. The source build precompiles the AOT and async JIT runtimes. Build all workspace tools from source with `cargo build --locked --workspace`.
 
 ## Make rinzu available
 
@@ -38,7 +38,7 @@ export PATH="$PWD/target/release:$PATH"
 rinzu --version
 ```
 
-The remaining pages use `rinzu` in commands. Toolchain version `0.5.0` supports source language version `0.5`. See the [migration notes](../../CHANGELOG.md#upgrade-from-040) when upgrading from toolchain `0.4.0`.
+The remaining pages use `rinzu` in commands. Toolchain version `0.6.0` supports source language version `0.5`. See the [migration notes](../../CHANGELOG.md#upgrade-from-050) when upgrading from toolchain `0.5.0`.
 
 ## Optional dependencies
 

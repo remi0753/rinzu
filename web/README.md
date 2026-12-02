@@ -4,12 +4,14 @@ Write and run Rinzu in a browser workspace with a Monaco editor, a file list,
 and a read-only output panel. Open **Docs** to read the language guide beside
 your code.
 
+[Open the hosted playground](https://remi0753.github.io/rinzu/).
+
 ## Execution in the browser
 
-Once the Wasm compiler loads, **Run** compiles and executes Rinzu entirely in
-a browser Worker and works offline. Rinzu source files, attached Wasm files,
-and program output stay in the browser tab. The server supplies static
-assets such as the page, compiler, and documentation.
+**Run** compiles and executes Rinzu in a browser Worker. The loaded Worker
+can run code offline. **Stop** replaces the Worker and reloads the compiler
+assets. **Docs** loads the documentation when you first open it. Rinzu source
+files, attached Wasm files, and program output stay in the browser tab.
 
 ## Run locally
 
@@ -44,6 +46,15 @@ sh web/serve.sh --build-only
 Upload the contents of `target/playground` to an HTTP or HTTPS static host
 and preserve its directory structure. The editor, grammar, documentation,
 fonts, workers, and Wasm compiler are served from that directory.
+
+## Publish on GitHub Pages
+
+In the repository's **Settings → Pages**, select **GitHub Actions** as the
+publishing source. The **Publish playground** workflow builds and verifies the
+static site on every push to `main`. You can also run it manually against `main`
+from the **Actions** tab. [GitHub Pages publishing settings](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site#publishing-with-a-custom-github-actions-workflow)
+
+After deployment, open the project site at [remi0753.github.io/rinzu](https://remi0753.github.io/rinzu/).
 
 ## Edit a workspace
 

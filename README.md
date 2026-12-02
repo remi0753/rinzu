@@ -15,7 +15,7 @@ fn main() {
 }
 ```
 
-Rinzu supports JIT and AOT on **macOS arm64** and **x86_64 Linux with glibc**. Both targets support async tasks, Workers, and native SDKs. The source language version is `0.5` and the toolchain version is `0.5.0`.
+Rinzu supports JIT and AOT on **macOS arm64** and **x86_64 Linux with glibc**. Both targets support async tasks, Workers, and native SDKs. The source language version is `0.5` and the toolchain version is `0.6.0`.
 
 [Documentation](docs/README.md) · [Introduction](docs/introduction.md) · [Installation](docs/getting-started/installation.md) · [Quick start](docs/getting-started/quickstart.md) · [Testing](docs/tooling/testing.md) · [Changelog](CHANGELOG.md)
 
@@ -43,7 +43,7 @@ See [Installation](docs/getting-started/installation.md) for Linux native SDK de
 
 A standalone source file needs no manifest. Use a package with `rinzu.toml` for applications with additional SDK dependencies.
 
-See the [browser playground](web/README.md) to compile and run Rinzu in a browser.
+Write and run Rinzu in your browser. [Open the playground](https://remi0753.github.io/rinzu/) · [Run it locally](web/README.md#run-locally)
 
 ## Repository layout
 

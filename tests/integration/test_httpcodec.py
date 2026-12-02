@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compare the native scanner with the previous request-line rules, including ASAN."""
+
 import argparse
 import hashlib
 import json

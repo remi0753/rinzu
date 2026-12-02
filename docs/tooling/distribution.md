@@ -55,7 +55,7 @@ See [macOS applications](../libraries/macos.md) for SDK resource paths.
 rinzu toolchain-bundle --output ./rinzu-toolchain
 ```
 
-On macOS arm64 or x86_64 Linux, choose a new directory whose parent exists. The bundle contains `bin/rinzu`, `bundle.json`, and the standard resources and official SDKs for the host under `share/rinzu`. Keep the directory together when relocating or installing read-only. Generated caches remain user-writable outside the installation.
+On macOS arm64 or x86_64 Linux, choose a new directory whose parent exists. The bundle contains `bin/rinzu` and `bundle.json`. Under `share/rinzu`, it includes the standard resources, official SDKs, and the matching AOT runtime archive at `runtime/<target>/librinzu_aot.a`. Keep the directory together when relocating or installing read-only. Generated caches remain user-writable outside the installation.
 
 The bundled executable resolves official SDKs such as `rinzu.codec` and `rinzu.sqlite` from source imports. It checks that the installation catalog matches its release and target, and verifies inputs for each SDK it uses. Use `rinzu doctor --sdk rinzu.sdl2` to check the installed catalog and SDL2 configuration. Both hosts bundle `rinzu.codec`, `rinzu.log`, `rinzu.sqlite`, and `rinzu.sdl2`. For macOS GUI applications, register the published `rinzu.macos` module. [macOS SDK setup](../libraries/macos.md)
 

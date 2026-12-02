@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Reproducible signed AOT target gate; never enables JIT entitlements."""
+
 import pathlib
 import platform
 import subprocess

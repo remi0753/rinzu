@@ -140,25 +140,58 @@ def included_header_contexts(target):
         for fragment in fragments:
             contexts[aot.parent / fragment] = (consumer, aot.parent / fragment)
 
-    include(common, "aot_arguments.c", "aot_collections.c", "aot_control.c", "aot_data.c",
-            "aot_error_trace.c", "aot_errors.c", "aot_report.c", "aot_return.c",
-            "aot_safepoint.c", "aot_stdio.c", "aot_sync_main.c", "aot_transition.c",
-            "aot_userdata.c", "aot_value_ops.c")
-    include(async_runtime, "aot_async_main.c", "aot_source_async.c", "aot_typed_worker.c")
+    include(
+        common,
+        "aot_arguments.c",
+        "aot_collections.c",
+        "aot_control.c",
+        "aot_data.c",
+        "aot_error_trace.c",
+        "aot_errors.c",
+        "aot_report.c",
+        "aot_return.c",
+        "aot_safepoint.c",
+        "aot_stdio.c",
+        "aot_sync_main.c",
+        "aot_transition.c",
+        "aot_userdata.c",
+        "aot_value_ops.c",
+    )
+    include(
+        async_runtime, "aot_async_main.c", "aot_source_async.c", "aot_typed_worker.c"
+    )
     include(native, "aot_source_native.c", "aot_source_package.c", "aot_supplant.c")
     include(aot / "json_runtime.c", "aot_json.c")
     runtime_header = aot / "runtime.h"
-    contexts.update({
-        runtime_header: (common, runtime_header),
-        aot / "app.h": (common, runtime_header, aot / "app.h"),
-        aot / "data_ops.h": (common, runtime_header, aot / "data_ops.h"),
-        aot.parent / "aot_context.h": (common, runtime_header, aot.parent / "aot_context.h"),
-        aot / "async_state.h": (async_runtime, aot.parent / "aot_source_async.c", aot / "async_state.h"),
-        aot / "native_tables.h": (native, aot.parent / "aot_source_native.c", aot / "native_tables.h"),
-        aot / "jit_runtime.c": (common, aot / "jit_runtime.c"),
-        aot / "jit_options.h": (common, runtime_header, aot / "jit_options.h"),
-        aot / "preparation_probe.h": (common, runtime_header, aot / "preparation_probe.h"),
-    })
+    contexts.update(
+        {
+            runtime_header: (common, runtime_header),
+            aot / "app.h": (common, runtime_header, aot / "app.h"),
+            aot / "data_ops.h": (common, runtime_header, aot / "data_ops.h"),
+            aot.parent / "aot_context.h": (
+                common,
+                runtime_header,
+                aot.parent / "aot_context.h",
+            ),
+            aot / "async_state.h": (
+                async_runtime,
+                aot.parent / "aot_source_async.c",
+                aot / "async_state.h",
+            ),
+            aot / "native_tables.h": (
+                native,
+                aot.parent / "aot_source_native.c",
+                aot / "native_tables.h",
+            ),
+            aot / "jit_runtime.c": (common, aot / "jit_runtime.c"),
+            aot / "jit_options.h": (common, runtime_header, aot / "jit_options.h"),
+            aot / "preparation_probe.h": (
+                common,
+                runtime_header,
+                aot / "preparation_probe.h",
+            ),
+        }
+    )
     for file in (aot / "jit_runtime.c", aot / "jit_options.h"):
         context_flags[file] = ["-DRINZU_PRECOMPILED_JIT=1"]
     context_flags[aot / "preparation_probe.h"] = ["-DRINZU_AOT_PREPARATION_TESTING=1"]
@@ -168,7 +201,10 @@ def included_header_contexts(target):
 def prefix_before_include(file, included):
     source = file.read_text()
     match = re.search(
-        r'^[ \t]*#include "' + r'(?:[^"\n]*/)?' + re.escape(included.name) + r'"[ \t]*$',
+        r'^[ \t]*#include "'
+        + r'(?:[^"\n]*/)?'
+        + re.escape(included.name)
+        + r'"[ \t]*$',
         source,
         flags=re.MULTILINE,
     )
@@ -355,8 +391,13 @@ def compilation_database(driver=None):
                 file,
                 consumer_flags
                 + context_flags.get(file, [])
-                + [option for directory in dict.fromkeys(ancestor.parent for ancestor in chain)
-                   for option in ("-iquote", str(directory))]
+                + [
+                    option
+                    for directory in dict.fromkeys(
+                        ancestor.parent for ancestor in chain
+                    )
+                    for option in ("-iquote", str(directory))
+                ]
                 + [
                     "-x",
                     "c-header" if file.suffix == ".h" else "c",

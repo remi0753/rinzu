@@ -142,6 +142,7 @@ struct RunOptions<'a, 'ready> {
     shutdown_after: Option<usize>,
     record_evidence: bool,
     capture_error_trace: bool,
+    foreign_return_probe: u64,
     resource_config: Option<&'a rinzu_runtime::resource_report::Config>,
     arguments: &'a [OsString],
 }
@@ -153,18 +154,16 @@ fn run_configured(
 ) -> Result<CompiledAsyncRun, String> {
     let dependencies = options.dependencies.take();
     #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
-    let foreign_return_probe = FOREIGN_RETURN_PROBE
-        .with(std::cell::Cell::take)
-        .unwrap_or(0);
-    #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
-    let foreign_return_probe = 0;
-    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
-    let runtime_image =
-        if PREPARATION_PROBE.with(std::cell::Cell::take) || foreign_return_probe != 0 {
+    let runtime_image = {
+        options.foreign_return_probe = FOREIGN_RETURN_PROBE
+            .with(std::cell::Cell::take)
+            .unwrap_or(0) as u64;
+        if PREPARATION_PROBE.with(std::cell::Cell::take) || options.foreign_return_probe != 0 {
             include_bytes!(concat!(env!("OUT_DIR"), "/rinzu_jit_probe")).as_slice()
         } else {
             RUNTIME_IMAGE
-        };
+        }
+    };
     #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
     let runtime_image = RUNTIME_IMAGE;
     let _timing = rinzu_compiler::timing::span("jit.total");
@@ -238,7 +237,6 @@ fn run_configured(
         symbols,
         pending,
         options,
-        foreign_return_probe as u64,
     )
 }
 
@@ -429,7 +427,6 @@ fn run_image(
     symbol_names: Vec<String>,
     pending: Option<managed_cache::Pending>,
     options: RunOptions<'_, '_>,
-    foreign_return_probe: u64,
 ) -> Result<CompiledAsyncRun, String> {
     let RunOptions {
         arguments,
@@ -651,7 +648,7 @@ fn run_image(
         ready_context: (&mut publication as *mut Publication<'_, '_>).cast(),
         record_evidence: i32::from(options.record_evidence),
         capture_error_trace: i32::from(capture_error_trace),
-        foreign_return_probe,
+        foreign_return_probe: options.foreign_return_probe,
     };
     // SAFETY: the descriptor points at finalized code and data retained until
     // settlement. Configuration, strings and report slots outlive the call.

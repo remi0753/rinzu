@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the independent Socket SDK client and server against each other."""
+
 import os
 from pathlib import Path
 import select

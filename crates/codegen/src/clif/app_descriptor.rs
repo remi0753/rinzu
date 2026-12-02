@@ -479,6 +479,7 @@ impl<M: Module> Emitter<'_, M> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emit<M: Module>(
     module: &mut M,
     ir: &IrModule,

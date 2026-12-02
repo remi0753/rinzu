@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Create a typed source SDK scaffold without replacing an existing directory."""
+
 from pathlib import Path
 import argparse, re, hashlib
 

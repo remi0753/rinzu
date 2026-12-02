@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the actual AOT ready-turn implementation with deterministic tasks."""
+
 import argparse
 import json
 from pathlib import Path

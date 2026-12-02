@@ -109,10 +109,11 @@ class NativeEditorTests(unittest.TestCase):
                     }
                 )
                 diagnostic = receive(
-                    lambda message: message.get("method")
-                    == "textDocument/publishDiagnostics"
-                    and message["params"].get("uri") == uri
-                    and message["params"].get("diagnostics")
+                    lambda message: (
+                        message.get("method") == "textDocument/publishDiagnostics"
+                        and message["params"].get("uri") == uri
+                        and message["params"].get("diagnostics")
+                    )
                 )
                 self.assertTrue(
                     any(
@@ -158,10 +159,11 @@ class NativeEditorTests(unittest.TestCase):
                     }
                 )
                 receive(
-                    lambda message: message.get("method")
-                    == "textDocument/publishDiagnostics"
-                    and message["params"].get("uri") == uri
-                    and not message["params"].get("diagnostics")
+                    lambda message: (
+                        message.get("method") == "textDocument/publishDiagnostics"
+                        and message["params"].get("uri") == uri
+                        and not message["params"].get("diagnostics")
+                    )
                 )
                 text = (
                     "#include <string.h>\n"
@@ -178,10 +180,11 @@ class NativeEditorTests(unittest.TestCase):
                     }
                 )
                 diagnostic = receive(
-                    lambda message: message.get("method")
-                    == "textDocument/publishDiagnostics"
-                    and message["params"].get("uri") == uri
-                    and message["params"].get("diagnostics")
+                    lambda message: (
+                        message.get("method") == "textDocument/publishDiagnostics"
+                        and message["params"].get("uri") == uri
+                        and message["params"].get("diagnostics")
+                    )
                 )
                 self.assertTrue(
                     any(
@@ -207,10 +210,11 @@ class NativeEditorTests(unittest.TestCase):
                     }
                 )
                 receive(
-                    lambda message: message.get("method")
-                    == "textDocument/publishDiagnostics"
-                    and message["params"].get("uri") == uri
-                    and not message["params"].get("diagnostics")
+                    lambda message: (
+                        message.get("method") == "textDocument/publishDiagnostics"
+                        and message["params"].get("uri") == uri
+                        and not message["params"].get("diagnostics")
+                    )
                 )
                 header = quality.ROOT / "include/rinzu/scalar.h"
                 header_text = header.read_text()
@@ -228,9 +232,10 @@ class NativeEditorTests(unittest.TestCase):
                     }
                 )
                 diagnostic = receive(
-                    lambda message: message.get("method")
-                    == "textDocument/publishDiagnostics"
-                    and message["params"].get("uri") == header.as_uri()
+                    lambda message: (
+                        message.get("method") == "textDocument/publishDiagnostics"
+                        and message["params"].get("uri") == header.as_uri()
+                    )
                 )
                 self.assertFalse(diagnostic["params"]["diagnostics"], diagnostic)
                 self.assertEqual(header.read_text(), header_text)

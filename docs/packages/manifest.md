@@ -62,7 +62,7 @@ toolchain = "0.3.0"
 
 `modules add` checks manifest requirements throughout the dependency graph before updating the project. `modules sync` restores the pinned sources. Compilation checks those requirements again and resolves the official API in the active toolchain. Published archives can use standard modules and archive-compatible official SDKs such as `rinzu.codec` and `rinzu.log`. Applications and local SDKs can also import official SDKs with additional native inputs.
 
-An optional `[toolchain]` section with `version = "0.5.0"` in the root project requires that exact release. Invoke the matching executable; the manifest does not install or switch toolchains. After changing the declared language level, run `rinzu modules relock` to refresh declaration fingerprints using the same installed and pinned sources.
+An optional `[toolchain]` section with `version = "0.6.0"` in the root project requires that exact release. Invoke the matching executable; the manifest does not install or switch toolchains. After changing the declared language level, run `rinzu modules relock` to refresh declaration fingerprints using the same installed and pinned sources.
 
 ## SDK manifests
 
@@ -108,7 +108,7 @@ rinzu lock ./my-app
 rinzu lock ./my-app --check
 ```
 
-`rinzu.lock` pins the checked dependency graph, source/native inputs, toolchain, and platform context. Existing locks are checked before execution/build and must be refreshed explicitly after an intended change. Use the same `-L`, `-l`, object, and header inputs when generating and checking a lock. `rinzu.modules.lock` pins the portable archive selection used to restore sources.
+`rinzu.lock` pins the checked dependency graph, source/native inputs, toolchain, and platform context. Existing locks are checked before execution/build and must be refreshed explicitly after an intended change. Use the same `-L`, `-l`, `--native-object`, `--native-wasm`, and `--native-header` inputs when generating and checking a lock. `rinzu.modules.lock` pins the portable archive selection used to restore sources.
 
 File tests use their own checked source graph and native inputs, with archive dependencies resolved through `rinzu.modules.lock`. The root package's build lock applies to the ordinary package graph. [Testing guide](../tooling/testing.md)
 
