@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { compilerFor } from "../src/compiler.mjs";
-import { initialProject } from "../src/initial-project.mjs";
+import { examples } from "../src/examples.mjs";
 import { runProgram } from "../src/runtime.mjs";
 import { snapshotTransferable } from "../src/transfer.mjs";
 import { verifyNativeWasm } from "./native-wasm.mjs";
@@ -49,7 +49,6 @@ for (const program of [hello, unicode]) {
   runProgram(program, (text) => output.push(text));
 }
 assert.deepEqual(output, ["Hello, World!", greeting]);
-assert.equal(stdout(initialProject), "Hello, World!\n42\n");
 assert.throws(
   () =>
     runProgram(hello, () => {
@@ -470,6 +469,26 @@ async function asyncOutput(source, onExit) {
   );
   return output;
 }
+
+const exampleOutput = {
+  hello: "Hello, World!\n",
+  modules: "Hello, Rinzu!\n",
+  errors: "count must be nonnegative (-1)\n",
+  "try-all":
+    'continued\n[Error(message: "first"), Error(message: "second")]\ncleanup\n',
+  worker: "42\n",
+  "native-wasm": "42\n",
+};
+assert.deepEqual(
+  examples.map(({ id }) => id),
+  Object.keys(exampleOutput),
+);
+for (const example of examples)
+  assert.equal(
+    await asyncOutput(example),
+    exampleOutput[example.id],
+    example.title,
+  );
 
 assert.equal(
   await asyncOutput(`

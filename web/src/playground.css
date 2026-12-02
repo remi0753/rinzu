@@ -145,6 +145,49 @@ button:disabled {
   gap: 0.5rem;
 }
 
+.example-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.example-control {
+  position: relative;
+  min-width: 0;
+}
+
+.example-control select {
+  appearance: none;
+  width: 11.25rem;
+  min-height: 2.375rem;
+  padding: 0.375rem 1.875rem 0.375rem 0.65rem;
+  border: 1px solid var(--accent-line);
+  border-radius: 0.45rem;
+  background: var(--bar);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.example-control select:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.example-control select:disabled {
+  cursor: default;
+  opacity: 0.56;
+}
+
+.example-control > .codicon {
+  position: absolute;
+  top: 50%;
+  inset-inline-end: 0.6rem;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
 .tool,
 .icon-button {
   display: inline-flex;
@@ -164,6 +207,7 @@ button:disabled {
 
 .tool,
 .panel-bar h2,
+.example-control select,
 .docs-controls select {
   font-family: var(--heading-font);
   font-weight: 500;
@@ -731,6 +775,26 @@ button.diagnostic .diagnostic-location {
   }
 }
 
+@media (max-width: 45rem) {
+  .topbar {
+    flex-wrap: wrap;
+  }
+
+  .example-picker {
+    order: 1;
+    flex: 1 0 100%;
+    margin-inline-start: 0;
+  }
+
+  .example-control {
+    flex: 1;
+  }
+
+  .example-control select {
+    width: 100%;
+  }
+}
+
 @media (max-width: 40rem) {
   .shell {
     height: auto;
@@ -744,7 +808,6 @@ button.diagnostic .diagnostic-location {
   }
 
   .topbar {
-    flex-wrap: wrap;
     gap: 0.375rem;
   }
 

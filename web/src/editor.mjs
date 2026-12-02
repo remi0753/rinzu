@@ -109,7 +109,7 @@ function fileButton(path, onSelect) {
   return button;
 }
 
-export async function createWorkspace({ entry, files: initialFiles }) {
+export async function createWorkspace(initialExample) {
   globalThis.MonacoEnvironment = {
     getWorker: () =>
       new Worker(new URL("./monaco.worker.mjs", import.meta.url), {
@@ -146,7 +146,8 @@ export async function createWorkspace({ entry, files: initialFiles }) {
   const input = document.querySelector("#file-path");
   const fileError = document.querySelector("#file-error");
   const cursor = document.querySelector("#cursor-position");
-  const files = new Map();
+  const drafts = new Map();
+  let project;
   let active;
 
   function setFilesOpen(open) {
@@ -160,7 +161,7 @@ export async function createWorkspace({ entry, files: initialFiles }) {
   }
 
   function selectFile(path, focus = true) {
-    const file = files.get(path);
+    const file = project.files.get(path);
     if (active !== file) {
       if (active) {
         active.viewState = editor.saveViewState();
@@ -168,11 +169,12 @@ export async function createWorkspace({ entry, files: initialFiles }) {
         active.tab.removeAttribute("aria-current");
       }
       active = file;
+      project.activePath = path;
       editor.setModel(file.model);
       if (file.viewState) editor.restoreViewState(file.viewState);
       file.row.setAttribute("aria-current", "true");
       file.tab.setAttribute("aria-current", "true");
-      remove.hidden = path === entry;
+      remove.hidden = path === project.entry;
       showCursor();
     }
     if (focus) {
@@ -182,11 +184,11 @@ export async function createWorkspace({ entry, files: initialFiles }) {
     }
   }
 
-  function addFile(path, source = "") {
+  function addFile(project, path, source = "") {
     const uri = monaco.Uri.from({
       scheme: "inmemory",
       authority: "rinzu",
-      path: `/${path}`,
+      path: `/${project.id}/${path}`,
     });
     const model = monaco.editor.createModel(source, language, uri);
     model.updateOptions({ tabSize: 4, insertSpaces: true });
@@ -197,10 +199,28 @@ export async function createWorkspace({ entry, files: initialFiles }) {
     const row = fileButton(path, selectFile);
     const item = document.createElement("li");
     item.append(row);
-    fileList.append(item);
     const tab = fileButton(path, selectFile);
-    tabs.append(tab);
-    files.set(path, { path, model, row, item, tab });
+    const file = { path, model, row, item, tab };
+    project.files.set(path, file);
+    return file;
+  }
+
+  function showExample({ id, entry, files: initialFiles }) {
+    let draft = drafts.get(id);
+    if (!draft) {
+      draft = { id, entry, files: new Map(), activePath: entry };
+      for (const [path, source] of Object.entries(initialFiles))
+        addFile(draft, path, source);
+      drafts.set(id, draft);
+    }
+    project = draft;
+    const files = [...project.files.values()];
+    for (const { model } of files)
+      monaco.editor.setModelMarkers(model, markerOwner, []);
+    fileList.replaceChildren(...files.map(({ item }) => item));
+    tabs.replaceChildren(...files.map(({ tab }) => tab));
+    setFormOpen(false);
+    selectFile(project.activePath, false);
   }
 
   function setFileError(message) {
@@ -222,9 +242,7 @@ export async function createWorkspace({ entry, files: initialFiles }) {
     newFile.focus();
   }
 
-  for (const [path, source] of Object.entries(initialFiles))
-    addFile(path, source);
-  selectFile(entry, false);
+  showExample(initialExample);
   cursor.hidden = false;
   editor.onDidChangeCursorPosition(showCursor);
   newFile.disabled = false;
@@ -255,30 +273,33 @@ export async function createWorkspace({ entry, files: initialFiles }) {
       input.focus();
       return;
     }
-    if (files.has(path)) {
+    if (project.files.has(path)) {
       setFileError("That file already exists.");
       input.focus();
       return;
     }
-    addFile(path);
+    const file = addFile(project, path);
+    fileList.append(file.item);
+    tabs.append(file.tab);
     setFormOpen(false);
     selectFile(path);
   });
   remove.addEventListener("click", () => {
-    if (active.path === entry) return;
+    if (active.path === project.entry) return;
     const file = active;
-    selectFile(entry);
-    files.delete(file.path);
+    selectFile(project.entry);
+    project.files.delete(file.path);
     file.item.remove();
     file.tab.remove();
     file.model.dispose();
   });
 
   return {
+    showExample,
     snapshot() {
       const sources = [];
       const versions = new Map();
-      for (const [path, { model }] of files) {
+      for (const [path, { model }] of project.files) {
         monaco.editor.setModelMarkers(model, markerOwner, []);
         versions.set(path, { model, version: model.getVersionId() });
         sources.push([
@@ -287,14 +308,14 @@ export async function createWorkspace({ entry, files: initialFiles }) {
         ]);
       }
       return {
-        project: { entry, files: Object.fromEntries(sources) },
+        project: { entry: project.entry, files: Object.fromEntries(sources) },
         versions,
       };
     },
     annotate(diagnostics, versions) {
       const byModel = new Map();
       for (const diagnostic of diagnostics) {
-        const model = files.get(diagnostic.file)?.model;
+        const model = project.files.get(diagnostic.file)?.model;
         const revision = versions.get(diagnostic.file);
         if (
           !model ||
@@ -321,9 +342,9 @@ export async function createWorkspace({ entry, files: initialFiles }) {
         monaco.editor.setModelMarkers(model, markerOwner, markers);
       }
     },
-    hasFile: (path) => files.has(path),
+    hasFile: (path) => project.files.has(path),
     reveal(diagnostic) {
-      const file = files.get(diagnostic.file);
+      const file = project.files.get(diagnostic.file);
       if (!file) return;
       selectFile(file.path);
       const position = positionIn(file.model, diagnostic);

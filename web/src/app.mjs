@@ -2,24 +2,23 @@ import "@fontsource-variable/comfortaa";
 import "@fontsource-variable/source-sans-3";
 import { setupDocumentation } from "./docs.mjs";
 import { createWorkspace } from "./editor.mjs";
-import { initialProject } from "./initial-project.mjs";
+import { examples } from "./examples.mjs";
 import { setupNativeWasmFiles } from "./native-wasm.mjs";
 
 const run = document.querySelector("#run");
 const runLabel = document.querySelector("#run-label");
 const runShortcut = document.querySelector("#run-shortcut");
+const examplePicker = document.querySelector("#example");
 const stop = document.querySelector("#stop");
 const status = document.querySelector("#status");
 const terminal = document.querySelector("#console");
 const output = document.querySelector("#output");
 const emptyOutput = document.querySelector("#empty-output");
 const clear = document.querySelector("#clear-output");
-const workspace = await createWorkspace(initialProject);
-const snapshotNativeWasm = setupNativeWasmFiles(
-  initialProject.nativeWasm.map(
-    ({ name, bytes }) => new File([bytes], name, { type: "application/wasm" }),
-  ),
-);
+for (const { id, title } of examples) examplePicker.add(new Option(title, id));
+let activeExample = examples[0];
+const workspace = await createWorkspace(activeExample);
+const nativeWasm = setupNativeWasmFiles(activeExample);
 setupDocumentation();
 
 let worker;
@@ -70,6 +69,7 @@ function showDiagnostics(diagnostics) {
 }
 
 function showRunControls(running) {
+  examplePicker.disabled = running;
   const previous = running ? run : stop;
   const next = running ? stop : run;
   const transferFocus = document.activeElement === previous;
@@ -98,6 +98,7 @@ function startWorker(afterStop = false) {
   runLabel.textContent = "Run";
   run.title = "Compile and run main.rinzu";
   run.disabled = true;
+  examplePicker.disabled = true;
   setStatus(
     afterStop ? "Stopped · Reloading compiler…" : "Loading compiler…",
     "loading",
@@ -118,6 +119,7 @@ function startWorker(afterStop = false) {
     switch (data.type) {
       case "ready":
         run.disabled = false;
+        examplePicker.disabled = false;
         setStatus(afterStop ? "Stopped" : "", afterStop ? "stopped" : "ready");
         break;
       case "running":
@@ -174,7 +176,10 @@ function runProject() {
   resetOutput("Waiting for output…");
   showRunControls(true);
   setStatus("Compiling…", "loading");
-  worker.postMessage({ ...snapshot.project, nativeWasm: snapshotNativeWasm() });
+  worker.postMessage({
+    ...snapshot.project,
+    nativeWasm: nativeWasm.snapshot(),
+  });
 }
 
 const appleKeys = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -198,6 +203,20 @@ document.addEventListener(
   },
   true,
 );
+examplePicker.addEventListener("change", () => {
+  const selected = examples.find(({ id }) => id === examplePicker.value);
+  if (examplePicker.disabled || !selected || selected === activeExample) {
+    examplePicker.value = activeExample.id;
+    return;
+  }
+  activeExample = selected;
+  workspace.showExample(selected);
+  nativeWasm.showExample(selected);
+  if (worker) {
+    resetOutput("Run your code to see its output.");
+    setStatus("", "ready");
+  }
+});
 run.addEventListener("click", runProject);
 stop.addEventListener("click", () => {
   worker.terminate();

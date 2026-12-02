@@ -19,10 +19,14 @@ The launcher builds the Wasm compiler with the toolchain selected by
 its `playground` subdirectory. Dependencies come from npm at build time.
 
 Open [the local playground](http://127.0.0.1:8080) and press **Run**. The
-sample writes `Hello, World!` from `greeting.rinzu` and `42` from the
-preloaded `math.wasm` to **Output**. Use **Ctrl+Enter** (**⌘+Enter** on macOS)
-to run from the editor and **Stop** to interrupt a run. **Ctrl+C** in the
-terminal stops the local HTTP server.
+**Hello World** example writes `Hello, World!` to **Output**. Use
+**Ctrl+Enter** (**⌘+Enter** on macOS) to run from the editor and **Stop** to
+interrupt a run. **Ctrl+C** in the terminal stops the local HTTP server.
+
+Use **Examples** to switch the editor, source files, and Native Wasm
+attachments together. Press **Run** to execute the selected example.
+Edits and attachments stay with their example in the current tab. Reloading
+the page starts a fresh **Hello World** workspace.
 
 ## Build for static hosting
 
@@ -37,8 +41,10 @@ and execution use a browser Worker.
 
 ## Edit a workspace
 
-The entry file is `main.rinzu`. It uses `import greeting;` to call the function
-exported by `greeting.rinzu`.
+The entry file is `main.rinzu`. In **Modules**, it uses
+`import greeting as greet;` to call `greet.message` from `greeting.rinzu`.
+The samples use `import rinzu.stdio as io;` so they can write
+`io.writeLine` in place of `rinzu.stdio.writeLine`.
 
 ```rinzu
 fn message(name: String) -> String {
@@ -50,7 +56,7 @@ export message;
 
 Choose **New file** in the file list and enter a path such as
 `math/totals.rinzu`. Define and export symbols in that file, then import them
-in `main.rinzu` with `import math.totals;` or
+in `main.rinzu` with `import math.totals as totals;` or
 `import "math/totals.rinzu" as totals;`. Relative paths are resolved from
 the importing file.
 
@@ -71,7 +77,7 @@ unique export across the selected files, as with repeated `--native-wasm`
 options. The compiler checks the module and the declaration's ABI before the
 browser executes the program.
 
-The preloaded `math.wasm` is the binary form of this WAT.
+The **Native Wasm** example comes with `math.wasm`, the binary form of this WAT.
 
 ```wat
 (module
@@ -81,11 +87,10 @@ The preloaded `math.wasm` is the binary form of this WAT.
     i64.add))
 ```
 
-The initial `main.rinzu` declares and calls its `add_i64` export.
+The example declares and calls its `add_i64` export.
 
 ```rinzu
-import greeting;
-import rinzu.stdio;
+import rinzu.stdio as io;
 
 native {
     fn add(left: Int, right: Int) -> Int symbol "add_i64";
@@ -93,8 +98,7 @@ native {
 
 fn main() {
     try {
-        rinzu.stdio.writeLine(greeting.message("World"));
-        rinzu.stdio.writeLine(add(20, 22));
+        io.writeLine(add(20, 22));
     }
     catch errors {
         panic("output failed");
@@ -134,7 +138,7 @@ operations.
 ## Spawn a Worker function
 
 ```rinzu
-import rinzu.stdio;
+import rinzu.stdio as io;
 
 fn twice(value: Int) -> Int {
     return value * 2;
@@ -143,7 +147,7 @@ fn twice(value: Int) -> Int {
 async fn main() {
     let result = await spawn twice(21);
     try {
-        rinzu.stdio.writeLine(result);
+        io.writeLine(result);
     }
     catch errors {
         panic("output failed");
@@ -158,7 +162,8 @@ worker. Arguments and successful results are copied at the Rinzu Worker boundary
 
 `index.html`, `src/playground.css`, and `src/app.mjs` provide the interface
 and output. `src/editor.mjs` uses the VS Code extension's TextMate grammar
-and editing configuration. `build.mjs` renders the repository's Markdown
+and editing configuration. `src/examples.mjs` defines the example workspaces.
+`build.mjs` renders the repository's Markdown
 documentation for the browser. A browser Worker in `src/worker.mjs` keeps
 compilation and execution off the UI thread.
 `src/compiler.mjs` reads the versioned binary IR from the

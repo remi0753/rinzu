@@ -1,18 +1,14 @@
-export function setupNativeWasmFiles(initialFiles) {
+export function setupNativeWasmFiles(initialExample) {
   const upload = document.querySelector("#upload-wasm");
   const input = document.querySelector("#wasm-input");
   const list = document.querySelector("#wasm-files");
   const error = document.querySelector("#wasm-error");
   const help = document.querySelector("#show-wasm-help");
   const helpDialog = document.querySelector("#wasm-help");
-  const files = new Map();
+  const drafts = new Map();
+  let files;
 
-  function addFile(file) {
-    const { name } = file;
-    const replacing = files.has(name);
-    files.set(name, file);
-    if (replacing) return;
-
+  function addRow(name) {
     const row = document.createElement("li");
     const icon = document.createElement("span");
     icon.className = "codicon codicon-file-binary";
@@ -42,7 +38,26 @@ export function setupNativeWasmFiles(initialFiles) {
     list.append(row);
   }
 
-  for (const file of initialFiles) addFile(file);
+  function showExample({ id, nativeWasm = [] }) {
+    let draft = drafts.get(id);
+    if (!draft) {
+      draft = new Map(
+        nativeWasm.map(({ name, bytes }) => [
+          name,
+          new File([bytes], name, { type: "application/wasm" }),
+        ]),
+      );
+      drafts.set(id, draft);
+    }
+    files = draft;
+    list.replaceChildren();
+    for (const name of files.keys()) addRow(name);
+    input.value = "";
+    error.textContent = "";
+    error.hidden = true;
+  }
+
+  showExample(initialExample);
 
   help.addEventListener("click", () => helpDialog.showModal());
   help.disabled = false;
@@ -50,8 +65,12 @@ export function setupNativeWasmFiles(initialFiles) {
   input.addEventListener("change", () => {
     let invalid = false;
     for (const file of input.files) {
-      if (/\.wasm$/i.test(file.name)) addFile(file);
-      else invalid = true;
+      if (!/\.wasm$/i.test(file.name)) {
+        invalid = true;
+        continue;
+      }
+      if (!files.has(file.name)) addRow(file.name);
+      files.set(file.name, file);
     }
     input.value = "";
     error.textContent = invalid ? "Choose files ending in .wasm." : "";
@@ -59,5 +78,5 @@ export function setupNativeWasmFiles(initialFiles) {
   });
   upload.disabled = false;
 
-  return () => [...files.values()];
+  return { showExample, snapshot: () => [...files.values()] };
 }
