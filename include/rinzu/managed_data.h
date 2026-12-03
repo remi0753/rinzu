@@ -165,12 +165,19 @@ typedef struct rinzu_managed_record_loan {
   size_t storage_bytes, storage_alignment;
   unsigned storage_accounted;
 } rinzu_managed_record_loan_t;
+#define RINZU_FUTURE_GC_MINIMUM 1024
+typedef struct {
+  const size_t *records;
+  size_t limit;
+} rinzu_future_gc_budget_t;
+
 struct rinzu_managed_data {
   void *future_context;
   void (*future_begin)(void *);
   uint64_t (*future_mark)(void *, uint64_t);
   void (*future_sweep)(void *);
-  int (*future_due)(void *);
+  /* Updated and read by the same Domain Owner as the Future table. */
+  const rinzu_future_gc_budget_t *future_gc;
   rinzu_managed_value_t *values;
   rinzu_managed_root_set_t *root_sets;
   rinzu_managed_record_loan_t *native_record_loans;
@@ -1115,6 +1122,10 @@ rinzu_managed_validate_frame_owned(rinzu_managed_data_t *data, const rinzu_manag
     }
   }
 }
+static inline int rinzu_managed_gc_due(const rinzu_managed_data_t *data) {
+  const rinzu_future_gc_budget_t *future = data->future_gc;
+  return rinzu_gc_due(&data->gc) || (future && *future->records >= future->limit);
+}
 static inline void rinzu_managed_safepoint(rinzu_managed_data_t *data,
                                            const rinzu_managed_roots_t *roots) {
   rinzu_managed_owner(data);
@@ -1124,7 +1135,7 @@ static inline void rinzu_managed_safepoint(rinzu_managed_data_t *data,
     rinzu_failure_fatal();
   if (roots->current && roots->current->count)
     rinzu_managed_validate_frame_owned(data, roots->current);
-  if (rinzu_gc_due(&data->gc) || (data->future_due && data->future_due(data->future_context)))
+  if (rinzu_managed_gc_due(data))
     rinzu_managed_collect(data, roots);
 }
 static inline void rinzu_managed_data_dispose(rinzu_managed_data_t *data) {

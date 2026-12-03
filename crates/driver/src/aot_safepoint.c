@@ -166,7 +166,7 @@ int64_t rinzu_baseline_commit_proven_roots_poll(void *raw, int64_t count) {
     rinzu_failure_fatal();
   if (context->roots.current && context->roots.current->writing)
     rinzu_failure_fatal();
-  if (rinzu_gc_due(&data->gc) || (data->future_due && data->future_due(data->future_context)))
+  if (rinzu_managed_gc_due(data))
     rinzu_managed_collect(data, &context->roots);
   (void)rinzu_aot_poll_context(context);
   return context->pending.current.primary != 0;
@@ -181,7 +181,7 @@ static inline void rinzu_aot_safepoint_owner_proven(RinzuContext *context) {
     rinzu_failure_fatal();
   if (context->roots.current && context->roots.current->count)
     rinzu_managed_validate_frame_owned(data, context->roots.current);
-  if (rinzu_gc_due(&data->gc) || (data->future_due && data->future_due(data->future_context)))
+  if (rinzu_managed_gc_due(data))
     rinzu_managed_collect(data, &context->roots);
 }
 int64_t rinzu_baseline_commit_roots_poll_owner_proven(void *raw, int64_t count) {
@@ -210,7 +210,7 @@ int64_t rinzu_baseline_commit_proven_roots_poll_owner_proven(void *raw, int64_t 
     rinzu_failure_fatal();
   if (context->roots.current && context->roots.current->writing)
     rinzu_failure_fatal();
-  if (rinzu_gc_due(&data->gc) || (data->future_due && data->future_due(data->future_context)))
+  if (rinzu_managed_gc_due(data))
     rinzu_managed_collect(data, &context->roots);
   (void)rinzu_aot_poll_context(context);
   return context->pending.current.primary != 0;
@@ -266,7 +266,7 @@ static inline __attribute__((always_inline)) int64_t rinzu_aot_publish_root_fram
     rinzu_failure_fatal();
   if (unchecked)
     rinzu_aot_validate_publication(data, frame, unchecked);
-  if (rinzu_gc_due(&data->gc) || (data->future_due && data->future_due(data->future_context)))
+  if (rinzu_managed_gc_due(data))
     rinzu_managed_collect(data, &context->roots);
   (void)rinzu_aot_poll_context(context);
   return context->pending.current.primary != 0;
@@ -297,7 +297,7 @@ static inline int64_t rinzu_aot_commit_partial_roots_poll(void *raw, int64_t cou
     rinzu_failure_fatal();
   uint64_t unchecked = all & ~known;
   rinzu_aot_validate_root_mask(data, context->roots.current, unchecked);
-  if (rinzu_gc_due(&data->gc) || (data->future_due && data->future_due(data->future_context)))
+  if (rinzu_managed_gc_due(data))
     rinzu_managed_collect(data, &context->roots);
   (void)rinzu_aot_poll_context(context);
   return context->pending.current.primary != 0;

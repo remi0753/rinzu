@@ -90,7 +90,7 @@ struct RinzuAsyncState {
   size_t ready_count;
   unsigned ready_order;
   RinzuAsyncResultRoot *result_roots;
-  size_t next_future_gc;
+  rinzu_future_gc_budget_t future_gc;
   size_t peak_future_records, gc_retired_futures;
   rinzu_continuation_t root_continuation;
   rinzu_activity_t *root_activity;

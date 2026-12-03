@@ -5,12 +5,6 @@
 #include "rinzu/native_opaque.h"
 #include <string.h>
 
-static int future_due_checks;
-static int due(void *raw) {
-  assert(raw == &future_due_checks);
-  ++future_due_checks;
-  return 1;
-}
 static const size_t cell_fields[] = {0};
 static const rinzu_value_type_t cell_types[] = {
     {.kind = RINZU_VALUE_STRING},
@@ -60,8 +54,13 @@ static void owned_vectors(void) {
   context.data.schema = &cell_schema;
   rinzu_managed_enter(&context.roots);
   rinzu_baseline_set_source(&context, 9, 17, 29);
-  context.data.future_due = due;
-  context.data.future_context = &future_due_checks;
+  size_t records = RINZU_FUTURE_GC_MINIMUM - 1;
+  rinzu_future_gc_budget_t future_gc = {&records, RINZU_FUTURE_GC_MINIMUM};
+  context.data.future_gc = &future_gc;
+  rinzu_managed_owner(&context.data);
+  assert(rinzu_managed_gc_due(&context.data) == context.data.gc.stress);
+  ++records;
+  assert(rinzu_managed_gc_due(&context.data));
   for (unsigned round = 0; round < 128; ++round) {
     uint64_t text = rinzu_managed_string_literal(&context.data, (const unsigned char *)"owned", 5);
     rinzu_managed_slot_t input = {.bits = text, .reference = 1}, projected = {0};
@@ -81,8 +80,7 @@ static void owned_vectors(void) {
     assert(!rinzu_managed_project(&context.data, cell, 1, -1, 0, &after));
     assert(after.bits == text && projected.bits == text);
   }
-  assert(future_due_checks || context.data.gc.stress);
-  context.data.future_due = NULL;
+  context.data.future_gc = NULL;
   uint64_t old = context.roots.current->roots[0];
   rinzu_managed_publish(&context.roots, NULL, 0);
   rinzu_managed_collect(&context.data, &context.roots);
