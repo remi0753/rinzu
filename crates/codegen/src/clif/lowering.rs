@@ -906,7 +906,15 @@ fn lower_block_operations(
         };
         let native_scalar = native_binary.is_some();
         let mut deferred_source = None;
-        if option_roots.is_none() && records_source(operation) {
+        let source_at_safepoint = runtime.direct_source
+            && matches!(operation.kind, OperationKind::CancellationPoll { .. })
+            && block
+                .operations
+                .get(operation_index + 1)
+                .is_some_and(|next| {
+                    next.range == source && matches!(next.kind, OperationKind::GcSafepoint { .. })
+                });
+        if option_roots.is_none() && !source_at_safepoint && records_source(operation) {
             let file = runtime.number(builder, LinkValue::SourceFile(identity as i64));
             let span = u64::from(source.start_byte) | (u64::from(source.end_byte) << 32);
             let span = runtime.number(builder, LinkValue::SourceSpan(span as i64));
