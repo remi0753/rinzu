@@ -1088,11 +1088,9 @@ int64_t rinzu_baseline_unpack_option(void *raw, int64_t bits, int64_t type, uint
    Some (a managed ByteArray identity) fit the existing reference root slots.
    The original logical Option charge is retained even though its physical
    object and its repeated tag/payload resolution are unnecessary. */
-static inline __attribute__((always_inline)) int64_t
-rinzu_aot_bytes_slice_payload_owner_mode(void *raw, int64_t result_type, int64_t bits,
-                                         int64_t start, int64_t end, unsigned owner_proven) {
-  RinzuContext *context = raw;
-  rinzu_managed_data_t *data = rinzu_context_data(context);
+static inline __attribute__((always_inline)) int64_t rinzu_aot_bytes_slice_payload_owner_mode(
+    RinzuContext *context, rinzu_managed_data_t *data, int64_t result_type, int64_t bits,
+    int64_t start, int64_t end, unsigned owner_proven) {
   size_t result = rinzu_data_type(result_type);
   const rinzu_value_type_t *option = &data->schema->types[result];
   if (option->kind != RINZU_VALUE_ENUM || option->variant_count != 2 ||
@@ -1116,20 +1114,20 @@ rinzu_aot_bytes_slice_payload_owner_mode(void *raw, int64_t result_type, int64_t
 }
 int64_t rinzu_baseline_bytes_slice_payload(void *raw, int64_t result_type, int64_t bits,
                                            int64_t start, int64_t end) {
-  return rinzu_aot_bytes_slice_payload_owner_mode(raw, result_type, bits, start, end, 0);
+  return rinzu_aot_bytes_slice_payload_owner_mode(raw, rinzu_context_data(raw), result_type, bits,
+                                                  start, end, 0);
 }
 int64_t rinzu_baseline_bytes_slice_payload_owner_proven(void *raw, int64_t result_type,
                                                         int64_t bits, int64_t start, int64_t end) {
-  return rinzu_aot_bytes_slice_payload_owner_mode(raw, result_type, bits, start, end, 1);
+  return rinzu_aot_bytes_slice_payload_owner_mode(raw, rinzu_context_data(raw), result_type, bits,
+                                                  start, end, 1);
 }
 
 /* The verified switch receives the presence tag separately from the payload.
    Keep checked lookups and the logical charge of the original Option. */
-static inline __attribute__((always_inline)) int64_t
-rinzu_aot_indexed_option_owner_mode(void *raw, int64_t type, int64_t bits, int64_t index,
-                                    uint64_t *payload, unsigned owner_proven) {
-  RinzuContext *context = raw;
-  rinzu_managed_data_t *data = rinzu_context_data(context);
+static inline __attribute__((always_inline)) int64_t rinzu_aot_indexed_option_owner_mode(
+    RinzuContext *context, rinzu_managed_data_t *data, int64_t type, int64_t bits, int64_t index,
+    uint64_t *payload, unsigned owner_proven) {
   size_t input_type = rinzu_data_type(type);
   const rinzu_value_type_t *layout = &data->schema->types[input_type];
   if (!payload || (layout->kind != RINZU_VALUE_DYNAMIC_BYTES && layout->kind != RINZU_VALUE_LIST))
@@ -1165,29 +1163,28 @@ rinzu_aot_indexed_option_owner_mode(void *raw, int64_t type, int64_t bits, int64
 }
 int64_t rinzu_baseline_indexed_option(void *raw, int64_t type, int64_t bits, int64_t index,
                                       uint64_t *payload) {
-  return rinzu_aot_indexed_option_owner_mode(raw, type, bits, index, payload, 0);
+  return rinzu_aot_indexed_option_owner_mode(raw, rinzu_context_data(raw), type, bits, index,
+                                             payload, 0);
 }
 int64_t rinzu_baseline_indexed_option_owner_proven(void *raw, int64_t type, int64_t bits,
                                                    int64_t index, uint64_t *payload) {
-  return rinzu_aot_indexed_option_owner_mode(raw, type, bits, index, payload, 1);
+  return rinzu_aot_indexed_option_owner_mode(raw, rinzu_context_data(raw), type, bits, index,
+                                             payload, 1);
 }
 
 /* Immediate Option<Int> switches consume this presence and scalar word
    directly. Keep the same logical Option allocation charge. */
-static inline __attribute__((always_inline)) int64_t
-rinzu_aot_bytes_read_int64_le_owner_mode(void *raw, int64_t type, int64_t bits, int64_t index,
-                                         uint64_t *payload, unsigned owner_proven) {
-  RinzuContext *context = raw;
-  rinzu_managed_data_t *data = rinzu_context_data(context);
+static inline __attribute__((always_inline)) int64_t rinzu_aot_bytes_read_int64_le_owner_mode(
+    RinzuContext *context, rinzu_managed_data_t *data, int64_t type, int64_t bits, int64_t index,
+    uint64_t *payload, unsigned owner_proven) {
   size_t input_type = rinzu_data_type(type);
   const rinzu_value_type_t *layout = &data->schema->types[input_type];
   if (!payload || layout->kind != RINZU_VALUE_DYNAMIC_BYTES)
     rinzu_failure_fatal();
   if (!owner_proven)
     rinzu_managed_owner(data);
-  rinzu_managed_value_t *input;
-  if (rinzu_managed_slot_resolve_owned(data, input_type, (rinzu_managed_slot_t){(uint64_t)bits, 1},
-                                       &input))
+  rinzu_managed_value_t *input = rinzu_managed_lookup_owned(data, (uint64_t)bits);
+  if (!input || input->kind != RINZU_MANAGED_BYTES || input->length > INT64_MAX)
     rinzu_failure_fatal();
   int present = rinzu_read_int64_le(input->bytes, input->length, (uint64_t)index, payload);
   context->allocations++;
@@ -1196,21 +1193,21 @@ rinzu_aot_bytes_read_int64_le_owner_mode(void *raw, int64_t type, int64_t bits, 
 
 int64_t rinzu_baseline_bytes_read_int64_le(void *raw, int64_t type, int64_t bits, int64_t index,
                                            uint64_t *payload) {
-  return rinzu_aot_bytes_read_int64_le_owner_mode(raw, type, bits, index, payload, 0);
+  return rinzu_aot_bytes_read_int64_le_owner_mode(raw, rinzu_context_data(raw), type, bits, index,
+                                                  payload, 0);
 }
 
 int64_t rinzu_baseline_bytes_read_int64_le_owner_proven(void *raw, int64_t type, int64_t bits,
                                                         int64_t index, uint64_t *payload) {
-  return rinzu_aot_bytes_read_int64_le_owner_mode(raw, type, bits, index, payload, 1);
+  return rinzu_aot_bytes_read_int64_le_owner_mode(raw, rinzu_context_data(raw), type, bits, index,
+                                                  payload, 1);
 }
 
 /* A verified immediate switch can consume scalar scan results without an
    allocated Option. Keep the same bounds and logical allocation charge. */
-static inline __attribute__((always_inline)) int64_t
-rinzu_aot_bytes_find_option_owner_mode(void *raw, int64_t in_set, int64_t bits, int64_t set_bits,
-                                       int64_t start, uint64_t *payload, unsigned owner_proven) {
-  RinzuContext *context = raw;
-  rinzu_managed_data_t *data = rinzu_context_data(context);
+static inline __attribute__((always_inline)) int64_t rinzu_aot_bytes_find_option_owner_mode(
+    RinzuContext *context, rinzu_managed_data_t *data, int64_t in_set, int64_t bits,
+    int64_t set_bits, int64_t start, uint64_t *payload, unsigned owner_proven) {
   if (!owner_proven)
     rinzu_managed_owner(data);
   rinzu_managed_value_t *input = rinzu_managed_lookup_owned(data, (uint64_t)bits);
@@ -1229,21 +1226,21 @@ rinzu_aot_bytes_find_option_owner_mode(void *raw, int64_t in_set, int64_t bits, 
 
 int64_t rinzu_baseline_bytes_find_option(void *raw, int64_t in_set, int64_t bits, int64_t set,
                                          int64_t start, uint64_t *payload) {
-  return rinzu_aot_bytes_find_option_owner_mode(raw, in_set, bits, set, start, payload, 0);
+  return rinzu_aot_bytes_find_option_owner_mode(raw, rinzu_context_data(raw), in_set, bits, set,
+                                                start, payload, 0);
 }
 int64_t rinzu_baseline_bytes_find_option_owner_proven(void *raw, int64_t in_set, int64_t bits,
                                                       int64_t set, int64_t start,
                                                       uint64_t *payload) {
-  return rinzu_aot_bytes_find_option_owner_mode(raw, in_set, bits, set, start, payload, 1);
+  return rinzu_aot_bytes_find_option_owner_mode(raw, rinzu_context_data(raw), in_set, bits, set,
+                                                start, payload, 1);
 }
 
 /* The verified switch has distinct result storage for the tag and payload,
    including scalar zero and managed references. No GC occurs inside this entry. */
-static inline __attribute__((always_inline)) int64_t
-rinzu_aot_map_get_option_owner_mode(void *raw, int64_t type, int64_t bits, int64_t key_bits,
-                                    uint64_t *payload, unsigned owner_proven) {
-  RinzuContext *context = raw;
-  rinzu_managed_data_t *data = rinzu_context_data(context);
+static inline __attribute__((always_inline)) int64_t rinzu_aot_map_get_option_owner_mode(
+    RinzuContext *context, rinzu_managed_data_t *data, int64_t type, int64_t bits, int64_t key_bits,
+    uint64_t *payload, unsigned owner_proven) {
   size_t input_type = rinzu_data_type(type);
   const rinzu_value_type_t *layout = &data->schema->types[input_type];
   if (!payload || layout->kind != RINZU_VALUE_MAP)
@@ -1270,19 +1267,21 @@ rinzu_aot_map_get_option_owner_mode(void *raw, int64_t type, int64_t bits, int64
 
 int64_t rinzu_baseline_map_get_option(void *raw, int64_t type, int64_t bits, int64_t key,
                                       uint64_t *payload) {
-  return rinzu_aot_map_get_option_owner_mode(raw, type, bits, key, payload, 0);
+  return rinzu_aot_map_get_option_owner_mode(raw, rinzu_context_data(raw), type, bits, key, payload,
+                                             0);
 }
 int64_t rinzu_baseline_map_get_option_owner_proven(void *raw, int64_t type, int64_t bits,
                                                    int64_t key, uint64_t *payload) {
-  return rinzu_aot_map_get_option_owner_mode(raw, type, bits, key, payload, 1);
+  return rinzu_aot_map_get_option_owner_mode(raw, rinzu_context_data(raw), type, bits, key, payload,
+                                             1);
 }
 
 /* The compiler supplies the completed, proven root vector from the Allocation
    safepoint for this very operation. A pending poll status prevents the
    operation and its logical allocation charge. None and Some remain 0 and 1. */
-static inline __attribute__((always_inline)) int rinzu_aot_poll_option(RinzuContext *context,
-                                                                       uint64_t publication) {
-  if (rinzu_aot_publish_root_frame(context, publication >> 1, 0, 1))
+static inline __attribute__((always_inline)) int
+rinzu_aot_poll_option(RinzuContext *context, uint64_t publication, rinzu_managed_data_t **data) {
+  if (rinzu_aot_publish_root_frame(context, publication >> 1, 0, 1, data))
     return 1;
   if (publication & 1)
     context->failure_origin = 0;
@@ -1291,39 +1290,44 @@ static inline __attribute__((always_inline)) int rinzu_aot_poll_option(RinzuCont
 int64_t rinzu_baseline_polled_indexed_option_owner_proven(void *raw, int64_t type, int64_t bits,
                                                           int64_t index, uint64_t *payload,
                                                           uint64_t publication) {
-  if (rinzu_aot_poll_option(raw, publication))
+  rinzu_managed_data_t *data;
+  if (rinzu_aot_poll_option(raw, publication, &data))
     return -1;
-  return rinzu_aot_indexed_option_owner_mode(raw, type, bits, index, payload, 1);
+  return rinzu_aot_indexed_option_owner_mode(raw, data, type, bits, index, payload, 1);
 }
 int64_t rinzu_baseline_polled_bytes_read_int64_le_owner_proven(void *raw, int64_t type,
                                                                int64_t bits, int64_t index,
                                                                uint64_t *payload,
                                                                uint64_t publication) {
-  if (rinzu_aot_poll_option(raw, publication))
+  rinzu_managed_data_t *data;
+  if (rinzu_aot_poll_option(raw, publication, &data))
     return -1;
-  return rinzu_aot_bytes_read_int64_le_owner_mode(raw, type, bits, index, payload, 1);
+  return rinzu_aot_bytes_read_int64_le_owner_mode(raw, data, type, bits, index, payload, 1);
 }
 int64_t rinzu_baseline_polled_bytes_find_option_owner_proven(void *raw, int64_t in_set,
                                                              int64_t bits, int64_t set,
                                                              int64_t start, uint64_t *payload,
                                                              uint64_t publication) {
-  if (rinzu_aot_poll_option(raw, publication))
+  rinzu_managed_data_t *data;
+  if (rinzu_aot_poll_option(raw, publication, &data))
     return -1;
-  return rinzu_aot_bytes_find_option_owner_mode(raw, in_set, bits, set, start, payload, 1);
+  return rinzu_aot_bytes_find_option_owner_mode(raw, data, in_set, bits, set, start, payload, 1);
 }
 int64_t rinzu_baseline_polled_map_get_option_owner_proven(void *raw, int64_t type, int64_t bits,
                                                           int64_t key, uint64_t *payload,
                                                           uint64_t publication) {
-  if (rinzu_aot_poll_option(raw, publication))
+  rinzu_managed_data_t *data;
+  if (rinzu_aot_poll_option(raw, publication, &data))
     return -1;
-  return rinzu_aot_map_get_option_owner_mode(raw, type, bits, key, payload, 1);
+  return rinzu_aot_map_get_option_owner_mode(raw, data, type, bits, key, payload, 1);
 }
 int64_t rinzu_baseline_polled_bytes_slice_owner_proven(void *raw, int64_t result, int64_t bits,
                                                        int64_t start, int64_t end,
                                                        uint64_t publication) {
-  if (rinzu_aot_poll_option(raw, publication))
+  rinzu_managed_data_t *data;
+  if (rinzu_aot_poll_option(raw, publication, &data))
     return -1;
-  return rinzu_aot_bytes_slice_payload_owner_mode(raw, result, bits, start, end, 1);
+  return rinzu_aot_bytes_slice_payload_owner_mode(raw, data, result, bits, start, end, 1);
 }
 
 /* The caller has checked the exact fixed layout and the Owner. Validate

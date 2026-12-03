@@ -252,8 +252,9 @@ rinzu_aot_validate_publication(rinzu_managed_data_t *data, const rinzu_managed_f
 /* The generated stores have completed, with no call or suspension between the
    first store and this publication. Native writes still use prepare/commit.
    A mask of all ones requests the checked entry for any vector size. */
-static inline __attribute__((always_inline)) int64_t rinzu_aot_publish_root_frame(
-    RinzuContext *context, size_t count, uint64_t unchecked, unsigned owner_proven) {
+static inline __attribute__((always_inline)) int64_t
+rinzu_aot_publish_root_frame(RinzuContext *context, size_t count, uint64_t unchecked,
+                             unsigned owner_proven, rinzu_managed_data_t **published_data) {
   rinzu_managed_frame_t *frame = context->roots.current;
   if (!frame || frame->writing)
     rinzu_failure_fatal();
@@ -266,17 +267,21 @@ static inline __attribute__((always_inline)) int64_t rinzu_aot_publish_root_fram
     rinzu_failure_fatal();
   if (unchecked)
     rinzu_aot_validate_publication(data, frame, unchecked);
+  // The Domain keeps this address across collection; a fused query can
+  // reuse it when it resumes on the same Owner after the poll.
+  if (published_data)
+    *published_data = data;
   if (rinzu_managed_gc_due(data))
     rinzu_managed_collect(data, &context->roots);
   (void)rinzu_aot_poll_context(context);
   return context->pending.current.primary != 0;
 }
 int64_t rinzu_baseline_publish_root_frame(void *raw, uint64_t count, uint64_t unchecked) {
-  return rinzu_aot_publish_root_frame(raw, count, unchecked, 0);
+  return rinzu_aot_publish_root_frame(raw, count, unchecked, 0, NULL);
 }
 int64_t rinzu_baseline_publish_root_frame_owner_proven(void *raw, uint64_t count,
                                                        uint64_t unchecked) {
-  return rinzu_aot_publish_root_frame(raw, count, unchecked, 1);
+  return rinzu_aot_publish_root_frame(raw, count, unchecked, 1, NULL);
 }
 
 /* Immutable compiler selector, independent of C14's Owner authority. The
