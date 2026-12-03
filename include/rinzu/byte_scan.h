@@ -40,11 +40,35 @@ static inline size_t rinzu_byte_find_range(const unsigned char *source, size_t l
 }
 #endif
 
+/* A singleton set does not need a membership table. Pack the success
+   bytes into nibbles to obtain the first matching byte in a full block. */
+static inline size_t rinzu_byte_find_one(const unsigned char *source, size_t length, size_t start,
+                                         unsigned char needle, int in_set) {
+#if defined(__aarch64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+  uint8x16_t byte = vdupq_n_u8(needle);
+  uint8x16_t invert = vdupq_n_u8(in_set ? 0 : UINT8_MAX);
+  while (length - start >= 16) {
+    uint8x16_t match = veorq_u8(vceqq_u8(vld1q_u8(source + start), byte), invert);
+    uint8x8_t packed = vshrn_n_u16(vreinterpretq_u16_u8(match), 4);
+    uint64_t hits = vget_lane_u64(vreinterpret_u64_u8(packed), 0);
+    if (hits)
+      return start + (size_t)__builtin_ctzll(hits) / 4;
+    start += 16;
+  }
+#endif
+  for (size_t i = start; i < length; ++i)
+    if ((source[i] == needle) == in_set)
+      return i;
+  return SIZE_MAX;
+}
+
 static inline size_t rinzu_byte_find_set(const unsigned char *source, size_t length,
                                          const unsigned char *set, size_t count, size_t start,
                                          int in_set) {
   if (start >= length)
     return SIZE_MAX;
+  if (count == 1)
+    return rinzu_byte_find_one(source, length, start, set[0], in_set);
 #if defined(__aarch64__)
   /* Endpoint equality keeps the comparison within the table. Check the whole set
      before interpreting it as a consecutive range. */

@@ -41,6 +41,19 @@ fn checks() {
     if lower != bytesApi.from(b"\x00azaz\xff\x80\r\n") || original != data || data == lower {
         rinzu.core.panic("invalidCase");
     }
+    let wide = bytesApi.from(b"\xffAAAAAAAAAAAAAA\xff\xffAAAAAAAAAAAAAA\xffA\xff");
+    let high = bytesApi.from(b"\xff");
+    let other = bytesApi.from(b"A");
+    found(bytesApi.findAny(wide, high, 0), 0);
+    found(bytesApi.findAny(wide, high, 1), 15);
+    found(bytesApi.findAny(wide, high, 15), 15);
+    found(bytesApi.findAny(wide, high, 16), 16);
+    found(bytesApi.findAny(wide, high, 17), 31);
+    found(bytesApi.findAny(wide, high, 32), 33);
+    found(bytesApi.findAny(wide, high, 34), -1);
+    found(bytesApi.findNotAny(wide, other, 1), 15);
+    found(bytesApi.findNotAny(wide, other, 17), 31);
+    found(bytesApi.findNotAny(wide, other, 32), 33);
     found(bytesApi.findAny(data, bytesApi.from(b"Z"), 0), 2);
     found(bytesApi.findAny(data, bytesApi.from(b"Z"), 3), 4);
     found(bytesApi.findAny(data, bytesApi.from(b"\x00\xff"), 1), 5);
