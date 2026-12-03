@@ -95,6 +95,9 @@ pub(super) fn define_function<M: Module>(
                 ))
             })
             .collect();
+        // Frame proofs refer to indices in the pruned root vector. Targets
+        // emitting the complete vector retain checked membership validation.
+        let use_frame_proofs = runtime_functions.direct_c_context;
         let runtime_refs = RuntimeFunctionRefs {
             linked: linked.as_ref(),
             proven_owner_operations: runtime_functions
@@ -122,14 +125,18 @@ pub(super) fn define_function<M: Module>(
             option_calls,
             dead_temporary_roots: HashSet::new(),
             dead_local_roots: HashSet::new(),
-            proven_frame_roots: runtime_functions
-                .proven_frame_roots
-                .get(&function.name)
+            proven_frame_roots: use_frame_proofs
+                .then(|| runtime_functions.proven_frame_roots.get(&function.name))
+                .flatten()
                 .cloned()
                 .unwrap_or_default(),
-            proven_frame_memberships: runtime_functions
-                .proven_frame_memberships
-                .get(&function.name)
+            proven_frame_memberships: use_frame_proofs
+                .then(|| {
+                    runtime_functions
+                        .proven_frame_memberships
+                        .get(&function.name)
+                })
+                .flatten()
                 .cloned()
                 .unwrap_or_default(),
             function_index,
@@ -166,14 +173,17 @@ pub(super) fn define_function<M: Module>(
                 .declare_func_in_func(runtime_functions.publish_roots, &mut context.func),
             prepare_roots: module
                 .declare_func_in_func(runtime_functions.prepare_roots, &mut context.func),
+            root_frame: runtime_functions
+                .root_frame
+                .map(|id| module.declare_func_in_func(id, &mut context.func)),
+            reserve_root_frame: runtime_functions
+                .reserve_root_frame
+                .map(|id| module.declare_func_in_func(id, &mut context.func)),
+            publish_root_frame: runtime_functions
+                .publish_root_frame
+                .map(|id| module.declare_func_in_func(id, &mut context.func)),
             commit_roots: module
                 .declare_func_in_func(runtime_functions.commit_roots, &mut context.func),
-            commit_proven_roots: runtime_functions
-                .commit_proven_roots
-                .map(|id| module.declare_func_in_func(id, &mut context.func)),
-            commit_partial_roots: runtime_functions
-                .commit_partial_roots
-                .map(|id| module.declare_func_in_func(id, &mut context.func)),
             construct: module.declare_func_in_func(runtime_functions.construct, &mut context.func),
             construct_option: runtime_functions
                 .construct_option
@@ -404,9 +414,10 @@ struct RuntimeFunctionRefs<'a> {
     entry: cranelift_codegen::ir::FuncRef,
     publish_roots: cranelift_codegen::ir::FuncRef,
     prepare_roots: cranelift_codegen::ir::FuncRef,
+    root_frame: Option<cranelift_codegen::ir::FuncRef>,
+    reserve_root_frame: Option<cranelift_codegen::ir::FuncRef>,
+    publish_root_frame: Option<cranelift_codegen::ir::FuncRef>,
     commit_roots: cranelift_codegen::ir::FuncRef,
-    commit_proven_roots: Option<cranelift_codegen::ir::FuncRef>,
-    commit_partial_roots: Option<cranelift_codegen::ir::FuncRef>,
     construct: cranelift_codegen::ir::FuncRef,
     construct_option: Option<cranelift_codegen::ir::FuncRef>,
     unpack_option: Option<cranelift_codegen::ir::FuncRef>,
@@ -666,6 +677,19 @@ fn lower_function(
     let descriptor = builder.inst_results(entered)[0];
     let source_region = builder.ins().band_imm_s(descriptor, -2);
     let source_traced = builder.ins().band_imm_s(descriptor, 1);
+    let root_frame = runtime.root_frame.and_then(|entry| {
+        let needs_frame = function.blocks.iter().any(|block| {
+            block.operations.iter().any(|operation| {
+                matches!(&operation.kind,
+                    OperationKind::GcSafepoint { stack_map, .. } if !stack_map.roots.is_empty()
+                )
+            })
+        });
+        needs_frame.then(|| {
+            let call = builder.ins().call(entry, &[context_value]);
+            builder.inst_results(call)[0]
+        })
+    });
 
     let value_types: HashMap<_, _> = function
         .blocks
@@ -729,6 +753,7 @@ fn lower_function(
             context_value,
             source_region,
             source_traced,
+            root_frame,
             &blocks,
             &locals,
             &bound_locals,
@@ -809,6 +834,7 @@ fn lower_block_operations(
     context_value: Value,
     source_region: Value,
     source_traced: Value,
+    root_frame: Option<Value>,
     blocks: &HashMap<BlockId, cranelift_codegen::ir::Block>,
     locals: &HashMap<String, Variable>,
     bound_locals: &HashMap<String, Variable>,
@@ -1654,12 +1680,16 @@ fn lower_block_operations(
                     );
                     builder.inst_results(call)[0]
                 } else {
-                    let prepared = builder
-                        .ins()
-                        .call(runtime.prepare_roots, &[context_value, count]);
-                    let address = builder.inst_results(prepared)[0];
-                    // The compiler owns this region. Only aligned root stores
-                    // may appear between prepare and commit: no GC or reentry.
+                    let address = if let Some(frame) = root_frame {
+                        root_frame_buffer(builder, runtime, context_value, frame, count)
+                    } else {
+                        let prepared = builder
+                            .ins()
+                            .call(runtime.prepare_roots, &[context_value, count]);
+                        builder.inst_results(prepared)[0]
+                    };
+                    // The buffer is private to this activation. No calls or
+                    // control transitions may separate these stores from publication.
                     for (index, root) in live.iter().enumerate() {
                         builder.ins().store(
                             cranelift_codegen::ir::MemFlagsData::new(),
@@ -1672,47 +1702,30 @@ fn lower_block_operations(
                             )?,
                         );
                     }
-                    let known = runtime
-                        .proven_frame_memberships
-                        .get(&(block.id, operation_index))
-                        .copied()
-                        .unwrap_or(0);
-                    let all = if live.len() == 64 {
-                        u64::MAX
-                    } else if live.len() < 64 {
-                        (1_u64 << live.len()) - 1
-                    } else {
-                        0
-                    };
-                    let (name, commit) = if runtime
-                        .proven_frame_roots
-                        .contains(&(block.id, operation_index))
-                        || (all != 0 && known == all)
-                    {
-                        (
-                            "commit_proven_roots_poll",
-                            runtime
-                                .commit_proven_roots
-                                .expect("C membership proof entry"),
-                        )
-                    } else if known != 0 && all != 0 {
-                        (
-                            "commit_partial_roots_poll",
-                            runtime
-                                .commit_partial_roots
-                                .expect("C partial membership proof entry"),
+                    let call = if let Some(publish) = runtime.publish_root_frame {
+                        let key = (block.id, operation_index);
+                        let known = runtime
+                            .proven_frame_memberships
+                            .get(&key)
+                            .copied()
+                            .unwrap_or(0);
+                        let unchecked = if runtime.proven_frame_roots.contains(&key) {
+                            0
+                        } else if live.len() <= u64::BITS as usize && known != 0 {
+                            (u64::MAX >> (u64::BITS as usize - live.len())) & !known
+                        } else {
+                            u64::MAX
+                        };
+                        let unchecked = builder.ins().iconst(types::I64, unchecked as i64);
+                        builder.ins().call(
+                            owner_helper(runtime, "publish_root_frame", publish, owner_proven),
+                            &[context_value, count, unchecked],
                         )
                     } else {
-                        ("commit_roots_poll", runtime.commit_roots)
+                        builder
+                            .ins()
+                            .call(runtime.commit_roots, &[context_value, count])
                     };
-                    let mut arguments = vec![context_value, count];
-                    if name == "commit_partial_roots_poll" {
-                        arguments.push(builder.ins().iconst(types::I64, known as i64));
-                    }
-                    let call = builder.ins().call(
-                        owner_helper(runtime, name, commit, owner_proven),
-                        &arguments,
-                    );
                     builder.inst_results(call)[0]
                 };
                 if !is_cleanup {
@@ -3246,6 +3259,42 @@ fn value_of(values: &HashMap<ValueId, Value>, value: ValueId) -> Result<Value> {
         .get(&value)
         .copied()
         .ok_or_else(|| anyhow!("missing lowered value {value:?}"))
+}
+
+fn root_frame_buffer(
+    builder: &mut FunctionBuilder<'_>,
+    runtime: &RuntimeFunctionRefs<'_>,
+    context: Value,
+    frame: Value,
+    count: Value,
+) -> Value {
+    // The native activation retains its frame across calls and suspension.
+    // Reload storage after any possible native growth of that frame.
+    // The C ABI asserts the field offsets used here.
+    let flags = cranelift_codegen::ir::MemFlagsData::new();
+    let capacity = builder.ins().load(types::I64, flags, frame, 16);
+    let needs_growth = builder.ins().icmp(IntCC::UnsignedLessThan, capacity, count);
+    let grow = builder.create_block();
+    let ready = builder.create_block();
+    builder.set_cold_block(grow);
+    let address = builder.append_block_param(ready, types::I64);
+    let current = builder.ins().load(types::I64, flags, frame, 0);
+    builder
+        .ins()
+        .brif(needs_growth, grow, &[], ready, &[current.into()]);
+    builder.switch_to_block(grow);
+    builder.seal_block(grow);
+    let call = builder.ins().call(
+        runtime
+            .reserve_root_frame
+            .expect("native frame reservation"),
+        &[context, count],
+    );
+    let grown = builder.inst_results(call)[0];
+    builder.ins().jump(ready, &[grown.into()]);
+    builder.switch_to_block(ready);
+    builder.seal_block(ready);
+    address
 }
 
 fn stack_array(builder: &mut FunctionBuilder<'_>, values: &[Value]) -> Result<Value> {

@@ -112,6 +112,23 @@ int64_t rinzu_baseline_publish_roots(void *raw, const uint64_t *roots, int64_t c
 uint64_t *rinzu_baseline_prepare_roots(void *raw, int64_t count) {
   return rinzu_managed_prepare_roots(&((RinzuContext *)raw)->roots, count);
 }
+rinzu_managed_frame_t *rinzu_baseline_root_frame(void *raw) {
+  /* Private native ABI used by root_frame_buffer in the compiler. Frames are
+     stable until their managed function leaves. Native operations may grow
+     the backing storage but cannot replace this activation's frame. */
+  _Static_assert(sizeof(size_t) == 8, "root capacity width");
+  _Static_assert(offsetof(rinzu_managed_frame_t, roots) == 0, "root storage offset");
+  _Static_assert(offsetof(rinzu_managed_frame_t, capacity) == 16, "root capacity offset");
+  rinzu_managed_frame_t *frame = ((RinzuContext *)raw)->roots.current;
+  if (!frame || frame->writing)
+    rinzu_failure_fatal();
+  return frame;
+}
+
+uint64_t *rinzu_baseline_reserve_root_frame(void *raw, uint64_t count) {
+  return rinzu_managed_reserve_roots(&((RinzuContext *)raw)->roots, count);
+}
+
 int64_t rinzu_baseline_commit_roots(void *raw, int64_t count) {
   RinzuContext *context = raw;
   rinzu_managed_commit_roots(&context->roots, count);
@@ -199,6 +216,69 @@ int64_t rinzu_baseline_commit_proven_roots_poll_owner_proven(void *raw, int64_t 
   return context->pending.current.primary != 0;
 }
 
+static inline void rinzu_aot_validate_root_mask(rinzu_managed_data_t *data,
+                                                const rinzu_managed_frame_t *frame,
+                                                uint64_t unchecked) {
+  const uint64_t *roots = frame->roots;
+  rinzu_managed_lookup_entry_t *cache = data->lookup_cache;
+  while (unchecked) {
+    unsigned index = (unsigned)__builtin_ctzll(unchecked);
+    unchecked &= unchecked - 1;
+    uint64_t identity = roots[index];
+    if (identity > RINZU_MANAGED_HANDLE_BASE && identity <= INT64_MAX) {
+      if (cache &&
+          cache[(size_t)identity & (RINZU_MANAGED_LOOKUP_CACHE_CAPACITY - 1)].identity == identity)
+        continue;
+      if (!rinzu_managed_lookup_uncached_owned(data, identity))
+        rinzu_failure_fatal();
+    }
+  }
+}
+
+/* Keep the validation loop out of the fully proven publication's call frame. */
+static __attribute__((noinline)) void
+rinzu_aot_validate_publication(rinzu_managed_data_t *data, const rinzu_managed_frame_t *frame,
+                               uint64_t unchecked) {
+  if (unchecked == UINT64_MAX) {
+    rinzu_managed_validate_frame_owned(data, frame);
+  } else {
+    size_t count = frame->count;
+    if (count > 64 || (count < 64 && (unchecked >> count)))
+      rinzu_failure_fatal();
+    rinzu_aot_validate_root_mask(data, frame, unchecked);
+  }
+}
+
+/* The generated stores have completed, with no call or suspension between the
+   first store and this publication. Native writes still use prepare/commit.
+   A mask of all ones requests the checked entry for any vector size. */
+static inline __attribute__((always_inline)) int64_t rinzu_aot_publish_root_frame(
+    RinzuContext *context, size_t count, uint64_t unchecked, unsigned owner_proven) {
+  rinzu_managed_frame_t *frame = context->roots.current;
+  if (!frame || frame->writing)
+    rinzu_failure_fatal();
+  rinzu_managed_set_count(&context->roots, count);
+  context->roots.publications++;
+  rinzu_managed_data_t *data = rinzu_context_data(context);
+  if (!owner_proven)
+    rinzu_managed_owner(data);
+  if (data->live_views || data->view_allocations)
+    rinzu_failure_fatal();
+  if (unchecked)
+    rinzu_aot_validate_publication(data, frame, unchecked);
+  if (rinzu_gc_due(&data->gc) || (data->future_due && data->future_due(data->future_context)))
+    rinzu_managed_collect(data, &context->roots);
+  (void)rinzu_aot_poll_context(context);
+  return context->pending.current.primary != 0;
+}
+int64_t rinzu_baseline_publish_root_frame(void *raw, uint64_t count, uint64_t unchecked) {
+  return rinzu_aot_publish_root_frame(raw, count, unchecked, 0);
+}
+int64_t rinzu_baseline_publish_root_frame_owner_proven(void *raw, uint64_t count,
+                                                       uint64_t unchecked) {
+  return rinzu_aot_publish_root_frame(raw, count, unchecked, 1);
+}
+
 /* Immutable compiler selector, independent of C14's Owner authority. The
    complete vector remains published/traced. No prior-publication stamp,
    retirement epoch, cached pointer or mutable proof state is consulted. */
@@ -216,20 +296,7 @@ static inline int64_t rinzu_aot_commit_partial_roots_poll(void *raw, int64_t cou
   if (!known || (known & ~all))
     rinzu_failure_fatal();
   uint64_t unchecked = all & ~known;
-  const uint64_t *roots = context->roots.current->roots;
-  rinzu_managed_lookup_entry_t *cache = data->lookup_cache;
-  while (unchecked) {
-    unsigned index = (unsigned)__builtin_ctzll(unchecked);
-    unchecked &= unchecked - 1;
-    uint64_t identity = roots[index];
-    if (identity > RINZU_MANAGED_HANDLE_BASE && identity <= INT64_MAX) {
-      if (cache &&
-          cache[(size_t)identity & (RINZU_MANAGED_LOOKUP_CACHE_CAPACITY - 1)].identity == identity)
-        continue;
-      if (!rinzu_managed_lookup_uncached_owned(data, identity))
-        rinzu_failure_fatal();
-    }
-  }
+  rinzu_aot_validate_root_mask(data, context->roots.current, unchecked);
   if (rinzu_gc_due(&data->gc) || (data->future_due && data->future_due(data->future_context)))
     rinzu_managed_collect(data, &context->roots);
   (void)rinzu_aot_poll_context(context);

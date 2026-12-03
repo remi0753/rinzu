@@ -76,8 +76,6 @@ const FAILURE_SYMBOL: &str = "rinzu_baseline_has_failure";
 const ROOTS_SYMBOL: &str = "rinzu_baseline_publish_roots_poll";
 const PREPARE_ROOTS_SYMBOL: &str = "rinzu_baseline_prepare_roots";
 const COMMIT_ROOTS_SYMBOL: &str = "rinzu_baseline_commit_roots_poll";
-const COMMIT_PROVEN_ROOTS_SYMBOL: &str = "rinzu_baseline_commit_proven_roots_poll";
-const COMMIT_PARTIAL_ROOTS_SYMBOL: &str = "rinzu_baseline_commit_partial_roots_poll";
 const ENTRY_SYMBOL: &str = "rinzu_baseline_function_entry";
 const CONSTRUCT_SYMBOL: &str = "rinzu_baseline_construct";
 const UPDATE_RECORD_FIELD_SYMBOL: &str = "rinzu_baseline_update_record_field";
@@ -156,9 +154,10 @@ struct RuntimeFunctions {
     entry: FuncId,
     publish_roots: FuncId,
     prepare_roots: FuncId,
+    root_frame: Option<FuncId>,
+    reserve_root_frame: Option<FuncId>,
+    publish_root_frame: Option<FuncId>,
     commit_roots: FuncId,
-    commit_proven_roots: Option<FuncId>,
-    commit_partial_roots: Option<FuncId>,
     construct: FuncId,
     construct_option: Option<FuncId>,
     unpack_option: Option<FuncId>,
@@ -326,9 +325,8 @@ fn declare_runtime_functions<M: Module>(
         owner_helpers: if c_runtime {
             [
                 ("commit_roots_poll", 2),
-                ("commit_proven_roots_poll", 2),
-                ("commit_partial_roots_poll", 3),
                 ("publish_roots_poll", 3),
+                ("publish_root_frame", 3),
                 ("project", 5),
                 ("project_field", 4),
                 ("store_field", 5),
@@ -405,17 +403,16 @@ fn declare_runtime_functions<M: Module>(
         entry: declare(module, ENTRY_SYMBOL, 2, true)?,
         publish_roots: declare(module, ROOTS_SYMBOL, 3, true)?,
         prepare_roots: declare(module, PREPARE_ROOTS_SYMBOL, 2, true)?,
+        root_frame: c_runtime
+            .then(|| declare(module, "rinzu_baseline_root_frame", 1, true))
+            .transpose()?,
+        reserve_root_frame: c_runtime
+            .then(|| declare(module, "rinzu_baseline_reserve_root_frame", 2, true))
+            .transpose()?,
+        publish_root_frame: c_runtime
+            .then(|| declare(module, "rinzu_baseline_publish_root_frame", 3, true))
+            .transpose()?,
         commit_roots: declare(module, COMMIT_ROOTS_SYMBOL, 2, true)?,
-        commit_proven_roots: if c_runtime {
-            Some(declare(module, COMMIT_PROVEN_ROOTS_SYMBOL, 2, true)?)
-        } else {
-            None
-        },
-        commit_partial_roots: if c_runtime {
-            Some(declare(module, COMMIT_PARTIAL_ROOTS_SYMBOL, 3, true)?)
-        } else {
-            None
-        },
         construct: declare(module, CONSTRUCT_SYMBOL, 5, true)?,
         construct_option: c_runtime
             .then(|| declare(module, "rinzu_baseline_construct_option", 5, true))

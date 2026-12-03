@@ -340,11 +340,59 @@ static void check_fused_publication_poll(void) {
     }
   }
 }
+static void check_root_frame_publication(void) {
+  RinzuContext context = {0};
+  rinzu_managed_root_set_t attached = {0};
+  rinzu_managed_attach_roots(&context.data, &attached, &context.roots);
+  rinzu_managed_enter(&context.roots);
+  rinzu_managed_frame_t *frame = rinzu_baseline_root_frame(&context);
+  uint64_t first = rinzu_managed_string(&context.data, (const unsigned char *)"first", 5);
+  uint64_t second = rinzu_managed_string(&context.data, (const unsigned char *)"second", 6);
+  context.data.gc.stress = 1;
+  uint64_t *slots = rinzu_baseline_reserve_root_frame(&context, 2);
+  assert(frame->roots == slots && !frame->writing);
+  slots[0] = first;
+  slots[1] = second;
+  assert(!rinzu_baseline_publish_root_frame(&context, 2, 2));
+  assert(context.data.objects == 2 && context.data.published_root_count == 2);
+
+  /* Native calls can grow the same frame's buffer. A nested managed frame
+     cannot change the caller's frame identity. */
+  rinzu_managed_enter(&context.roots);
+  assert(rinzu_baseline_root_frame(&context) != frame);
+  rinzu_managed_leave(&context.roots);
+  slots = rinzu_managed_reserve_roots(&context.roots, 65);
+  assert(frame == rinzu_baseline_root_frame(&context) && frame->roots == slots);
+  for (size_t i = 0; i < 64; ++i)
+    slots[i] = 0;
+  slots[64] = second;
+  assert(!rinzu_baseline_publish_root_frame_owner_proven(&context, 65, UINT64_MAX));
+  assert(context.data.objects == 1 && context.data.published_root_count == 65);
+  assert(!rinzu_managed_lookup(&context.data, first));
+  assert(rinzu_managed_find(&context.data, second)->length == 6);
+
+  uint64_t third = rinzu_managed_string(&context.data, (const unsigned char *)"third", 5);
+  slots[64] = third;
+  context.cancel_after = 3;
+  rinzu_baseline_set_source(&context, 4, 11, 20);
+  assert(rinzu_baseline_publish_root_frame_owner_proven(&context, 65, 0));
+  assert(context.polls == 3 && context.roots.publications == 3);
+  assert(context.data.objects == 1 && context.data.published_root_count == 65);
+  assert(!rinzu_managed_lookup(&context.data, second));
+  assert(rinzu_managed_find(&context.data, third)->length == 5);
+  same_source(context.pending.current.primary_source, context.source);
+  rinzu_managed_leave(&context.roots);
+  assert(context.data.published_root_count == 0);
+  rinzu_managed_detach_roots(&context.data, &attached);
+  rinzu_managed_dispose(&context.roots);
+  rinzu_managed_data_dispose(&context.data);
+}
 int main(void) {
   check_source();
   check_source_region();
   check_empty_roots();
   check_fused_publication_poll();
+  check_root_frame_publication();
   puts("PASS poll reference, per-poll cancellation, source ranges, empty roots, Owner, views and "
        "GC");
   return 0;

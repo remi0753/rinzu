@@ -117,7 +117,9 @@ static inline void rinzu_managed_set_count(rinzu_managed_roots_t *state, size_t 
   rinzu_managed_frame_t *frame = state->current;
   if (!frame || count > frame->capacity || frame->count > frame->capacity)
     rinzu_failure_fatal();
-  if (state->domain_published_count && count != frame->count) {
+  if (count == frame->count)
+    return;
+  if (state->domain_published_count) {
     size_t total = *state->domain_published_count;
     if (total < frame->count)
       rinzu_failure_fatal();
