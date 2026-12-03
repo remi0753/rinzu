@@ -598,6 +598,41 @@ rinzu_managed_small_enum_slot_owned(rinzu_managed_data_t *data,
 }
 #endif
 
+/* Store a validated zero- or one-field non-Map value in its metadata. The
+   checked caller supplies the schema and any child slot. */
+static inline __attribute__((always_inline)) uint64_t rinzu_managed_small_composite_owned(
+    rinzu_managed_data_t *data, size_t type, const rinzu_value_type_t *descriptor, int64_t variant,
+    const rinzu_managed_slot_t *slots, size_t count, int allow_cache) {
+#if RINZU_MANAGED_SMALL_ENUM_MODE
+  uint16_t tag = 0;
+  rinzu_managed_small_enum_t *cached =
+      allow_cache ? rinzu_managed_small_enum_slot_owned(data, descriptor, type, (uint32_t)variant,
+                                                        slots, count, &tag, (allow_cache & 2) != 0)
+                  : NULL;
+  if (cached && cached->identity && cached->type == type && cached->variant == (uint32_t)variant &&
+      cached->tag == tag && rinzu_managed_lookup_owned(data, cached->identity)) {
+    return cached->identity;
+  }
+#else
+  (void)descriptor;
+  (void)allow_cache;
+#endif
+  rinzu_managed_value_t *value = rinzu_managed_new_owned(data, RINZU_MANAGED_COMPOSITE);
+  value->type = type;
+  value->has_variant = variant != -1;
+  value->variant = variant == -1 ? 0 : (uint32_t)variant;
+  value->count = count;
+  if (count) {
+    value->inline_slot = slots[0];
+    value->slots = &value->inline_slot;
+  }
+#if RINZU_MANAGED_SMALL_ENUM_MODE
+  if (cached)
+    *cached = (rinzu_managed_small_enum_t){type, value->identity, (uint32_t)variant, tag};
+#endif
+  return value->identity;
+}
+
 static inline int rinzu_managed_composite_impl_owned(rinzu_managed_data_t *data, size_t type,
                                                      int64_t variant,
                                                      const rinzu_managed_slot_t *slots,
@@ -620,38 +655,9 @@ static inline int rinzu_managed_composite_impl_owned(rinzu_managed_data_t *data,
     if (status)
       return status;
   }
-  /* A one-child Option/result/record needs no separate slots allocation. */
   if (descriptor->kind != RINZU_VALUE_MAP && count <= 1) {
-#if RINZU_MANAGED_SMALL_ENUM_MODE
-    uint16_t tag = 0;
-    rinzu_managed_small_enum_t *cached =
-        allow_cache
-            ? rinzu_managed_small_enum_slot_owned(data, descriptor, type, (uint32_t)variant, slots,
-                                                  count, &tag, (allow_cache & 2) != 0)
-            : NULL;
-    if (cached && cached->identity && cached->type == type &&
-        cached->variant == (uint32_t)variant && cached->tag == tag &&
-        rinzu_managed_lookup_owned(data, cached->identity)) {
-      *output = cached->identity;
-      return RINZU_VALUE_OK;
-    }
-#else
-    (void)allow_cache;
-#endif
-    rinzu_managed_value_t *value = rinzu_managed_new_owned(data, RINZU_MANAGED_COMPOSITE);
-    value->type = type;
-    value->has_variant = variant != -1;
-    value->variant = variant == -1 ? 0 : (uint32_t)variant;
-    value->count = count;
-    if (count) {
-      value->inline_slot = slots[0];
-      value->slots = &value->inline_slot;
-    }
-#if RINZU_MANAGED_SMALL_ENUM_MODE
-    if (cached)
-      *cached = (rinzu_managed_small_enum_t){type, value->identity, (uint32_t)variant, tag};
-#endif
-    *output = value->identity;
+    *output = rinzu_managed_small_composite_owned(data, type, descriptor, variant, slots, count,
+                                                  allow_cache);
     return RINZU_VALUE_OK;
   }
   rinzu_managed_slot_t *copy = count ? rinzu_failure_allocate(count * sizeof(*copy)) : NULL;

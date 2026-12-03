@@ -937,3 +937,43 @@ fn main() {
     assert_eq!(run.heap_objects, 0);
     assert!(run.collection_count >= run.allocation_count);
 }
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
+#[test]
+fn direct_option_returns_are_emitted_for_both_native_targets() {
+    use rinzu_abi::target::Target;
+    use rinzu_codegen::emit_static_sync_aot_object_for_target;
+
+    let artifact = compile_library(&SourceFile::new(
+        FileId(196),
+        "option-return.rinzu",
+        r#"
+fn produce(value: Int) -> Option<Int> {
+    return Option<Int>.Some(value: value);
+}
+fn main() {
+    switch produce(0) {
+        case Option.Some(value): {}
+        case Option.None: {}
+    }
+}
+"#,
+    ))
+    .unwrap();
+    for target in [Target::Aarch64AppleDarwin, Target::X86_64UnknownLinuxGnu] {
+        let executable =
+            emit_static_sync_aot_object_for_target(target, &artifact.ir, "main", |_| Ok(None))
+                .unwrap();
+        let suffix = b"_produce_option";
+        assert!(
+            executable
+                .object
+                .windows(suffix.len())
+                .any(|bytes| bytes == suffix),
+            "{target:?}"
+        );
+    }
+}

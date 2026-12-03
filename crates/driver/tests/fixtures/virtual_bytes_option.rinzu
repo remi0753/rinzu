@@ -3,6 +3,7 @@ import rinzu.process;
 import rinzu.bytes as bytesApi;
 import rinzu.core;
 import rinzu.list as listApi;
+import rinzu.map as mapApi;
 import rinzu.string as textApi;
 
 class Garbage {
@@ -80,8 +81,127 @@ fn entryAt(data: List<Garbage>, index: Int) -> Int {
     }
 }
 
+fn scan(data: ByteArray, set: ByteArray, start: Int, invert: Bool) -> Int {
+    if invert {
+        switch bytesApi.findNotAny(data, set, start) {
+            case Option.Some(index): {
+                return index;
+            }
+            case Option.None: {
+                return -1;
+            }
+        }
+    }
+    switch bytesApi.findAny(data, set, start) {
+        case Option.Some(index): {
+            return index;
+        }
+        case Option.None: {
+            return -1;
+        }
+    }
+}
+
+fn mapNumber(data: Map<Int, Int>, key: Int) -> Int {
+    switch mapApi.get(data, key) {
+        case Option.Some(value): {
+            return value;
+        }
+        case Option.None: {
+            return -1;
+        }
+    }
+}
+
+fn mapEntry(data: Map<ByteArray, Garbage>, key: ByteArray) -> Int {
+    switch mapApi.get(data, key) {
+        case Option.Some(entry): {
+            let label = f"root {entry.label}";
+            if label == "root kept" {
+                return entry.value;
+            }
+            return -2;
+        }
+        case Option.None: {
+            return -1;
+        }
+    }
+}
+
 fn escapedWord(data: List<Int>, index: Int) -> Option<Int> {
     return listApi.get(data, index);
+}
+
+fn chooseWord(include: Bool, value: Int) -> Option<Int> {
+    if include {
+        return Option<Int>.Some(value: value);
+    }
+    return Option<Int>.None();
+}
+
+fn chosenWord(include: Bool, value: Int) -> Int {
+    let selected = chooseWord(include, value);
+    switch selected {
+        case Option.Some(word): {
+            return word;
+        }
+        case Option.None: {
+            return -1;
+        }
+    }
+}
+
+fn heldWord(selected: Option<Int>) -> Int {
+    switch selected {
+        case Option.Some(word): {
+            return word;
+        }
+        case Option.None: {
+            return -1;
+        }
+    }
+}
+
+fn chooseEntry(include: Bool, value: Int) -> Option<Garbage> {
+    if include {
+        return Option<Garbage>.Some(value: Garbage(value: value, label: "kept"));
+    }
+    return Option<Garbage>.None();
+}
+
+fn chosenEntry(include: Bool, value: Int) -> Int {
+    switch chooseEntry(include, value) {
+        case Option.Some(entry): {
+            let label = f"root {entry.label}";
+            if label == "root kept" {
+                return entry.value;
+            }
+            return -2;
+        }
+        case Option.None: {
+            return -1;
+        }
+    }
+}
+
+fn withCleanup(state: Garbage, value: Int) -> Option<Int> {
+    try {
+        return Option<Int>.Some(value: value);
+    }
+    finally {
+        state.value = value;
+    }
+}
+
+fn nested(inner: Option<Int>) -> Int {
+    switch Option<Option<Int>>.Some(value: inner) {
+        case Option.Some(option): {
+            return heldWord(option);
+        }
+        case Option.None: {
+            return -2;
+        }
+    }
 }
 
 fn pressure() {
@@ -144,6 +264,35 @@ async fn main() {
         check(entryAt([Garbage(value: 37, label: "kept")], 1) == -1);
         check(escapedWord(words, 0) == Option<Int>.Some(value: 0));
         check(escapedWord(words, 3) == Option<Int>.None());
+        let zero = bytesApi.from(b"\x00");
+        let high = bytesApi.from(b"\x80\xff");
+        check(scan(input, zero, 0, false) == 0 && scan(input, zero, 1, false) == -1);
+        check(scan(input, high, 0, false) == 1 && scan(input, high, 2, false) == 2);
+        check(scan(input, high, 0, true) == 0 && scan(input, high, 1, true) == 3);
+        check(scan(input, empty, 4, true) == 4 && scan(input, empty, 0, false) == -1);
+        check(scan(input, high, smallest, false) == -1 && scan(input, high, largest, true) == -1);
+        check(scan(input, zero, 6, true) == -1 && scan(empty, zero, 0, false) == -1);
+        let numbers = {
+            1: 0, 2: smallest
+        };
+        check(mapNumber(numbers, 1) == 0 && mapNumber(numbers, 2) == smallest);
+        check(mapNumber(numbers, 3) == -1 && mapNumber({}, 1) == -1);
+        let entries = {
+            high: Garbage(value: 37, label: "kept")
+        };
+        check(mapEntry(entries, bytesApi.from(b"\x80\xff")) == 37 && mapEntry(entries, zero) == -1);
+        check(chosenWord(true, 0) == 0 && chosenWord(false, 0) == -1);
+        check(chosenWord(true, smallest) == smallest && chosenWord(true, largest) == largest);
+        check(chosenEntry(true, 37) == 37 && chosenEntry(false, 37) == -1);
+        check(nested(Option<Int>.Some(value: smallest)) == smallest);
+        check(nested(Option<Int>.None()) == -1);
+        let indirect: fn (Bool, Int) -> Option<Int> = chooseWord;
+        let saved = indirect(true, 0);
+        let state = Garbage(value: 0, label: "cleanup");
+        let cleaned = withCleanup(state, largest);
+        pressure();
+        check(heldWord(saved) == 0);
+        check(heldWord(cleaned) == largest && state.value == largest);
         let kept = leaf(input, 1, 3);
         pressure();
         check(kept == bytesApi.from(b"\x80\xff"));

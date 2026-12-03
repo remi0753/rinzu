@@ -3,12 +3,42 @@ mod frozen_cli;
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
-fn virtual_slice_payloads_preserve_c_jit_and_worker_roots() {
+fn virtual_option_payloads_preserve_jit_aot_and_worker_roots() {
     use std::{fs, path::Path, process::Command};
     let root = std::env::temp_dir().join(format!("rinzu-virtual-jit-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/virtual_bytes_option.rinzu");
+    let built = Command::new(frozen_cli::path())
+        .arg("build")
+        .arg(&source)
+        .arg("--output")
+        .arg(root.join("options"))
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    let bytes = fs::read(root.join("options.o")).unwrap();
+    let object = object::File::parse(bytes.as_slice()).unwrap();
+    use object::{Object, ObjectSymbol};
+    let symbols: Vec<_> = object
+        .symbols()
+        .filter_map(|symbol| symbol.name().ok())
+        .collect();
+    assert!(
+        symbols
+            .iter()
+            .any(|name| name.ends_with("_chooseWord_option"))
+    );
+    assert!(
+        symbols
+            .iter()
+            .any(|name| name.ends_with("_chooseEntry_option"))
+    );
+    assert!(
+        !symbols
+            .iter()
+            .any(|name| name.ends_with("_withCleanup_option"))
+    );
     for stress in ["0", "1"] {
         let report = root.join(format!("resources-{stress}.jsonl"));
         let result = Command::new(frozen_cli::path())
@@ -29,6 +59,15 @@ fn virtual_slice_payloads_preserve_c_jit_and_worker_roots() {
             String::from_utf8_lossy(&result.stdout)
                 .contains("C06:bytes-option:bounds:escape:gc:worker:alias:OK")
         );
+        let verify = Command::new(frozen_cli::path())
+            .arg("verify-aot")
+            .arg(&source)
+            .env("RINZU_GC_STRESS", stress)
+            .env("RINZU_ERROR_TRACE", "1")
+            .output()
+            .unwrap();
+        assert!(verify.status.success(), "AOT stress={stress}: {verify:?}");
+        assert!(String::from_utf8_lossy(&verify.stdout).contains("outcome=success"));
         let rows = fs::read_to_string(&report).unwrap();
         let last: serde_json::Value = serde_json::from_str(rows.lines().last().unwrap()).unwrap();
         for category in last["categories"].as_array().unwrap() {
@@ -40,6 +79,34 @@ fn virtual_slice_payloads_preserve_c_jit_and_worker_roots() {
             }
         }
     }
+    let limited = root.join("option-limit.rinzu");
+    fs::write(
+        &limited,
+        r#"
+fn select(value: Int) -> Option<Int> {
+    return Option<Int>.Some(value: value);
+}
+fn read(value: Int) -> Int {
+    switch select(value) {
+        case Option.Some(item): { return item; }
+        case Option.None: { return -1; }
+    }
+}
+fn main() {
+    let first = read(1);
+    let second = read(2);
+}
+"#,
+    )
+    .unwrap();
+    let verify = Command::new(frozen_cli::path())
+        .arg("verify-aot")
+        .arg(&limited)
+        .args(["--max-allocations", "1"])
+        .output()
+        .unwrap();
+    assert!(verify.status.success(), "{verify:?}");
+    assert!(String::from_utf8_lossy(&verify.stdout).contains("outcome=overloaded"));
     fs::remove_dir_all(root).unwrap();
 }
 

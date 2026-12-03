@@ -137,7 +137,8 @@ pub(crate) fn run(
     let (jit_memory, memory_audit) = JitMemory::new_with_audit()?;
     jit_builder.memory_provider(Box::new(jit_memory));
     let mut module = JITModule::new(jit_builder);
-    let runtime_functions = declare_runtime_functions(&mut module, module_ir, false, false, false)?;
+    let runtime_functions =
+        declare_runtime_functions(&mut module, module_ir, false, false, false, false)?;
     let functions = declare_managed_functions(&mut module, module_ir, Linkage::Local)?;
     let mut compile = CompileEvidence {
         stack_map_count: 0,
@@ -154,6 +155,7 @@ pub(crate) fn run(
             &runtime_functions,
             false,
             &mut compile,
+            None,
             None,
         )?;
         code_sizes.insert(function_index, code_size);

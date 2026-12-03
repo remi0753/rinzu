@@ -730,6 +730,17 @@ static int64_t rinzu_byte_operation(RinzuContext *context, rinzu_managed_data_t 
   return (int64_t)output;
 }
 
+static inline size_t rinzu_aot_map_probe_owned(rinzu_managed_data_t *data,
+                                               const rinzu_managed_value_t *map, size_t key_type,
+                                               rinzu_managed_slot_t key, uint64_t *hash) {
+  size_t bucket = 0, selected = SIZE_MAX;
+  if (rinzu_managed_value_hash(data, key_type, key, hash) ||
+      rinzu_managed_map_probe_owned(data, key_type, map->slots, map->map_index, key, *hash, &bucket,
+                                    &selected))
+    rinzu_failure_fatal();
+  return selected;
+}
+
 /* The closed catalog supplies slot tags; numeric bits never imply references. */
 static inline __attribute__((always_inline)) int64_t rinzu_aot_data_operation_owner_mode(
     void *raw, int64_t operation, int64_t result_type, const uint64_t *types, const uint64_t *bits,
@@ -845,11 +856,7 @@ static inline __attribute__((always_inline)) int64_t rinzu_aot_data_operation_ow
       operation == RINZU_DATA_MAP_REMOVE) {
     rinzu_managed_slot_t wanted = {bits[1], rinzu_program_slot_references[types[1]]};
     uint64_t hash = 0, output = 0;
-    size_t bucket = 0, selected = SIZE_MAX;
-    if (rinzu_managed_value_hash(data, layout->key, wanted, &hash) ||
-        rinzu_managed_map_probe_owned(data, layout->key, value->slots, value->map_index, wanted,
-                                      hash, &bucket, &selected))
-      rinzu_failure_fatal();
+    size_t selected = rinzu_aot_map_probe_owned(data, value, layout->key, wanted, &hash);
     if (operation == RINZU_DATA_MAP_GET) {
       rinzu_managed_slot_t child =
           selected == SIZE_MAX ? (rinzu_managed_slot_t){0} : value->slots[selected + 1];
@@ -1002,6 +1009,74 @@ static size_t rinzu_data_type(int64_t type) {
 static rinzu_managed_slot_t rinzu_data_slot(size_t type, uint64_t bits) {
   return (rinzu_managed_slot_t){bits, rinzu_program_slot_references[type]};
 }
+
+/* Both entries use the same nominal layout and child validation. A native
+   pair keeps the full payload word and makes the presence test independent
+   of its bits. Materialized Options keep the ordinary managed identity. */
+static inline const rinzu_value_type_t *rinzu_aot_option_layout(rinzu_managed_data_t *data,
+                                                                size_t type) {
+  const rinzu_value_type_t *layout = &data->schema->types[type];
+  if (layout->kind != RINZU_VALUE_ENUM || layout->variant_count != 2 ||
+      layout->variants[0].count != 0 || layout->variants[1].count != 1)
+    rinzu_failure_fatal();
+  return layout;
+}
+
+static inline __attribute__((always_inline)) int64_t rinzu_aot_construct_option_owner_mode(
+    void *raw, int64_t type, int64_t present, uint64_t bits, int64_t boxed, unsigned owner_proven) {
+  RinzuContext *context = raw;
+  rinzu_managed_data_t *data = rinzu_context_data(context);
+  size_t index = rinzu_data_type(type);
+  const rinzu_value_type_t *layout = rinzu_aot_option_layout(data, index);
+  if ((uint64_t)present > 1)
+    rinzu_failure_fatal();
+  if (context->max_allocations && context->allocations >= context->max_allocations) {
+    rinzu_failure_fail(&context->pending, 3, context->source);
+    return 0;
+  }
+  if (!owner_proven)
+    rinzu_managed_owner(data);
+  size_t child = layout->variants[1].types[0];
+  rinzu_managed_slot_t slot = present ? rinzu_data_slot(child, bits) : (rinzu_managed_slot_t){0};
+  if (present && rinzu_managed_slot_resolve_owned(data, child, slot, NULL))
+    rinzu_failure_fatal();
+  uint64_t result = boxed ? rinzu_managed_small_composite_owned(data, index, layout, present, &slot,
+                                                                (size_t)present, 1)
+                          : (uint64_t)present;
+  context->allocations += 1;
+  return (int64_t)result;
+}
+
+int64_t rinzu_baseline_construct_option(void *raw, int64_t type, int64_t present, uint64_t bits,
+                                        int64_t boxed) {
+  return rinzu_aot_construct_option_owner_mode(raw, type, present, bits, boxed, 0);
+}
+
+int64_t rinzu_baseline_construct_option_owner_proven(void *raw, int64_t type, int64_t present,
+                                                     uint64_t bits, int64_t boxed) {
+  return rinzu_aot_construct_option_owner_mode(raw, type, present, bits, boxed, 1);
+}
+
+/* Pattern binding is the first action on the Some edge. Resolve the parent
+   only once. The caller's typed roots still retain that parent and child. */
+int64_t rinzu_baseline_unpack_option(void *raw, int64_t bits, int64_t type, uint64_t *payload) {
+  rinzu_managed_data_t *data = rinzu_context_data(raw);
+  size_t index = rinzu_data_type(type);
+  rinzu_managed_owner(data);
+  const rinzu_value_type_t *layout = rinzu_aot_option_layout(data, index);
+  rinzu_managed_value_t *value = rinzu_managed_lookup_owned(data, (uint64_t)bits);
+  if (!payload || !value || value->kind != RINZU_MANAGED_COMPOSITE || value->type != index ||
+      !value->has_variant || value->variant > 1 || value->count != (size_t)value->variant)
+    rinzu_failure_fatal();
+  *payload = 0;
+  if (value->variant == 1) {
+    rinzu_managed_slot_t slot = value->slots[0];
+    if (rinzu_managed_slot_resolve_owned(data, layout->variants[1].types[0], slot, NULL))
+      rinzu_failure_fatal();
+    *payload = slot.bits;
+  }
+  return (int64_t)value->variant;
+}
 /* Only a verified leaf switch uses this representation. Both None (zero) and
    Some (a managed ByteArray identity) fit the existing reference root slots.
    The original logical Option charge is retained even though its physical
@@ -1120,6 +1195,80 @@ int64_t rinzu_baseline_bytes_read_int64_le(void *raw, int64_t type, int64_t bits
 int64_t rinzu_baseline_bytes_read_int64_le_owner_proven(void *raw, int64_t type, int64_t bits,
                                                         int64_t index, uint64_t *payload) {
   return rinzu_aot_bytes_read_int64_le_owner_mode(raw, type, bits, index, payload, 1);
+}
+
+/* A verified immediate switch can consume scalar scan results without an
+   allocated Option. Keep the same bounds and logical allocation charge. */
+static inline __attribute__((always_inline)) int64_t
+rinzu_aot_bytes_find_option_owner_mode(void *raw, int64_t in_set, int64_t bits, int64_t set_bits,
+                                       int64_t start, uint64_t *payload, unsigned owner_proven) {
+  RinzuContext *context = raw;
+  rinzu_managed_data_t *data = rinzu_context_data(context);
+  if (!owner_proven)
+    rinzu_managed_owner(data);
+  rinzu_managed_value_t *input = rinzu_managed_lookup_owned(data, (uint64_t)bits);
+  rinzu_managed_value_t *set = rinzu_managed_lookup_owned(data, (uint64_t)set_bits);
+  if (!payload || !input || input->kind != RINZU_MANAGED_BYTES || input->length > INT64_MAX ||
+      !set || set->kind != RINZU_MANAGED_BYTES || set->length > INT64_MAX)
+    rinzu_failure_fatal();
+  size_t found = SIZE_MAX;
+  if ((uint64_t)start < input->length)
+    found = rinzu_byte_find_set(input->bytes, input->length, set->bytes, set->length, (size_t)start,
+                                (int)in_set);
+  *payload = found == SIZE_MAX ? 0 : found;
+  context->allocations++;
+  return found != SIZE_MAX;
+}
+
+int64_t rinzu_baseline_bytes_find_option(void *raw, int64_t in_set, int64_t bits, int64_t set,
+                                         int64_t start, uint64_t *payload) {
+  return rinzu_aot_bytes_find_option_owner_mode(raw, in_set, bits, set, start, payload, 0);
+}
+int64_t rinzu_baseline_bytes_find_option_owner_proven(void *raw, int64_t in_set, int64_t bits,
+                                                      int64_t set, int64_t start,
+                                                      uint64_t *payload) {
+  return rinzu_aot_bytes_find_option_owner_mode(raw, in_set, bits, set, start, payload, 1);
+}
+
+/* The verified switch has distinct result storage for the tag and payload,
+   including scalar zero and managed references. No GC occurs inside this entry. */
+static inline __attribute__((always_inline)) int64_t
+rinzu_aot_map_get_option_owner_mode(void *raw, int64_t type, int64_t bits, int64_t key_bits,
+                                    uint64_t *payload, unsigned owner_proven) {
+  RinzuContext *context = raw;
+  rinzu_managed_data_t *data = rinzu_context_data(context);
+  size_t input_type = rinzu_data_type(type);
+  const rinzu_value_type_t *layout = &data->schema->types[input_type];
+  if (!payload || layout->kind != RINZU_VALUE_MAP)
+    rinzu_failure_fatal();
+  if (!owner_proven)
+    rinzu_managed_owner(data);
+  rinzu_managed_value_t *input;
+  if (rinzu_managed_slot_resolve_owned(data, input_type, (rinzu_managed_slot_t){(uint64_t)bits, 1},
+                                       &input) ||
+      input->collection_building)
+    rinzu_failure_fatal();
+  rinzu_managed_slot_t key = rinzu_data_slot(layout->key, (uint64_t)key_bits);
+  uint64_t hash = 0;
+  size_t selected = rinzu_aot_map_probe_owned(data, input, layout->key, key, &hash);
+  *payload = 0;
+  if (selected != SIZE_MAX) {
+    rinzu_managed_slot_t child = input->slots[selected + 1];
+    if (rinzu_managed_slot_resolve_owned(data, layout->value, child, NULL))
+      rinzu_failure_fatal();
+    *payload = child.bits;
+  }
+  context->allocations++;
+  return selected != SIZE_MAX;
+}
+
+int64_t rinzu_baseline_map_get_option(void *raw, int64_t type, int64_t bits, int64_t key,
+                                      uint64_t *payload) {
+  return rinzu_aot_map_get_option_owner_mode(raw, type, bits, key, payload, 0);
+}
+int64_t rinzu_baseline_map_get_option_owner_proven(void *raw, int64_t type, int64_t bits,
+                                                   int64_t key, uint64_t *payload) {
+  return rinzu_aot_map_get_option_owner_mode(raw, type, bits, key, payload, 1);
 }
 
 /* The caller has checked the exact fixed layout and the Owner. Validate

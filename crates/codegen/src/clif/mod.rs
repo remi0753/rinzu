@@ -17,6 +17,7 @@ mod link_values;
 mod lowering;
 pub mod native_abi;
 mod object;
+mod options;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use rinzu_abi::target::Target;
@@ -84,6 +85,8 @@ const DATA_OPERATION_SYMBOL: &str = "rinzu_baseline_data_operation";
 const BYTES_SLICE_PAYLOAD_SYMBOL: &str = "rinzu_baseline_bytes_slice_payload";
 const INDEXED_OPTION_SYMBOL: &str = "rinzu_baseline_indexed_option";
 const BYTES_READ_INT64_LE_SYMBOL: &str = "rinzu_baseline_bytes_read_int64_le";
+const BYTES_FIND_OPTION_SYMBOL: &str = "rinzu_baseline_bytes_find_option";
+const MAP_GET_OPTION_SYMBOL: &str = "rinzu_baseline_map_get_option";
 const BYTES_INT_LENGTH_SYMBOL: &str = "rinzu_baseline_bytes_int_length";
 const STRING_SCALAR_LENGTH_SYMBOL: &str = "rinzu_baseline_string_scalar_length";
 const COLLECTION_LENGTH_SYMBOL: &str = "rinzu_baseline_collection_length";
@@ -132,6 +135,7 @@ struct AsyncRuntimeFunctions {
 }
 
 struct RuntimeFunctions {
+    options: options::NativeOptions,
     link_values: bool,
     direct_c_context: bool,
     owned_imports: HashSet<FuncId>,
@@ -156,11 +160,15 @@ struct RuntimeFunctions {
     commit_proven_roots: Option<FuncId>,
     commit_partial_roots: Option<FuncId>,
     construct: FuncId,
+    construct_option: Option<FuncId>,
+    unpack_option: Option<FuncId>,
     update_record_field: FuncId,
     data_operation: FuncId,
     bytes_slice_payload: Option<FuncId>,
     indexed_option: Option<FuncId>,
     bytes_read_int64_le: Option<FuncId>,
+    bytes_find_option: Option<FuncId>,
+    map_get_option: Option<FuncId>,
     bytes_int_length: FuncId,
     string_scalar_length: FuncId,
     collection_length: FuncId,
@@ -263,6 +271,7 @@ fn declare_runtime_functions<M: Module>(
     source_async: bool,
     c_runtime: bool,
     direct_c_context: bool,
+    fixed_dispatch: bool,
 ) -> Result<RuntimeFunctions> {
     let frame_proofs = if c_runtime {
         rinzu_compiler::proven_frame_plans(ir)
@@ -301,6 +310,11 @@ fn declare_runtime_functions<M: Module>(
         None
     };
     Ok(RuntimeFunctions {
+        options: if c_runtime {
+            options::declare(module, ir, fixed_dispatch)?
+        } else {
+            options::NativeOptions::default()
+        },
         link_values: false,
         direct_c_context,
         proven_owner_operations: if c_runtime {
@@ -316,10 +330,13 @@ fn declare_runtime_functions<M: Module>(
                 ("publish_roots_poll", 3),
                 ("project", 5),
                 ("construct", 5),
+                ("construct_option", 5),
                 ("data_operation", 6),
                 ("bytes_slice_payload", 5),
                 ("indexed_option", 5),
                 ("bytes_read_int64_le", 5),
+                ("bytes_find_option", 6),
+                ("map_get_option", 5),
                 ("bytes_int_length", 2),
                 ("string_scalar_length", 2),
                 ("collection_length", 3),
@@ -397,6 +414,13 @@ fn declare_runtime_functions<M: Module>(
             None
         },
         construct: declare(module, CONSTRUCT_SYMBOL, 5, true)?,
+        construct_option: c_runtime
+            .then(|| declare(module, "rinzu_baseline_construct_option", 5, true))
+            .transpose()?,
+        unpack_option: c_runtime
+            .then(|| declare(module, "rinzu_baseline_unpack_option", 4, true))
+            .transpose()?,
+
         update_record_field: declare(module, UPDATE_RECORD_FIELD_SYMBOL, 5, true)?,
         data_operation: declare(module, DATA_OPERATION_SYMBOL, 6, true)?,
         bytes_slice_payload: if c_runtime {
@@ -411,6 +435,16 @@ fn declare_runtime_functions<M: Module>(
         },
         bytes_read_int64_le: if c_runtime {
             Some(declare(module, BYTES_READ_INT64_LE_SYMBOL, 5, true)?)
+        } else {
+            None
+        },
+        bytes_find_option: if c_runtime {
+            Some(declare(module, BYTES_FIND_OPTION_SYMBOL, 6, true)?)
+        } else {
+            None
+        },
+        map_get_option: if c_runtime {
+            Some(declare(module, MAP_GET_OPTION_SYMBOL, 5, true)?)
         } else {
             None
         },
@@ -478,7 +512,7 @@ pub(crate) fn inspect_clif(ir: &IrModule) -> Result<Vec<(String, String)>> {
     let isa = isa::native_isa(true)?;
     let builder = ObjectBuilder::new(isa, "rinzu-c-lowering-inventory", default_libcall_names())?;
     let mut module = ObjectModule::new(builder);
-    let runtime = declare_runtime_functions(&mut module, ir, true, true, true)?;
+    let runtime = declare_runtime_functions(&mut module, ir, true, true, true, false)?;
     let functions = declare_managed_functions(&mut module, ir, Linkage::Export)?;
     let mut compile = CompileEvidence {
         stack_map_count: 0,
@@ -496,6 +530,7 @@ pub(crate) fn inspect_clif(ir: &IrModule) -> Result<Vec<(String, String)>> {
             true,
             &mut compile,
             Some(&mut rows),
+            None,
         )?;
     }
     Ok(rows)

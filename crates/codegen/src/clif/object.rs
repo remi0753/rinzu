@@ -49,6 +49,7 @@ pub(crate) fn emit_aot(
         source_async,
         true,
         uses_direct_c_context(target),
+        descriptor,
     )?;
     // The descriptor reaches private managed code through relocations.
     let linkage = if descriptor {
@@ -81,7 +82,21 @@ pub(crate) fn emit_aot(
             true,
             &mut compile,
             None,
+            None,
         )?;
+        if let Some(entry) = runtime_functions.options.returns.get(&function.name) {
+            define_function(
+                &mut module,
+                function,
+                function_index,
+                &functions,
+                &runtime_functions,
+                true,
+                &mut compile,
+                None,
+                Some(*entry),
+            )?;
+        }
     }
     if descriptor {
         let native = plan_native

@@ -13,15 +13,17 @@ pub(super) fn define_function<M: Module>(
     colocate_runtime_calls: bool,
     evidence: &mut CompileEvidence,
     inspection: Option<&mut Vec<(String, String)>>,
+    option_entry: Option<FuncId>,
 ) -> Result<usize> {
     let info = functions
         .get(&function.name)
         .expect("all functions were declared");
     let mut context = module.make_context();
-    context.func.name = UserFuncName::user(1, info.id.as_u32());
+    let id = option_entry.unwrap_or(info.id);
+    context.func.name = UserFuncName::user(1, id.as_u32());
     context.func.signature = module
         .declarations()
-        .get_function_decl(info.id)
+        .get_function_decl(id)
         .signature
         .clone();
     let mut string_literals = HashMap::new();
@@ -68,6 +70,31 @@ pub(super) fn define_function<M: Module>(
                     supplant_settle: module
                         .declare_func_in_func(runtime.supplant_settle, &mut context.func),
                 });
+        let virtual_options = runtime_functions
+            .options
+            .virtuals
+            .get(&function.name)
+            .cloned()
+            .unwrap_or_default();
+        let option_calls = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.operations)
+            .filter_map(|op| {
+                let OperationKind::ManagedCall { target, .. } = &op.kind else {
+                    return None;
+                };
+                let result = op.result.as_ref()?;
+                if !virtual_options.values.contains(&result.id) {
+                    return None;
+                }
+                let &entry = runtime_functions.options.returns.get(target)?;
+                Some((
+                    target.clone(),
+                    module.declare_func_in_func(entry, &mut context.func),
+                ))
+            })
+            .collect();
         let runtime_refs = RuntimeFunctionRefs {
             linked: linked.as_ref(),
             proven_owner_operations: runtime_functions
@@ -86,7 +113,13 @@ pub(super) fn define_function<M: Module>(
                 .cloned()
                 .unwrap_or_default(),
             direct_source: runtime_functions.direct_c_context,
-            virtual_options: Default::default(),
+            virtual_options,
+            option_returns: option_entry.is_some(),
+            option_types: &runtime_functions.options.types,
+            option_projections: HashMap::new(),
+            option_switch_slots: HashMap::new(),
+            option_switch_projections: runtime_functions.options.projections.get(&function.name),
+            option_calls,
             dead_temporary_roots: HashSet::new(),
             dead_local_roots: HashSet::new(),
             proven_frame_roots: runtime_functions
@@ -142,6 +175,12 @@ pub(super) fn define_function<M: Module>(
                 .commit_partial_roots
                 .map(|id| module.declare_func_in_func(id, &mut context.func)),
             construct: module.declare_func_in_func(runtime_functions.construct, &mut context.func),
+            construct_option: runtime_functions
+                .construct_option
+                .map(|id| module.declare_func_in_func(id, &mut context.func)),
+            unpack_option: runtime_functions
+                .unpack_option
+                .map(|id| module.declare_func_in_func(id, &mut context.func)),
             update_record_field: module
                 .declare_func_in_func(runtime_functions.update_record_field, &mut context.func),
             data_operation: module
@@ -154,6 +193,12 @@ pub(super) fn define_function<M: Module>(
                 .map(|id| module.declare_func_in_func(id, &mut context.func)),
             indexed_option: runtime_functions
                 .indexed_option
+                .map(|id| module.declare_func_in_func(id, &mut context.func)),
+            bytes_find_option: runtime_functions
+                .bytes_find_option
+                .map(|id| module.declare_func_in_func(id, &mut context.func)),
+            map_get_option: runtime_functions
+                .map_get_option
                 .map(|id| module.declare_func_in_func(id, &mut context.func)),
             bytes_int_length: module
                 .declare_func_in_func(runtime_functions.bytes_int_length, &mut context.func),
@@ -292,7 +337,7 @@ pub(super) fn define_function<M: Module>(
         module.declare_function(&info.symbol, Linkage::Export, &info.signature)?;
     }
     module
-        .define_function(info.id, &mut context)
+        .define_function(id, &mut context)
         .with_context(|| format!("compile baseline function {}", function.name))?;
     let compiled = context
         .compiled_code()
@@ -328,6 +373,12 @@ struct RuntimeFunctionRefs<'a> {
     owner_helpers: BTreeMap<&'static str, cranelift_codegen::ir::FuncRef>,
     direct_source: bool,
     virtual_options: rinzu_compiler::VirtualOptions,
+    option_returns: bool,
+    option_types: &'a HashSet<String>,
+    option_projections: HashMap<ValueId, cranelift_codegen::ir::StackSlot>,
+    option_switch_slots: HashMap<ValueId, cranelift_codegen::ir::StackSlot>,
+    option_switch_projections: Option<&'a HashMap<ValueId, ValueId>>,
+    option_calls: HashMap<String, cranelift_codegen::ir::FuncRef>,
     dead_temporary_roots: HashSet<(BlockId, usize, ValueId)>,
     dead_local_roots: HashSet<(BlockId, usize, String)>,
     proven_frame_roots: HashSet<(BlockId, usize)>,
@@ -354,11 +405,15 @@ struct RuntimeFunctionRefs<'a> {
     commit_proven_roots: Option<cranelift_codegen::ir::FuncRef>,
     commit_partial_roots: Option<cranelift_codegen::ir::FuncRef>,
     construct: cranelift_codegen::ir::FuncRef,
+    construct_option: Option<cranelift_codegen::ir::FuncRef>,
+    unpack_option: Option<cranelift_codegen::ir::FuncRef>,
     update_record_field: cranelift_codegen::ir::FuncRef,
     data_operation: cranelift_codegen::ir::FuncRef,
     bytes_slice_payload: Option<cranelift_codegen::ir::FuncRef>,
     indexed_option: Option<cranelift_codegen::ir::FuncRef>,
     bytes_read_int64_le: Option<cranelift_codegen::ir::FuncRef>,
+    bytes_find_option: Option<cranelift_codegen::ir::FuncRef>,
+    map_get_option: Option<cranelift_codegen::ir::FuncRef>,
     bytes_int_length: cranelift_codegen::ir::FuncRef,
     string_scalar_length: cranelift_codegen::ir::FuncRef,
     collection_length: cranelift_codegen::ir::FuncRef,
@@ -461,8 +516,21 @@ fn lower_function(
     managed_signatures: &HashMap<usize, cranelift_codegen::ir::SigRef>,
     mut runtime: RuntimeFunctionRefs<'_>,
 ) -> Result<()> {
+    if let Some(projections) = runtime.option_switch_projections {
+        for (&scrutinee, &operand) in projections {
+            if !runtime.virtual_options.values.contains(&scrutinee) {
+                let slot =
+                    builder.create_sized_stack_slot(cranelift_codegen::ir::StackSlotData::new(
+                        cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
+                        8,
+                        3,
+                    ));
+                runtime.option_switch_slots.insert(scrutinee, slot);
+                runtime.option_projections.insert(operand, slot);
+            }
+        }
+    }
     if runtime.bytes_slice_payload.is_some() && runtime.direct_source {
-        runtime.virtual_options = rinzu_compiler::virtual_options(function);
         runtime.dead_temporary_roots = rinzu_compiler::dead_temporary_roots(function);
         runtime.dead_local_roots = rinzu_compiler::dead_local_roots(function);
     }
@@ -679,7 +747,14 @@ fn lower_function(
     let unwind = runtime.unwind.as_ref().unwrap();
     builder.switch_to_block(blocks[&unwind.return_target]);
     let returned = builder.use_var(unwind.return_value);
-    builder.ins().return_(&[returned]);
+    if runtime.option_returns {
+        // Fast return entries have no return with a cleanup chain.
+        builder
+            .ins()
+            .trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
+    } else {
+        builder.ins().return_(&[returned]);
+    }
     let paths = unwind.paths.borrow().clone();
     builder.switch_to_block(unwind.dispatch);
     let route = builder.use_var(unwind.variable);
@@ -899,6 +974,21 @@ fn lower_block_operations(
             {
                 // The verified Some edge can take the payload directly.
                 let value = value_of(values, *operand)?;
+                branch_after_runtime_call(
+                    builder,
+                    runtime,
+                    context_value,
+                    blocks,
+                    function.failure,
+                    &cleanup_chain,
+                );
+                Some(value)
+            }
+            OperationKind::EnumPayload { operand, .. }
+                if runtime.option_projections.contains_key(operand) =>
+            {
+                let slot = runtime.option_projections[operand];
+                let value = builder.ins().stack_load(types::I64, types::I64, slot, 0);
                 branch_after_runtime_call(
                     builder,
                     runtime,
@@ -1155,20 +1245,31 @@ fn lower_block_operations(
                         .map(|argument| value_of(values, *argument))
                         .collect::<Result<Vec<_>>>()?,
                 );
-                let function_index = runtime.number(
-                    builder,
-                    LinkValue::Function(i64::try_from(function_info.index)?),
-                );
-                let resolve = builder
-                    .ins()
-                    .call(runtime.resolve_dispatch, &[context_value, function_index]);
-                let address = builder.inst_results(resolve)[0];
-                let call = builder.ins().call_indirect(
-                    managed_signatures[&arguments.len()],
-                    address,
-                    &call_arguments,
-                );
-                let value = builder.inst_results(call)[0];
+                let value = if operation
+                    .result
+                    .as_ref()
+                    .is_some_and(|result| runtime.virtual_options.values.contains(&result.id))
+                    && let Some(&entry) = runtime.option_calls.get(target)
+                {
+                    let call = builder.ins().call(entry, &call_arguments);
+                    indexed_tag = Some(builder.inst_results(call)[0]);
+                    builder.inst_results(call)[1]
+                } else {
+                    let function_index = runtime.number(
+                        builder,
+                        LinkValue::Function(i64::try_from(function_info.index)?),
+                    );
+                    let resolve = builder
+                        .ins()
+                        .call(runtime.resolve_dispatch, &[context_value, function_index]);
+                    let address = builder.inst_results(resolve)[0];
+                    let call = builder.ins().call_indirect(
+                        managed_signatures[&arguments.len()],
+                        address,
+                        &call_arguments,
+                    );
+                    builder.inst_results(call)[0]
+                };
                 builder.ins().call(runtime.leave_dispatch, &[context_value]);
                 if let OperationKind::ManagedCall { error, .. } = &operation.kind {
                     branch_after_error_call(
@@ -1214,21 +1315,42 @@ fn lower_block_operations(
                     .iter()
                     .map(|id| value_of(values, *id))
                     .collect::<Result<Vec<_>>>()?;
-                // The verified closed signatures make scalar lengths leaf
-                // calls. Keep roots/source/error routing at this same IR site;
-                // only the compiler-owned metadata arrays and dispatch go.
+                // Keep roots and failure routing at the same IR site.
+                use rinzu_compiler::DataOperation;
                 let mut indexed_payload = None;
                 let virtual_option = operation
                     .result
                     .as_ref()
                     .is_some_and(|v| runtime.virtual_options.values.contains(&v.id));
                 let call = match kind {
-                    rinzu_compiler::DataOperation::BytesGet
-                    | rinzu_compiler::DataOperation::ListGet
-                    | rinzu_compiler::DataOperation::BytesReadInt64LE
+                    DataOperation::BytesGet
+                    | DataOperation::ListGet
+                    | DataOperation::BytesReadInt64LE
+                    | DataOperation::BytesFindAny
+                    | DataOperation::BytesFindNotAny
+                    | DataOperation::MapGet
                         if virtual_option =>
                     {
-                        let ty = runtime.type_number(builder, &argument_types[0])?;
+                        let (name, helper) = match kind {
+                            DataOperation::BytesReadInt64LE => {
+                                ("bytes_read_int64_le", runtime.bytes_read_int64_le)
+                            }
+                            DataOperation::BytesFindAny | DataOperation::BytesFindNotAny => {
+                                ("bytes_find_option", runtime.bytes_find_option)
+                            }
+                            DataOperation::MapGet => ("map_get_option", runtime.map_get_option),
+                            _ => ("indexed_option", runtime.indexed_option),
+                        };
+                        let selector = if matches!(
+                            kind,
+                            DataOperation::BytesFindAny | DataOperation::BytesFindNotAny
+                        ) {
+                            builder
+                                .ins()
+                                .iconst(types::I64, i64::from(*kind == DataOperation::BytesFindAny))
+                        } else {
+                            runtime.type_number(builder, &argument_types[0])?
+                        };
                         let slot = builder.create_sized_stack_slot(
                             cranelift_codegen::ir::StackSlotData::new(
                                 cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
@@ -1238,32 +1360,20 @@ fn lower_block_operations(
                         );
                         indexed_payload = Some(slot);
                         let address = builder.ins().stack_addr(types::I64, slot, 0);
-                        let (name, checked) =
-                            if *kind == rinzu_compiler::DataOperation::BytesReadInt64LE {
-                                (
-                                    "bytes_read_int64_le",
-                                    runtime
-                                        .bytes_read_int64_le
-                                        .expect("C little-endian read entry"),
-                                )
-                            } else {
-                                (
-                                    "indexed_option",
-                                    runtime.indexed_option.expect("C indexed option entry"),
-                                )
-                            };
+                        let mut arguments = vec![context_value, selector];
+                        arguments.extend(argument_values);
+                        arguments.push(address);
                         builder.ins().call(
-                            owner_helper(runtime, name, checked, owner_proven),
-                            &[
-                                context_value,
-                                ty,
-                                argument_values[0],
-                                argument_values[1],
-                                address,
-                            ],
+                            owner_helper(
+                                runtime,
+                                name,
+                                helper.expect("C virtual option entry"),
+                                owner_proven,
+                            ),
+                            &arguments,
                         )
                     }
-                    rinzu_compiler::DataOperation::BytesSlice if virtual_option => {
+                    DataOperation::BytesSlice if virtual_option => {
                         let result =
                             runtime.type_number(builder, &operation.result.as_ref().unwrap().ty)?;
                         builder.ins().call(
@@ -1282,7 +1392,7 @@ fn lower_block_operations(
                             ],
                         )
                     }
-                    rinzu_compiler::DataOperation::BytesLength => builder.ins().call(
+                    DataOperation::BytesLength => builder.ins().call(
                         owner_helper(
                             runtime,
                             "bytes_int_length",
@@ -1291,7 +1401,7 @@ fn lower_block_operations(
                         ),
                         &[context_value, argument_values[0]],
                     ),
-                    rinzu_compiler::DataOperation::StringLength => builder.ins().call(
+                    DataOperation::StringLength => builder.ins().call(
                         owner_helper(
                             runtime,
                             "string_scalar_length",
@@ -1300,8 +1410,7 @@ fn lower_block_operations(
                         ),
                         &[context_value, argument_values[0]],
                     ),
-                    rinzu_compiler::DataOperation::ListLength
-                    | rinzu_compiler::DataOperation::MapLength => {
+                    DataOperation::ListLength | DataOperation::MapLength => {
                         let ty = runtime.type_number(builder, &argument_types[0])?;
                         builder.ins().call(
                             owner_helper(
@@ -1359,24 +1468,60 @@ fn lower_block_operations(
                 cleanup_chain: operation_cleanup,
                 ..
             } => {
-                let type_id =
-                    runtime.type_number(builder, &operation.result.as_ref().unwrap().ty)?;
-                let fields = builder
-                    .ins()
-                    .iconst(types::I64, i64::try_from(arguments.len())?);
-                let argument_values = arguments
-                    .iter()
-                    .map(|value| value_of(values, *value))
-                    .collect::<Result<Vec<_>>>()?;
-                let argument_array = stack_array(builder, &argument_values)?;
-                let variant = builder
-                    .ins()
-                    .iconst(types::I64, variant.map(i64::from).unwrap_or(-1));
-                let call = builder.ins().call(
-                    owner_helper(runtime, "construct", runtime.construct, owner_proven),
-                    &[context_value, type_id, variant, argument_array, fields],
-                );
-                let value = builder.inst_results(call)[0];
+                let result = operation.result.as_ref().unwrap();
+                let type_id = runtime.type_number(builder, &result.ty)?;
+                let value = if let Type::Named(name) = &result.ty
+                    && runtime.option_types.contains(name)
+                {
+                    let present = i64::from(variant.expect("verified Option tag"));
+                    let tag = builder.ins().iconst(types::I64, present);
+                    let payload = arguments
+                        .first()
+                        .map(|id| value_of(values, *id))
+                        .transpose()?
+                        .unwrap_or_else(|| builder.ins().iconst(types::I64, 0));
+                    let return_pair = runtime.option_returns
+                        && matches!(
+                            block.terminator,
+                            Terminator::Return { value: Some(id), .. } if id == result.id
+                        );
+                    let boxed =
+                        !return_pair && !runtime.virtual_options.values.contains(&result.id);
+                    let boxed_arg = builder.ins().iconst(types::I64, i64::from(boxed));
+                    let call = builder.ins().call(
+                        owner_helper(
+                            runtime,
+                            "construct_option",
+                            runtime.construct_option.expect("C Option constructor"),
+                            owner_proven,
+                        ),
+                        &[context_value, type_id, tag, payload, boxed_arg],
+                    );
+                    let result = builder.inst_results(call)[0];
+                    if boxed {
+                        result
+                    } else {
+                        indexed_tag = Some(result);
+                        payload
+                    }
+                } else {
+                    let fields = builder
+                        .ins()
+                        .iconst(types::I64, i64::try_from(arguments.len())?);
+                    let argument_values = arguments
+                        .iter()
+                        .map(|value| value_of(values, *value))
+                        .collect::<Result<Vec<_>>>()?;
+                    let argument_array = stack_array(builder, &argument_values)?;
+                    let variant = builder
+                        .ins()
+                        .iconst(types::I64, variant.map(i64::from).unwrap_or(-1));
+                    let call = builder.ins().call(
+                        owner_helper(runtime, "construct", runtime.construct, owner_proven),
+                        &[context_value, type_id, variant, argument_array, fields],
+                    );
+                    builder.inst_results(call)[0]
+                };
                 branch_after_runtime_call(
                     builder,
                     runtime,
@@ -2355,7 +2500,10 @@ fn lower_terminator(
                 .transpose()?
                 .unwrap_or_else(|| builder.ins().iconst(types::I64, 0));
 
-            if cleanup_chain.is_empty() {
+            if runtime.option_returns {
+                let tag = indexed_tag.expect("verified direct Option return");
+                builder.ins().return_(&[tag, value]);
+            } else if cleanup_chain.is_empty() {
                 builder.ins().return_(&[value]);
             } else {
                 let unwind = runtime.unwind.as_ref().unwrap();
@@ -2380,7 +2528,11 @@ fn lower_terminator(
         }
         Terminator::Fail | Terminator::Unreachable => {
             let zero = builder.ins().iconst(types::I64, 0);
-            builder.ins().return_(&[zero]);
+            if runtime.option_returns {
+                builder.ins().return_(&[zero, zero]);
+            } else {
+                builder.ins().return_(&[zero]);
+            }
         }
         Terminator::Switch {
             value,
@@ -2395,9 +2547,17 @@ fn lower_terminator(
                 builder.ins().uextend(types::I64, present)
             } else {
                 let ty = runtime.type_number(builder, &Type::Named(identity.clone()))?;
-                let call = builder
-                    .ins()
-                    .call(runtime.enum_variant, &[context_value, bits, ty]);
+                let call = if let Some(&slot) = runtime.option_switch_slots.get(value) {
+                    let address = builder.ins().stack_addr(types::I64, slot, 0);
+                    builder.ins().call(
+                        runtime.unpack_option.expect("C Option match"),
+                        &[context_value, bits, ty, address],
+                    )
+                } else {
+                    builder
+                        .ins()
+                        .call(runtime.enum_variant, &[context_value, bits, ty])
+                };
                 builder.inst_results(call)[0]
             };
             let mut switch = Switch::new();

@@ -1,8 +1,8 @@
 //! Successful same-Data C-runtime Owner checks, never cached thread identity.
 use super::{
     BlockId, ConstantValue, IrFunction, IrModule, Operation, OperationKind as O, Terminator,
-    ValueId, operation_cleanup_chain, operation_error_edge, operation_failure_target,
-    virtual_options,
+    ValueId, directly_constructed_option_return, operation_cleanup_chain, operation_error_edge,
+    operation_failure_target, option_switch_projections, virtual_native_options,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -159,7 +159,12 @@ pub(super) fn exceptional(op: &Operation, forced: &mut HashSet<BlockId>) {
     }
 }
 
-fn analyze(function: &IrFunction, closed: &HashSet<String>) -> Option<Plan> {
+fn analyze(
+    function: &IrFunction,
+    module: &IrModule,
+    closed: &HashSet<String>,
+    option_returns: &HashSet<String>,
+) -> Option<Plan> {
     let blocks: HashMap<_, _> = function.blocks.iter().map(|b| (b.id, b)).collect();
     let mut successors = HashMap::new();
     let mut stable = HashMap::new();
@@ -226,7 +231,10 @@ fn analyze(function: &IrFunction, closed: &HashSet<String>) -> Option<Plan> {
             )
         })
         .collect();
-    let virtuals = virtual_options(function).values;
+    let projections = option_switch_projections(function, &module.source_types);
+    let mut virtuals =
+        virtual_native_options(function, &module.source_types, option_returns, &projections).values;
+    virtuals.extend(projections.into_values());
     let mut incoming: HashMap<_, _> = blocks
         .keys()
         .map(|id| {
@@ -297,9 +305,17 @@ fn analyze(function: &IrFunction, closed: &HashSet<String>) -> Option<Plan> {
 #[must_use]
 pub fn proven_data_owner_operations(module: &IrModule) -> HashMap<String, Plan> {
     let closed = closed_functions(module);
+    let option_returns = module
+        .functions
+        .iter()
+        .filter(|f| directly_constructed_option_return(f, &module.source_types))
+        .map(|f| f.name.clone())
+        .collect();
     module
         .functions
         .iter()
-        .filter_map(|f| analyze(f, &closed).map(|plan| (f.name.clone(), plan)))
+        .filter_map(|f| {
+            analyze(f, module, &closed, &option_returns).map(|plan| (f.name.clone(), plan))
+        })
         .collect()
 }

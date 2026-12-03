@@ -13,7 +13,10 @@ mod native_calls;
 mod virtual_options;
 pub use dead_roots::{dead_local_roots, dead_temporary_roots};
 use std::collections::{HashMap, HashSet};
-pub use virtual_options::{VirtualOptions, virtual_bytes_options, virtual_options};
+pub use virtual_options::{
+    VirtualOptions, directly_constructed_option_return, option_payload, option_switch_projections,
+    virtual_bytes_options, virtual_native_options, virtual_options,
+};
 
 use crate::ast::{
     Arguments, BinaryOperator, Block, Expression, ExpressionKind, Literal, Statement,

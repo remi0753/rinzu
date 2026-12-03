@@ -87,8 +87,14 @@ impl AsyncJitCompiler {
         let mut prepared = self.module()?;
         let mut module = code::Capture::new(&mut prepared.module, record, cache);
         let mut analysis = rinzu_compiler::timing::span("jit.managed.analysis");
-        let mut runtime =
-            declare_runtime_functions(&mut module, ir, true, true, uses_direct_c_context(target))?;
+        let mut runtime = declare_runtime_functions(
+            &mut module,
+            ir,
+            true,
+            true,
+            uses_direct_c_context(target),
+            false,
+        )?;
         runtime.link_values = true;
         let stubs = runtime.native_stubs.len();
         let reused_stubs = module.reused();
@@ -108,6 +114,7 @@ impl AsyncJitCompiler {
                 &runtime,
                 false,
                 &mut prepared.compile,
+                None,
                 None,
             )?;
         }
