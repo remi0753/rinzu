@@ -209,27 +209,38 @@ fn main() {
 ))]
 #[test]
 fn baseline_jit_unwinds_arithmetic_failure_through_finally() {
-    let source = SourceFile::new(
-        FileId(2),
-        "failure.rinzu",
-        r#"
-fn cleanup() {
-}
+    for (left, operator, right) in [
+        ("1", "/", "0"),
+        ("9223372036854775807", "+", "1"),
+        ("-9223372036854775808", "-", "1"),
+        ("9223372036854775807", "*", "2"),
+    ] {
+        let source = SourceFile::new(
+            FileId(2),
+            "failure.rinzu",
+            format!(
+                r#"
+fn cleanup() {{}}
 
-fn main() {
-    let zero = 0;
-    try {
-        let invalid = 1 / zero;
-    } finally {
+fn calculate(left: Int, right: Int) -> Int {{
+    return left {operator} right;
+}}
+
+fn main() {{
+    try {{
+        let invalid = calculate({left}, {right});
+    }} finally {{
         cleanup();
-    }
-}
+    }}
+}}
 "#,
-    );
-    let artifact = compile_library(&source).expect("failure fixture must compile");
-    let run = run_baseline_jit(&artifact.ir, "main").expect("baseline JIT must run");
-    assert_eq!(run.result, Err(BaselineFailure::Arithmetic));
-    assert!(run.function_trace.iter().any(|name| name == "cleanup"));
+            ),
+        );
+        let artifact = compile_library(&source).expect("failure fixture must compile");
+        let run = run_baseline_jit(&artifact.ir, "main").expect("baseline JIT must run");
+        assert_eq!(run.result, Err(BaselineFailure::Arithmetic), "{operator}");
+        assert!(run.function_trace.iter().any(|name| name == "cleanup"));
+    }
 }
 
 #[cfg(any(

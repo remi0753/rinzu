@@ -1553,6 +1553,11 @@ fn floats() {
     require(num.sqrt(small) == small);
 }
 
+fn powerOfTwoDivision(value: Int, quotient: Int, remainder: Int) {
+    require(value / 256 == quotient);
+    require(value % 256 == remainder);
+}
+
 fn main() {
     try {
         width0();
@@ -1568,6 +1573,11 @@ fn main() {
         width10();
         width11();
         floats();
+        powerOfTwoDivision(257, 1, 1);
+        powerOfTwoDivision(-257, -1, -1);
+        powerOfTwoDivision(-255, 0, -255);
+        powerOfTwoDivision(-9223372036854775808, -36028797018963968, 0);
+        powerOfTwoDivision(9223372036854775807, 36028797018963967, 255);
         rinzu.stdio.writeLine("numeric vectors ok");
     }
     catch unexpectedEntryErrors {

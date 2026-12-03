@@ -776,6 +776,24 @@ fn lower_function(
     Ok(())
 }
 
+fn records_source(operation: &rinzu_compiler::Operation) -> bool {
+    // These operations only select an SSA input or materialize bits:
+    // no failure, allocation, callback or trace observation can occur.
+    // An unwind annotation can add a runtime call below, so retain its
+    // source update even for an otherwise pure operation.
+    operation.unwind.is_some()
+        || !matches!(
+            &operation.kind,
+            OperationKind::Parameter { .. }
+                | OperationKind::Constant(
+                    ConstantValue::Unit
+                        | ConstantValue::Bool(_)
+                        | ConstantValue::Int(_)
+                        | ConstantValue::Float(_)
+                )
+        )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn lower_block_operations(
     builder: &mut FunctionBuilder<'_>,
@@ -803,6 +821,7 @@ fn lower_block_operations(
         .collect();
     let mut cleanup_chain = Vec::new();
     let mut indexed_tag = None;
+    let last_source = block.operations.iter().rposition(records_source);
     for (operation_index, operation) in block.operations.iter().enumerate() {
         let owner_proven = runtime
             .proven_owner_operations
@@ -817,41 +836,42 @@ fn lower_block_operations(
             identity <= u64::from(u32::MAX) && source.start_byte <= source.end_byte,
             "invalid generated source position"
         );
-        // These operations only select an SSA input or materialize bits:
-        // no failure, allocation, callback or trace observation can occur.
-        // An unwind annotation can add a runtime call below, so retain its
-        // source update even for an otherwise pure operation.
-        let records_source = operation.unwind.is_some()
-            || !matches!(
-                &operation.kind,
-                OperationKind::Parameter { .. }
-                    | OperationKind::Constant(
-                        ConstantValue::Unit
-                            | ConstantValue::Bool(_)
-                            | ConstantValue::Int(_)
-                            | ConstantValue::Float(_)
-                    )
-            );
-        if records_source {
+        if records_source(operation) {
             let file = runtime.number(builder, LinkValue::SourceFile(identity as i64));
             let span = u64::from(source.start_byte) | (u64::from(source.end_byte) << 32);
             let span = runtime.number(builder, LinkValue::SourceSpan(span as i64));
             if runtime.direct_source {
-                // Stores and their source positions are unchanged. Trace
-                // observation reads this same region only when enabled;
-                // it does not repeat the file/span setup or source stores.
-                let flags = cranelift_codegen::ir::MemFlagsData::new();
-                builder.ins().store(flags, file, source_region, 0);
-                builder.ins().store(flags, span, source_region, 8);
-                let present = builder.ins().iconst(types::I32, 1);
-                builder.ins().store(flags, present, source_region, 16);
+                // Local bookkeeping cannot observe the current source.
+                // A later source update in the same block replaces it
+                // before any effect. Keep every observation in trace mode.
+                let trace_only = operation.unwind.is_none()
+                    && last_source.is_some_and(|last| operation_index < last)
+                    && matches!(
+                        operation.kind,
+                        OperationKind::DeclareLocal { .. }
+                            | OperationKind::LoadLocal { .. }
+                            | OperationKind::StoreLocal { .. }
+                    );
+                if !trace_only {
+                    let flags = cranelift_codegen::ir::MemFlagsData::new();
+                    builder.ins().store(flags, file, source_region, 0);
+                    builder.ins().store(flags, span, source_region, 8);
+                    let present = builder.ins().iconst(types::I32, 1);
+                    builder.ins().store(flags, present, source_region, 16);
+                }
                 let traced = builder.create_block();
                 let next = builder.create_block();
                 builder.set_cold_block(traced);
                 let observe = builder.ins().icmp_imm_s(IntCC::NotEqual, source_traced, 0);
                 builder.ins().brif(observe, traced, &[], next, &[]);
                 builder.switch_to_block(traced);
-                builder.ins().call(runtime.observe_source, &[context_value]);
+                if trace_only {
+                    builder
+                        .ins()
+                        .call(runtime.set_source, &[context_value, file, span]);
+                } else {
+                    builder.ins().call(runtime.observe_source, &[context_value]);
+                }
                 builder.ins().jump(next, &[]);
                 builder.switch_to_block(next);
             } else {
@@ -2859,20 +2879,82 @@ fn lower_binary(
             );
             return value;
         }
-        let kind = builder.ins().iconst(
-            types::I64,
-            i64::from(crate::scalar_backend::kind(scalar) as u32),
-        );
-        let code = builder.ins().iconst(types::I64, code);
-        let helper = if compare {
-            runtime.scalar_compare
+        let power_of_two = if scalar == AbiScalar::I64
+            && matches!(operator, BinaryOperator::Divide | BinaryOperator::Remainder)
+            && let Some(inst) = builder.func.dfg.value_def(right).inst()
+            && let cranelift_codegen::ir::InstructionData::UnaryImm {
+                opcode: cranelift_codegen::ir::Opcode::Iconst,
+                imm,
+            } = builder.func.dfg.insts[inst]
+            && imm.bits() > 0
+            && (imm.bits() as u64).is_power_of_two()
+        {
+            // The bias preserves truncation toward zero for negative operands.
+            let shift = i64::from(imm.bits().trailing_zeros());
+            let sign = builder.ins().sshr_imm_s(left, 63);
+            let bias = builder.ins().band_imm_s(sign, imm.bits() - 1);
+            let biased = builder.ins().iadd(left, bias);
+            let quotient = builder.ins().sshr_imm_s(biased, shift);
+            Some(if operator == BinaryOperator::Divide {
+                quotient
+            } else {
+                let multiple = builder.ins().ishl_imm_s(quotient, shift);
+                builder.ins().isub(left, multiple)
+            })
         } else {
-            runtime.scalar_arithmetic
+            None
         };
-        let call = builder
-            .ins()
-            .call(helper, &[context_value, kind, code, left, right]);
-        let value = builder.inst_results(call)[0];
+        let value = if let Some(value) = power_of_two {
+            value
+        } else {
+            let checked = if scalar == AbiScalar::I64 {
+                match operator {
+                    BinaryOperator::Add => Some(builder.ins().sadd_overflow(left, right)),
+                    BinaryOperator::Subtract => Some(builder.ins().ssub_overflow(left, right)),
+                    BinaryOperator::Multiply => Some(builder.ins().smul_overflow(left, right)),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let slow_path = checked.map(|(value, overflow)| {
+                let slow = builder.create_block();
+                let result = builder.create_block();
+                builder.set_cold_block(slow);
+                builder.append_block_param(result, types::I64);
+                builder
+                    .ins()
+                    .brif(overflow, slow, &[], result, &[value.into()]);
+                builder.switch_to_block(slow);
+                builder.seal_block(slow);
+                result
+            });
+            let kind = builder.ins().iconst(
+                types::I64,
+                i64::from(crate::scalar_backend::kind(scalar) as u32),
+            );
+            let code = builder.ins().iconst(types::I64, code);
+            let helper = if compare {
+                runtime.scalar_compare
+            } else {
+                runtime.scalar_arithmetic
+            };
+            let call = builder
+                .ins()
+                .call(helper, &[context_value, kind, code, left, right]);
+            let value = builder.inst_results(call)[0];
+            if let Some(result) = slow_path {
+                // The existing helper records overflow with the original
+                // source location and failure state. Both paths use the
+                // same failure and finally routing below.
+                builder.ins().jump(result, &[value.into()]);
+                builder.switch_to_block(result);
+                builder.seal_block(result);
+                builder.block_params(result)[0]
+            } else {
+                value
+            }
+        };
         branch_after_runtime_call(
             builder,
             runtime,

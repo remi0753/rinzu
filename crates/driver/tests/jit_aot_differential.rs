@@ -64,6 +64,47 @@ fn arithmetic_trap_reports_failure() {
 }
 
 #[test]
+fn signed_overflow_uses_the_same_aot_failure_and_finally_paths() {
+    let fixtures = scratch::Scratch::new("rinzu-signed-overflow");
+    for (index, (left, operator, right)) in [
+        ("9223372036854775807", "+", "1"),
+        ("-9223372036854775808", "-", "1"),
+        ("9223372036854775807", "*", "2"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let source = fixtures.path().join(format!("overflow-{index}.rinzu"));
+        std::fs::write(
+            &source,
+            format!(
+                r#"
+import rinzu.stdio;
+
+fn calculate(left: Int, right: Int) -> Int {{
+    return left {operator} right;
+}}
+
+fn main() {{
+    try {{
+        let invalid = calculate({left}, {right});
+    }}
+    finally {{
+        try {{
+            rinzu.stdio.writeLine("finally");
+        }}
+        catch outputFailure {{}}
+    }}
+}}
+"#,
+            ),
+        )
+        .unwrap();
+        verify(source.to_str().unwrap(), &[], "outcome=failure");
+    }
+}
+
+#[test]
 fn cpu_poll_reports_cancellation() {
     verify(
         "tests/fixtures/aot_cancel",
