@@ -104,7 +104,7 @@ pub const AOT_APP_ABI_VERSION: u32 = 6;
 /// Private macOS arm64 C Context contract; generated C asserts this field offset.
 pub const C_CONTEXT_PENDING_PRIMARY_OFFSET: i32 = 200;
 /// The same private C Context contract used by direct Source stores.
-pub const C_CONTEXT_FAILURE_ORIGIN_OFFSET: i32 = 888;
+pub const C_CONTEXT_FAILURE_ORIGIN_OFFSET: i32 = 904;
 /// Kept equal to the generated runtime's Future handle base by a C assertion.
 pub const C_ASYNC_HANDLE_BASE: i64 = 1 << 61;
 

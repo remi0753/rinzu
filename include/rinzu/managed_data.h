@@ -95,6 +95,8 @@ typedef struct rinzu_managed_value {
       int64_t error_primary;
       rinzu_diagnostic_node_t *error_head, *error_tail;
     };
+    /* Immutable Bytes can retain the same content hash used for Map keys. */
+    uint64_t byte_key_hash;
   };
   struct rinzu_managed_value *mark_next;
   struct rinzu_managed_value *next;
@@ -128,6 +130,11 @@ typedef struct {
   size_t length;
   uint64_t identity;
 } rinzu_managed_literal_t;
+#define RINZU_MANAGED_SLICE_CAPACITY 1024
+#define RINZU_MANAGED_SLICE_LENGTH 64
+typedef struct {
+  uint64_t hash, identity;
+} rinzu_managed_slice_entry_t;
 /* Private bounded weak enum hints; no roots or collectible pointers. */
 #ifndef RINZU_MANAGED_SMALL_ENUM_MODE
 #define RINZU_MANAGED_SMALL_ENUM_MODE 2
@@ -190,13 +197,15 @@ struct rinzu_managed_data {
   size_t heap_bytes;
   rinzu_gc_policy_t gc;
   rinzu_managed_literal_t *literals;
-  size_t literal_accounted_bytes;
+  size_t weak_byte_cache_accounted_bytes;
   unsigned literal_victim;
   rinzu_error_reference_t *error_references;
   /* Keep byte and String literal keys in separate weak tables. Their program
      addresses may coincide, but their managed kinds must never alias. */
   rinzu_managed_literal_t *byte_literals;
   unsigned byte_literal_victim;
+  rinzu_managed_slice_entry_t *byte_slices;
+  unsigned short_slice_requests;
   rinzu_managed_value_t *metadata_cache;
   size_t metadata_cache_count;
   int metadata_cache_disposing;
@@ -613,7 +622,7 @@ rinzu_managed_literal_lookup_owned(rinzu_managed_data_t *data, rinzu_managed_lit
     data->heap_bytes += size;
     rinzu_gc_allocated(&data->gc, size);
     if (rinzu_resource_observing()) {
-      data->literal_accounted_bytes += size;
+      data->weak_byte_cache_accounted_bytes += size;
       rinzu_resource_acquire(RINZU_RESOURCE_MANAGED, size);
     }
   }
@@ -1136,10 +1145,11 @@ static inline void rinzu_managed_data_dispose(rinzu_managed_data_t *data) {
     value = next;
   }
   rinzu_managed_index_release(data);
-  if (data->literal_accounted_bytes)
-    rinzu_resource_release(RINZU_RESOURCE_MANAGED, data->literal_accounted_bytes);
+  if (data->weak_byte_cache_accounted_bytes)
+    rinzu_resource_release(RINZU_RESOURCE_MANAGED, data->weak_byte_cache_accounted_bytes);
   free(data->literals);
   free(data->byte_literals);
+  free(data->byte_slices);
   if (data->small_enum_accounted_bytes)
     rinzu_resource_release(RINZU_RESOURCE_MANAGED, data->small_enum_accounted_bytes);
   free(data->small_enums);

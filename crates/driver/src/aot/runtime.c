@@ -15,7 +15,7 @@ _Static_assert(offsetof(RinzuContext, pending) + offsetof(rinzu_failure_state_t,
                    200,
                "private pending primary offset");
 _Static_assert(sizeof(((RinzuContext *)0)->pending.current.primary) == 8, "pending primary width");
-_Static_assert(offsetof(RinzuContext, failure_origin) == 888, "private failure origin offset");
+_Static_assert(offsetof(RinzuContext, failure_origin) == 904, "private failure origin offset");
 _Static_assert(sizeof(((RinzuContext *)0)->failure_origin) == 8, "failure origin width");
 _Static_assert(_Alignof(RinzuContext) >= 8, "private Context alignment");
 #endif

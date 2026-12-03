@@ -146,6 +146,60 @@ static inline rinzu_managed_value_t *rinzu_managed_bytes_allocate_owned(rinzu_ma
   }
   return value;
 }
+static __attribute__((noinline, cold)) rinzu_managed_slice_entry_t *
+rinzu_managed_slice_table(rinzu_managed_data_t *data) {
+  /* Keep one-off slicing cheap. Repeated short slices share a bounded,
+     per-Domain table with weak identities. */
+  if (data->short_slice_requests >= 32 || ++data->short_slice_requests < 32)
+    return NULL;
+  size_t bytes = RINZU_MANAGED_SLICE_CAPACITY * sizeof(*data->byte_slices);
+  if (data->heap_bytes > SIZE_MAX - bytes)
+    return NULL;
+  data->byte_slices = calloc(RINZU_MANAGED_SLICE_CAPACITY, sizeof(*data->byte_slices));
+  if (!data->byte_slices)
+    return NULL;
+  data->heap_bytes += bytes;
+  rinzu_gc_allocated(&data->gc, bytes);
+  if (rinzu_resource_observing()) {
+    data->weak_byte_cache_accounted_bytes += bytes;
+    rinzu_resource_acquire(RINZU_RESOURCE_MANAGED, bytes);
+  }
+  return data->byte_slices;
+}
+
+/* The owner and range were checked by the caller. Resolve a weak identity
+   before comparing contents. A moving collection can relocate the bytes
+   or retire the value, and this table is never visited by the collector. */
+static inline rinzu_managed_value_t *rinzu_managed_slice_bytes_owned(rinzu_managed_data_t *data,
+                                                                     const unsigned char *bytes,
+                                                                     size_t length) {
+  rinzu_managed_slice_entry_t *entry = NULL;
+  rinzu_key_hasher_t hash = rinzu_key_init();
+  if (length <= RINZU_MANAGED_SLICE_LENGTH) {
+    rinzu_managed_slice_entry_t *table =
+        data->byte_slices ? data->byte_slices : rinzu_managed_slice_table(data);
+    if (table) {
+      rinzu_key_sequence(&hash, 0x21, bytes, length);
+      size_t bucket = (size_t)(hash.hash ^ (hash.hash >> 32)) & (RINZU_MANAGED_SLICE_CAPACITY - 1);
+      entry = &table[bucket];
+      if (entry->identity && entry->hash == hash.hash) {
+        rinzu_managed_value_t *previous = rinzu_managed_lookup_owned(data, entry->identity);
+        if (previous && previous->kind == RINZU_MANAGED_BYTES && previous->length == length &&
+            (!length || !memcmp(previous->bytes, bytes, length)))
+          return previous;
+      }
+    }
+  }
+  rinzu_managed_value_t *value = rinzu_managed_bytes_allocate_owned(data, length);
+  if (length)
+    memcpy(value->bytes, bytes, length);
+  if (entry) {
+    value->byte_key_hash = hash.hash;
+    *entry = (rinzu_managed_slice_entry_t){hash.hash, value->identity};
+  }
+  return value;
+}
+
 /* Only the generated constant helper supplies immutable program-lifetime
    storage. Ordinary/native inputs and explicit bytesCopy still allocate their
    own snapshots; fixed-length padding remains a separate operation. */
@@ -442,8 +496,12 @@ static inline int rinzu_managed_hash_key_owned(rinzu_managed_data_t *data, size_
         (void)rinzu_key_integer(&hash, layout->scalar_kind, slot.bits);
     } else {
       /* String validity is immutable metadata checked by slot resolution. */
-      const unsigned char prefix = layout->kind == RINZU_VALUE_STRING ? 0x20 : 0x21;
-      rinzu_key_sequence(&hash, prefix, value->bytes, value->length);
+      if (value->kind == RINZU_MANAGED_BYTES && value->byte_key_hash) {
+        hash.hash = value->byte_key_hash;
+      } else {
+        const unsigned char prefix = layout->kind == RINZU_VALUE_STRING ? 0x20 : 0x21;
+        rinzu_key_sequence(&hash, prefix, value->bytes, value->length);
+      }
       *sequence = value;
     }
     *output = hash.hash;

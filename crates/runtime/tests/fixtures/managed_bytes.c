@@ -24,8 +24,47 @@ static void *wrong_owner(void *raw) {
   rinzu_managed_bytes(raw, 0, NULL, 0, &result);
   return NULL;
 }
+static void check_short_slices(void) {
+  const rinzu_value_type_t types[] = {{.kind = RINZU_VALUE_DYNAMIC_BYTES}};
+  rinzu_value_schema_t schema = {0};
+  rinzu_managed_data_t data = {0};
+  rinzu_managed_roots_t roots = {0};
+  assert(!rinzu_value_schema_init(&schema, types, 1));
+  assert(!rinzu_managed_configure_values(&data, &schema));
+  rinzu_managed_enter(&roots);
+  unsigned char text[] = "a short UTF-8 slice";
+  size_t length = sizeof(text) - 1;
+  rinzu_managed_value_t *last = NULL;
+  for (unsigned i = 0; i < 32; ++i)
+    last = rinzu_managed_slice_bytes_owned(&data, text, length);
+  uint64_t handle = last->identity;
+  assert(last->byte_key_hash && data.byte_slices);
+  rinzu_managed_publish(&roots, &handle, 1);
+  data.gc.stress = 1;
+  rinzu_managed_collect(&data, &roots);
+  assert(data.objects == 1);
+  assert(rinzu_managed_slice_bytes_owned(&data, text, length)->identity == handle);
+  uint64_t hash;
+  rinzu_key_hasher_t expected = rinzu_key_init();
+  assert(!rinzu_key_bytes(&expected, text, length));
+  assert(!rinzu_managed_value_hash(&data, 0, (rinzu_managed_slot_t){handle, 1}, &hash));
+  assert(hash == expected.hash);
+  text[0] = 'A';
+  assert(rinzu_managed_slice_bytes_owned(&data, text, length)->identity != handle);
+  text[0] = 'a';
+  rinzu_managed_publish(&roots, NULL, 0);
+  rinzu_managed_collect(&data, &roots);
+  assert(!data.objects && !rinzu_managed_lookup_owned(&data, handle));
+  assert(rinzu_managed_slice_bytes_owned(&data, text, length)->identity != handle);
+  rinzu_managed_leave(&roots);
+  rinzu_managed_dispose(&roots);
+  rinzu_managed_data_dispose(&data);
+  rinzu_value_schema_dispose(&schema);
+}
+
 int main(void) {
   atomic_store(&rinzu_resource_enabled, 1);
+  check_short_slices();
   const rinzu_value_type_t types[] = {{.kind = RINZU_VALUE_DYNAMIC_BYTES}};
   rinzu_value_schema_t schema = {0};
   assert(!rinzu_value_schema_init(&schema, types, 1));

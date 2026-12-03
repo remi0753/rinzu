@@ -564,9 +564,7 @@ static inline uint64_t rinzu_bytes_slice_value_owned(RinzuContext *context,
   size_t n = (size_t)(end - start);
   if (n == input->length)
     return input->identity;
-  rinzu_managed_value_t *value = rinzu_managed_bytes_allocate_owned(data, n);
-  if (n)
-    memcpy(value->bytes, input->bytes + start, n);
+  rinzu_managed_value_t *value = rinzu_managed_slice_bytes_owned(data, input->bytes + start, n);
   context->allocations++;
   return value->identity;
 }
