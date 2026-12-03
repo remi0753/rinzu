@@ -365,10 +365,11 @@ static inline int rinzu_managed_snapshot(rinzu_managed_data_t *data, size_t type
   *destination = prepared;
   return RINZU_VALUE_OK;
 }
-static inline int rinzu_managed_values_equal(rinzu_managed_data_t *data, size_t type,
-                                             rinzu_managed_slot_t left, rinzu_managed_slot_t right,
-                                             int *output) {
-  rinzu_managed_owner(data);
+/* The caller holds this Data's Owner for the complete operation. Public
+   equality and hashing still establish that authority before entering. */
+static inline int rinzu_managed_values_equal_owned(rinzu_managed_data_t *data, size_t type,
+                                                   rinzu_managed_slot_t left,
+                                                   rinzu_managed_slot_t right, int *output) {
   if (!data->schema || type >= data->schema->count)
     return RINZU_VALUE_SCHEMA;
   if (!data->schema->equality[type])
@@ -408,9 +409,18 @@ static inline int rinzu_managed_values_equal(rinzu_managed_data_t *data, size_t 
   rinzu_managed_snapshot_dispose(&b);
   return status;
 }
-static inline int rinzu_managed_value_hash(rinzu_managed_data_t *data, size_t type,
-                                           rinzu_managed_slot_t slot, uint64_t *output) {
+static inline int rinzu_managed_values_equal(rinzu_managed_data_t *data, size_t type,
+                                             rinzu_managed_slot_t left, rinzu_managed_slot_t right,
+                                             int *output) {
   rinzu_managed_owner(data);
+  return rinzu_managed_values_equal_owned(data, type, left, right, output);
+}
+/* Resolve the search key while hashing it. A Map probe may then reuse the
+   immutable byte sequence for every collision in the same Owner operation. */
+static inline int rinzu_managed_hash_key_owned(rinzu_managed_data_t *data, size_t type,
+                                               rinzu_managed_slot_t slot, uint64_t *output,
+                                               rinzu_managed_value_t **sequence) {
+  *sequence = NULL;
   if (!data->schema || type >= data->schema->count)
     return RINZU_VALUE_SCHEMA;
   if (!data->schema->keys.allowed[type])
@@ -433,9 +443,8 @@ static inline int rinzu_managed_value_hash(rinzu_managed_data_t *data, size_t ty
     } else {
       /* String validity is immutable metadata checked by slot resolution. */
       const unsigned char prefix = layout->kind == RINZU_VALUE_STRING ? 0x20 : 0x21;
-      rinzu_key_write(&hash, &prefix, 1);
-      rinzu_key_u64(&hash, value->length, 8);
-      rinzu_key_write(&hash, value->bytes, value->length);
+      rinzu_key_sequence(&hash, prefix, value->bytes, value->length);
+      *sequence = value;
     }
     *output = hash.hash;
     return RINZU_VALUE_OK;
@@ -446,6 +455,12 @@ static inline int rinzu_managed_value_hash(rinzu_managed_data_t *data, size_t ty
     status = rinzu_value_key_hash(data->schema, type, &view.value, output);
   rinzu_managed_snapshot_dispose(&view);
   return status;
+}
+static inline int rinzu_managed_value_hash(rinzu_managed_data_t *data, size_t type,
+                                           rinzu_managed_slot_t slot, uint64_t *output) {
+  rinzu_managed_owner(data);
+  rinzu_managed_value_t *sequence;
+  return rinzu_managed_hash_key_owned(data, type, slot, output, &sequence);
 }
 static inline rinzu_managed_map_index_t *rinzu_managed_map_index_new(size_t pairs) {
   if (!pairs)
@@ -467,22 +482,35 @@ static inline rinzu_managed_map_index_t *rinzu_managed_map_index_new(size_t pair
 /* The caller has checked Owner and the complete operation cannot collect. */
 static inline int rinzu_managed_map_probe_owned(rinzu_managed_data_t *data, size_t key_type,
                                                 const rinzu_managed_slot_t *slots,
-                                                rinzu_managed_map_index_t *index,
-                                                rinzu_managed_slot_t key, uint64_t hash,
-                                                size_t *bucket, size_t *selected) {
+                                                const rinzu_managed_map_index_t *index,
+                                                rinzu_managed_slot_t key,
+                                                const rinzu_managed_value_t *sequence,
+                                                uint64_t hash, size_t *bucket, size_t *selected) {
   *selected = SIZE_MAX;
   *bucket = 0;
   if (!index)
     return RINZU_VALUE_OK;
+  const int scalar = data->schema->types[key_type].kind == RINZU_VALUE_SCALAR;
   size_t cursor = (size_t)hash & (index->capacity - 1);
   while (index->buckets[cursor].slot_plus_one) {
     rinzu_managed_map_bucket_t candidate = index->buckets[cursor];
     if (candidate.hash == hash) {
-      int equal = 0;
-      int status = rinzu_managed_values_equal(data, key_type, slots[candidate.slot_plus_one - 1],
-                                              key, &equal);
-      if (status)
-        return status;
+      /* The search key was validated by hashing. Each stored key was validated
+         on insertion and is kept alive by the Map. A matching hash alone
+         never establishes equality. */
+      rinzu_managed_slot_t stored = slots[candidate.slot_plus_one - 1];
+      int equal = stored.bits == key.bits;
+      if (!equal && sequence) {
+        const rinzu_managed_value_t *value = rinzu_managed_lookup_owned(data, stored.bits);
+        if (!value)
+          rinzu_failure_fatal();
+        equal = value->length == sequence->length &&
+                (!value->length || !memcmp(value->bytes, sequence->bytes, value->length));
+      } else if (!equal && !scalar) {
+        int status = rinzu_managed_values_equal_owned(data, key_type, stored, key, &equal);
+        if (status)
+          return status;
+      }
       if (equal) {
         *selected = candidate.slot_plus_one - 1;
         break;
@@ -492,6 +520,18 @@ static inline int rinzu_managed_map_probe_owned(rinzu_managed_data_t *data, size
   }
   *bucket = cursor;
   return RINZU_VALUE_OK;
+}
+static inline int rinzu_managed_map_find_owned(rinzu_managed_data_t *data, size_t key_type,
+                                               const rinzu_managed_slot_t *slots,
+                                               const rinzu_managed_map_index_t *index,
+                                               rinzu_managed_slot_t key, uint64_t *hash,
+                                               size_t *bucket, size_t *selected) {
+  rinzu_managed_value_t *sequence;
+  int status = rinzu_managed_hash_key_owned(data, key_type, key, hash, &sequence);
+  if (status)
+    return status;
+  return rinzu_managed_map_probe_owned(data, key_type, slots, index, key, sequence, *hash, bucket,
+                                       selected);
 }
 static inline void rinzu_managed_map_index_add(rinzu_managed_map_index_t *index, uint64_t hash,
                                                size_t slot) {
@@ -671,10 +711,8 @@ static inline int rinzu_managed_composite_impl_owned(rinzu_managed_data_t *data,
     for (size_t index = 0; index < count && !status; index += 2) {
       uint64_t hash = 0;
       size_t bucket = 0, previous = SIZE_MAX;
-      status = rinzu_managed_value_hash(data, descriptor->key, slots[index], &hash);
-      if (!status)
-        status = rinzu_managed_map_probe_owned(data, descriptor->key, copy, map_index, slots[index],
-                                               hash, &bucket, &previous);
+      status = rinzu_managed_map_find_owned(data, descriptor->key, copy, map_index, slots[index],
+                                            &hash, &bucket, &previous);
       if (!status && previous == SIZE_MAX) {
         copy[used] = slots[index];
         copy[used + 1] = slots[index + 1];

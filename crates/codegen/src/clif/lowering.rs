@@ -213,6 +213,9 @@ pub(super) fn define_function<M: Module>(
             store_field: module
                 .declare_func_in_func(runtime_functions.store_field, &mut context.func),
             project: module.declare_func_in_func(runtime_functions.project, &mut context.func),
+            project_field: runtime_functions
+                .project_field
+                .map(|id| module.declare_func_in_func(id, &mut context.func)),
             enum_variant: module
                 .declare_func_in_func(runtime_functions.enum_variant, &mut context.func),
             value_compare: module
@@ -422,6 +425,7 @@ struct RuntimeFunctionRefs<'a> {
     bytes_length: cranelift_codegen::ir::FuncRef,
     store_field: cranelift_codegen::ir::FuncRef,
     project: cranelift_codegen::ir::FuncRef,
+    project_field: Option<cranelift_codegen::ir::FuncRef>,
     enum_variant: cranelift_codegen::ir::FuncRef,
     value_compare: cranelift_codegen::ir::FuncRef,
     arithmetic: cranelift_codegen::ir::FuncRef,
@@ -976,7 +980,7 @@ fn lower_block_operations(
                 let ty = runtime.type_number(builder, &Type::Named(identity.clone()))?;
                 let field = builder.ins().iconst(types::I64, i64::from(*field));
                 builder.ins().call(
-                    runtime.store_field,
+                    owner_helper(runtime, "store_field", runtime.store_field, owner_proven),
                     &[context_value, operand, ty, field, value],
                 );
                 branch_after_runtime_call(
@@ -1057,12 +1061,21 @@ fn lower_block_operations(
                 };
                 let operand = value_of(values, *operand)?;
                 let ty = runtime.type_number(builder, &Type::Named(identity.clone()))?;
-                let variant = builder.ins().iconst(types::I64, variant);
                 let field = builder.ins().iconst(types::I64, i64::from(*field));
-                let call = builder.ins().call(
-                    owner_helper(runtime, "project", runtime.project, owner_proven),
-                    &[context_value, operand, ty, variant, field],
-                );
+                let call = if variant == -1
+                    && let Some(project) = runtime.project_field
+                {
+                    builder.ins().call(
+                        owner_helper(runtime, "project_field", project, owner_proven),
+                        &[context_value, operand, ty, field],
+                    )
+                } else {
+                    let variant = builder.ins().iconst(types::I64, variant);
+                    builder.ins().call(
+                        owner_helper(runtime, "project", runtime.project, owner_proven),
+                        &[context_value, operand, ty, variant, field],
+                    )
+                };
                 let result = builder.inst_results(call)[0];
                 if let OperationKind::Field {
                     error: Some(error), ..

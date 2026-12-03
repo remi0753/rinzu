@@ -138,9 +138,8 @@ static int64_t rinzu_aot_collection_construction(RinzuContext *context, rinzu_ma
       rinzu_failure_fatal();
     uint64_t hash = 0;
     size_t bucket = 0, selected = SIZE_MAX;
-    if (rinzu_managed_value_hash(data, layout->key, item, &hash) ||
-        rinzu_managed_map_probe_owned(data, layout->key, source->slots, source->map_index, item,
-                                      hash, &bucket, &selected))
+    if (rinzu_managed_map_find_owned(data, layout->key, source->slots, source->map_index, item,
+                                     &hash, &bucket, &selected))
       rinzu_failure_fatal();
     if (operation == RINZU_DATA_MAP_BUFFER_INDEX) {
       const rinzu_value_type_t *integer = &data->schema->types[result];

@@ -530,9 +530,8 @@ static uint64_t json_container_query(RinzuContext *context, rinzu_managed_data_t
       uint64_t hash;
       size_t key_type = data->schema->types[collection->type].key;
       rinzu_managed_slot_t wanted = json_ref(key->identity);
-      if (rinzu_managed_value_hash(data, key_type, wanted, &hash) ||
-          rinzu_managed_map_probe_owned(data, key_type, collection->slots, collection->map_index,
-                                        wanted, hash, &bucket, &selected))
+      if (rinzu_managed_map_find_owned(data, key_type, collection->slots, collection->map_index,
+                                       wanted, &hash, &bucket, &selected))
         rinzu_failure_fatal();
     } else if (argument < count) {
       selected = (size_t)argument * stride;

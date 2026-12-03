@@ -734,9 +734,8 @@ static inline size_t rinzu_aot_map_probe_owned(rinzu_managed_data_t *data,
                                                const rinzu_managed_value_t *map, size_t key_type,
                                                rinzu_managed_slot_t key, uint64_t *hash) {
   size_t bucket = 0, selected = SIZE_MAX;
-  if (rinzu_managed_value_hash(data, key_type, key, hash) ||
-      rinzu_managed_map_probe_owned(data, key_type, map->slots, map->map_index, key, *hash, &bucket,
-                                    &selected))
+  if (rinzu_managed_map_find_owned(data, key_type, map->slots, map->map_index, key, hash, &bucket,
+                                   &selected))
     rinzu_failure_fatal();
   return selected;
 }
@@ -1366,19 +1365,76 @@ int64_t rinzu_baseline_update_record_field(void *raw, int64_t bits, int64_t type
   context->allocations += 1;
   return (int64_t)result;
 }
+/* Named members have a fixed non-variant layout. The caller has checked the
+   schema descriptor's kind. Retain the exact handle/type/shape checks. */
+static inline rinzu_managed_value_t *rinzu_aot_field_object_owned(rinzu_managed_data_t *data,
+                                                                  uint64_t bits, size_t type,
+                                                                  const rinzu_value_type_t *layout,
+                                                                  uint64_t field) {
+  if (field >= layout->field_count)
+    rinzu_failure_fatal();
+  rinzu_managed_value_t *value = rinzu_managed_lookup_owned(data, bits);
+  if (!value || value->kind != RINZU_MANAGED_COMPOSITE || value->type != type ||
+      value->has_variant || value->count != layout->field_count)
+    rinzu_failure_fatal();
+  return value;
+}
+
+static inline __attribute__((always_inline)) int64_t rinzu_aot_store_field(void *raw, uint64_t bits,
+                                                                           int64_t type,
+                                                                           uint64_t field,
+                                                                           uint64_t replacement,
+                                                                           unsigned owner_proven) {
+  rinzu_managed_data_t *data = rinzu_context_data(raw);
+  size_t index = rinzu_data_type(type);
+  const rinzu_value_type_t *layout = &data->schema->types[index];
+  if (layout->kind != RINZU_VALUE_STATE)
+    rinzu_failure_fatal();
+  if (!owner_proven)
+    rinzu_managed_owner(data);
+  rinzu_managed_value_t *value = rinzu_aot_field_object_owned(data, bits, index, layout, field);
+  size_t child = layout->fields[field];
+  rinzu_managed_slot_t slot = rinzu_data_slot(child, replacement);
+  if (rinzu_managed_slot_resolve_owned(data, child, slot, NULL))
+    rinzu_failure_fatal();
+  value->slots[field] = slot;
+  return 0;
+}
 int64_t rinzu_baseline_store_field(void *raw, int64_t bits, int64_t type, int64_t field,
                                    int64_t value) {
-  RinzuContext *context = raw;
-  rinzu_managed_data_t *data = rinzu_context_data(context);
-  if (type < 0 || (uint64_t)type >= data->schema->count || field < 0)
+  return rinzu_aot_store_field(raw, (uint64_t)bits, type, (uint64_t)field, (uint64_t)value, 0);
+}
+int64_t rinzu_baseline_store_field_owner_proven(void *raw, int64_t bits, int64_t type,
+                                                int64_t field, int64_t value) {
+  return rinzu_aot_store_field(raw, (uint64_t)bits, type, (uint64_t)field, (uint64_t)value, 1);
+}
+
+static inline __attribute__((always_inline)) int64_t rinzu_aot_project_field(
+    void *raw, uint64_t bits, int64_t type, uint64_t field, unsigned owner_proven) {
+  rinzu_managed_data_t *data = rinzu_context_data(raw);
+  size_t index = rinzu_data_type(type);
+  const rinzu_value_type_t *layout = &data->schema->types[index];
+  if (layout->kind != RINZU_VALUE_STATE && layout->kind != RINZU_VALUE_RECORD &&
+      layout->kind != RINZU_VALUE_ERROR_RECORD)
     rinzu_failure_fatal();
-  const rinzu_value_type_t *layout = &data->schema->types[type];
-  if (layout->kind != RINZU_VALUE_STATE || (uint64_t)field >= layout->field_count)
+  if (!owner_proven)
+    rinzu_managed_owner(data);
+  rinzu_managed_value_t *value = rinzu_aot_field_object_owned(data, bits, index, layout, field);
+  if (rinzu_managed_record_busy(data, bits))
+    return rinzu_aot_record_busy(raw);
+  rinzu_managed_slot_t slot = value->slots[field];
+  /* Constructors, State writes and native copyback install canonical scalar
+     slots. References still go through typed same-Domain resolution. */
+  if (slot.reference && rinzu_managed_slot_resolve_owned(data, layout->fields[field], slot, NULL))
     rinzu_failure_fatal();
-  rinzu_managed_slot_t slot = rinzu_data_slot(layout->fields[field], (uint64_t)value);
-  if (rinzu_managed_set_state_field(data, (uint64_t)bits, (size_t)type, (size_t)field, slot))
-    rinzu_failure_fatal();
-  return 0;
+  return (int64_t)slot.bits;
+}
+int64_t rinzu_baseline_project_field(void *raw, int64_t bits, int64_t type, int64_t field) {
+  return rinzu_aot_project_field(raw, (uint64_t)bits, type, (uint64_t)field, 0);
+}
+int64_t rinzu_baseline_project_field_owner_proven(void *raw, int64_t bits, int64_t type,
+                                                  int64_t field) {
+  return rinzu_aot_project_field(raw, (uint64_t)bits, type, (uint64_t)field, 1);
 }
 
 int64_t rinzu_baseline_project(void *raw, int64_t bits, int64_t type, int64_t variant,

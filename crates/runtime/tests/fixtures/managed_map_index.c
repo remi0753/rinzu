@@ -14,12 +14,30 @@ static size_t find(rinzu_managed_data_t *data, uint64_t handle, rinzu_managed_sl
   rinzu_managed_value_t *map = rinzu_managed_find(data, handle);
   uint64_t hash = 0;
   size_t bucket, selected;
-  assert(!rinzu_managed_value_hash(data, types[map->type].key, key, &hash));
+  rinzu_managed_value_t *sequence;
+  assert(!rinzu_managed_hash_key_owned(data, types[map->type].key, key, &hash, &sequence));
   assert(!rinzu_managed_map_probe_owned(data, types[map->type].key, map->slots, map->map_index, key,
-                                        collide ? 0 : hash, &bucket, &selected));
+                                        sequence, collide ? 0 : hash, &bucket, &selected));
   return selected;
 }
+static void check_sequence_hash(void) {
+  unsigned char bytes[257];
+  for (size_t i = 0; i < sizeof(bytes); ++i)
+    bytes[i] = (unsigned char)i;
+  const size_t lengths[] = {0, 1, 8, 255, 256, 257};
+  for (unsigned char prefix = 0x20; prefix <= 0x21; ++prefix) {
+    for (size_t i = 0; i < sizeof(lengths) / sizeof(*lengths); ++i) {
+      rinzu_key_hasher_t expected = rinzu_key_init(), actual = rinzu_key_init();
+      rinzu_key_write(&expected, &prefix, 1);
+      rinzu_key_u64(&expected, lengths[i], 8);
+      rinzu_key_write(&expected, bytes, lengths[i]);
+      rinzu_key_sequence(&actual, prefix, bytes, lengths[i]);
+      assert(actual.hash == expected.hash);
+    }
+  }
+}
 int main(void) {
+  check_sequence_hash();
   atomic_store(&rinzu_resource_enabled, 1);
   rinzu_value_schema_t schema = {0};
   assert(!rinzu_value_schema_init(&schema, types, 4));
@@ -100,6 +118,13 @@ int main(void) {
   rinzu_managed_collect(&data, &roots);
   b = rinzu_managed_string(&data, (const unsigned char *)"a\0b", 3);
   assert(find(&data, handle, (rinzu_managed_slot_t){b, 1}, 0) == 0);
+  uint64_t c = rinzu_managed_string(&data, (const unsigned char *)"a\0c", 3);
+  rinzu_managed_value_t *strings = rinzu_managed_find(&data, handle);
+  free(strings->map_index);
+  strings->map_index = rinzu_managed_map_index_new(2);
+  rinzu_managed_map_index_add(strings->map_index, 0, 0);
+  assert(find(&data, handle, (rinzu_managed_slot_t){b, 1}, 1) == 0);
+  assert(find(&data, handle, (rinzu_managed_slot_t){c, 1}, 1) == SIZE_MAX);
   size_t before = data.objects;
   uint64_t untouched = 91;
   texts[0] = number(1);

@@ -177,6 +177,7 @@ struct RuntimeFunctions {
     bytes_length: FuncId,
     store_field: FuncId,
     project: FuncId,
+    project_field: Option<FuncId>,
     enum_variant: FuncId,
     value_compare: FuncId,
     arithmetic: FuncId,
@@ -329,6 +330,8 @@ fn declare_runtime_functions<M: Module>(
                 ("commit_partial_roots_poll", 3),
                 ("publish_roots_poll", 3),
                 ("project", 5),
+                ("project_field", 4),
+                ("store_field", 5),
                 ("construct", 5),
                 ("construct_option", 5),
                 ("data_operation", 6),
@@ -456,6 +459,11 @@ fn declare_runtime_functions<M: Module>(
         bytes_length: declare(module, BYTES_LENGTH_SYMBOL, 3, true)?,
         store_field: declare(module, STORE_FIELD_SYMBOL, 5, true)?,
         project: declare(module, PROJECT_SYMBOL, 5, true)?,
+        project_field: if c_runtime {
+            Some(declare(module, "rinzu_baseline_project_field", 4, true)?)
+        } else {
+            None
+        },
         enum_variant: declare(module, ENUM_VARIANT_SYMBOL, 3, true)?,
         value_compare: declare(module, VALUE_COMPARE_SYMBOL, 5, true)?,
         arithmetic: declare(module, ARITHMETIC_SYMBOL, 4, true)?,

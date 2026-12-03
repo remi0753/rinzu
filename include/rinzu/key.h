@@ -77,14 +77,25 @@ static inline int rinzu_key_bool(rinzu_key_hasher_t *hash, uint64_t bits) {
   rinzu_key_write(hash, prefix, sizeof(prefix));
   return RINZU_TRANSFER_OK;
 }
+/* FNV-1a mixes an encoded length before the payload. For short sequences the
+   seven high bytes are zero, so their multiplications may be combined. */
+static inline void rinzu_key_sequence(rinzu_key_hasher_t *hash, unsigned char prefix,
+                                      const unsigned char *bytes, size_t length) {
+  const uint64_t prime = UINT64_C(0x100000001b3);
+  hash->hash = (hash->hash ^ prefix) * prime;
+  if (length <= UINT8_MAX) {
+    const uint64_t prime_squared = prime * prime;
+    const uint64_t prime_fourth = prime_squared * prime_squared;
+    hash->hash = (hash->hash ^ length) * (prime_fourth * prime_fourth);
+  } else
+    rinzu_key_u64(hash, length, 8);
+  rinzu_key_write(hash, bytes, length);
+}
 static inline int rinzu_key_bytes(rinzu_key_hasher_t *hash, const unsigned char *bytes,
                                   size_t length) {
   if (length && !bytes)
     return RINZU_TRANSFER_LENGTH;
-  const unsigned char prefix = 0x21;
-  rinzu_key_write(hash, &prefix, 1);
-  rinzu_key_u64(hash, length, 8);
-  rinzu_key_write(hash, bytes, length);
+  rinzu_key_sequence(hash, 0x21, bytes, length);
   return RINZU_TRANSFER_OK;
 }
 static inline int rinzu_key_string(rinzu_key_hasher_t *hash, const unsigned char *bytes,
@@ -93,10 +104,7 @@ static inline int rinzu_key_string(rinzu_key_hasher_t *hash, const unsigned char
     return RINZU_TRANSFER_LENGTH;
   if (!rinzu_utf8_valid(bytes, length))
     return RINZU_TRANSFER_ENCODING;
-  const unsigned char prefix = 0x20;
-  rinzu_key_write(hash, &prefix, 1);
-  rinzu_key_u64(hash, length, 8);
-  rinzu_key_write(hash, bytes, length);
+  rinzu_key_sequence(hash, 0x20, bytes, length);
   return RINZU_TRANSFER_OK;
 }
 #endif
