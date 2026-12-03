@@ -52,6 +52,31 @@ static void check_short_slices(void) {
   text[0] = 'A';
   assert(rinzu_managed_slice_bytes_owned(&data, text, length)->identity != handle);
   text[0] = 'a';
+  /* A matching fingerprint and a live weak identity still require equality. */
+  uint64_t fingerprint = rinzu_managed_slice_fingerprint(text, length);
+  size_t bucket = rinzu_managed_index_bucket(fingerprint, RINZU_MANAGED_SLICE_CAPACITY);
+  text[0] = 'A';
+  rinzu_managed_value_t *different = rinzu_managed_slice_bytes_owned(&data, text, length);
+  text[0] = 'a';
+  data.byte_slices[bucket] = (rinzu_managed_slice_entry_t){fingerprint, different->identity};
+  assert(rinzu_managed_slice_bytes_owned(&data, text, length)->identity != different->identity);
+  for (size_t size = 0; size <= RINZU_MANAGED_SLICE_LENGTH; ++size) {
+    unsigned char *bytes = size ? calloc(size, 1) : NULL;
+    rinzu_managed_value_t *first = rinzu_managed_slice_bytes_owned(&data, bytes, size);
+    assert(rinzu_managed_slice_bytes_owned(&data, bytes, size)->identity == first->identity);
+    free(bytes);
+  }
+  memset(data.byte_slices, 0, RINZU_MANAGED_SLICE_CAPACITY * sizeof(*data.byte_slices));
+  for (unsigned index = 0; index < 128; ++index) {
+    unsigned char key[32];
+    int size = snprintf((char *)key, sizeof(key), "Weather station %03u", index);
+    assert(size > 0 && (size_t)size < sizeof(key));
+    (void)rinzu_managed_slice_bytes_owned(&data, key, (size_t)size);
+  }
+  size_t occupied = 0;
+  for (size_t index = 0; index < RINZU_MANAGED_SLICE_CAPACITY; ++index)
+    occupied += data.byte_slices[index].identity != 0;
+  assert(occupied >= 64);
   rinzu_managed_publish(&roots, NULL, 0);
   rinzu_managed_collect(&data, &roots);
   assert(!data.objects && !rinzu_managed_lookup_owned(&data, handle));

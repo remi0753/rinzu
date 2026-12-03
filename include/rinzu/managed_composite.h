@@ -167,6 +167,36 @@ rinzu_managed_slice_table(rinzu_managed_data_t *data) {
   return data->byte_slices;
 }
 
+/* A local cache fingerprint can mix whole words. Map keys retain their
+   canonical content hash, computed only when filling a cache entry. */
+static inline uint64_t rinzu_managed_slice_fingerprint(const unsigned char *bytes, size_t length) {
+  const uint64_t prime = UINT64_C(0x9e3779b185ebca87);
+  uint64_t hash = length * prime;
+  if (length >= 8) {
+    uint64_t word;
+    size_t tail = length - sizeof(word);
+    for (size_t offset = 0; offset < tail; offset += sizeof(word)) {
+      memcpy(&word, bytes + offset, sizeof(word));
+      hash = (hash ^ word) * prime;
+    }
+    memcpy(&word, bytes + tail, sizeof(word));
+    hash ^= word;
+  } else if (length >= 4) {
+    uint32_t first, last;
+    memcpy(&first, bytes, sizeof(first));
+    memcpy(&last, bytes + length - sizeof(last), sizeof(last));
+    hash ^= ((uint64_t)first << 32) | last;
+  } else if (length >= 2) {
+    uint16_t first, last;
+    memcpy(&first, bytes, sizeof(first));
+    memcpy(&last, bytes + length - sizeof(last), sizeof(last));
+    hash ^= ((uint64_t)first << 16) | last;
+  } else if (length) {
+    hash ^= bytes[0];
+  }
+  return hash * prime;
+}
+
 /* The owner and range were checked by the caller. Resolve a weak identity
    before comparing contents. A moving collection can relocate the bytes
    or retire the value, and this table is never visited by the collector. */
@@ -174,15 +204,17 @@ static inline rinzu_managed_value_t *rinzu_managed_slice_bytes_owned(rinzu_manag
                                                                      const unsigned char *bytes,
                                                                      size_t length) {
   rinzu_managed_slice_entry_t *entry = NULL;
-  rinzu_key_hasher_t hash = rinzu_key_init();
+  uint64_t fingerprint = 0;
   if (length <= RINZU_MANAGED_SLICE_LENGTH) {
     rinzu_managed_slice_entry_t *table =
         data->byte_slices ? data->byte_slices : rinzu_managed_slice_table(data);
     if (table) {
-      rinzu_key_sequence(&hash, 0x21, bytes, length);
-      size_t bucket = (size_t)(hash.hash ^ (hash.hash >> 32)) & (RINZU_MANAGED_SLICE_CAPACITY - 1);
+      fingerprint = rinzu_managed_slice_fingerprint(bytes, length);
+      /* Mix the high bits before reducing to a bucket. Shared prefixes and
+         suffixes often put all of the varying bytes in the same word lanes. */
+      size_t bucket = rinzu_managed_index_bucket(fingerprint, RINZU_MANAGED_SLICE_CAPACITY);
       entry = &table[bucket];
-      if (entry->identity && entry->hash == hash.hash) {
+      if (entry->identity && entry->fingerprint == fingerprint) {
         rinzu_managed_value_t *previous = rinzu_managed_lookup_owned(data, entry->identity);
         if (previous && previous->kind == RINZU_MANAGED_BYTES && previous->length == length &&
             (!length || !memcmp(previous->bytes, bytes, length)))
@@ -194,8 +226,10 @@ static inline rinzu_managed_value_t *rinzu_managed_slice_bytes_owned(rinzu_manag
   if (length)
     memcpy(value->bytes, bytes, length);
   if (entry) {
+    rinzu_key_hasher_t hash = rinzu_key_init();
+    rinzu_key_sequence(&hash, 0x21, bytes, length);
     value->byte_key_hash = hash.hash;
-    *entry = (rinzu_managed_slice_entry_t){hash.hash, value->identity};
+    *entry = (rinzu_managed_slice_entry_t){fingerprint, value->identity};
   }
   return value;
 }

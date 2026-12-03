@@ -133,7 +133,7 @@ typedef struct {
 #define RINZU_MANAGED_SLICE_CAPACITY 1024
 #define RINZU_MANAGED_SLICE_LENGTH 64
 typedef struct {
-  uint64_t hash, identity;
+  uint64_t fingerprint, identity;
 } rinzu_managed_slice_entry_t;
 /* Private bounded weak enum hints; no roots or collectible pointers. */
 #ifndef RINZU_MANAGED_SMALL_ENUM_MODE
