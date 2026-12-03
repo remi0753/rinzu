@@ -5,7 +5,9 @@ static const rinzu_value_type_t types[] = {
     {.kind = RINZU_VALUE_SCALAR, .scalar_kind = RINZU_SCALAR_I64},
     {.kind = RINZU_VALUE_STRING},
     {.kind = RINZU_VALUE_MAP, .key = 0, .value = 0},
-    {.kind = RINZU_VALUE_MAP, .key = 1, .value = 0}};
+    {.kind = RINZU_VALUE_MAP, .key = 1, .value = 0},
+    {.kind = RINZU_VALUE_DYNAMIC_BYTES},
+    {.kind = RINZU_VALUE_MAP, .key = 4, .value = 0}};
 static rinzu_managed_slot_t number(uint64_t bits) {
   return (rinzu_managed_slot_t){bits, 0};
 }
@@ -36,11 +38,51 @@ static void check_sequence_hash(void) {
     }
   }
 }
+static void check_weak_sequence_lookup(rinzu_managed_data_t *data, rinzu_managed_roots_t *roots) {
+  const unsigned char same[] = {0, 0xff, 1};
+  uint64_t left, query, other, old, empty, newer;
+  assert(!rinzu_managed_bytes(data, sizeof(same), same, sizeof(same), &left));
+  assert(!rinzu_managed_bytes(data, sizeof(same), same, sizeof(same), &query));
+  assert(!rinzu_managed_bytes(data, 1, same, 1, &other));
+  assert(left != query);
+  const rinzu_managed_slot_t first[] = {{left, 1}, {0, 0}};
+  const rinzu_managed_slot_t second[] = {{other, 1}, {7, 0}, {left, 1}, {9, 0}};
+  assert(!rinzu_managed_composite(data, 5, -1, first, 2, &old));
+  assert(!rinzu_managed_composite(data, 5, -1, NULL, 0, &empty));
+  assert(!rinzu_managed_composite(data, 5, -1, second, 4, &newer));
+
+  rinzu_managed_value_t *sequence = rinzu_managed_find(data, query);
+  const rinzu_managed_slot_t key = {query, 1};
+  size_t slot;
+  assert(!rinzu_managed_map_lookup_owned(data, rinzu_managed_find(data, old), key, &slot));
+  assert(slot == 0 && sequence->sequence_map_identity == old);
+  assert(!rinzu_managed_map_lookup_owned(data, rinzu_managed_find(data, empty), key, &slot));
+  assert(slot == SIZE_MAX && sequence->sequence_map_identity == empty);
+  assert(!rinzu_managed_map_lookup_owned(data, rinzu_managed_find(data, newer), key, &slot));
+  assert(slot == 2 && sequence->sequence_map_identity == newer);
+
+  int stress = data->gc.stress;
+  data->gc.stress = 1;
+  const uint64_t live[] = {query, newer};
+  rinzu_managed_publish(roots, live, 2);
+  rinzu_managed_collect(data, roots);
+  assert(!rinzu_managed_lookup(data, old) && !rinzu_managed_lookup(data, empty));
+  rinzu_managed_value_t *map = rinzu_managed_find(data, newer);
+  assert(!rinzu_managed_map_lookup_owned(data, map, key, &slot));
+  assert(slot == 2 && map->slots[slot + 1].bits == 9);
+
+  /* The same raw word is only eligible after typed key validation. */
+  assert(rinzu_managed_map_lookup_owned(data, map, number(query), &slot) == RINZU_VALUE_TYPE);
+  rinzu_managed_publish(roots, &query, 1);
+  rinzu_managed_collect(data, roots);
+  assert(!rinzu_managed_lookup(data, newer));
+  data->gc.stress = stress;
+}
 int main(void) {
   check_sequence_hash();
   atomic_store(&rinzu_resource_enabled, 1);
   rinzu_value_schema_t schema = {0};
-  assert(!rinzu_value_schema_init(&schema, types, 4));
+  assert(!rinzu_value_schema_init(&schema, types, sizeof(types) / sizeof(*types)));
   rinzu_managed_data_t data = {0}, other = {0};
   rinzu_managed_roots_t roots = {0};
   rinzu_managed_enter(&roots);
@@ -133,6 +175,7 @@ int main(void) {
   texts[0] = (rinzu_managed_slot_t){b, 1};
   assert(rinzu_managed_composite(&other, 3, -1, texts, 2, &untouched) == RINZU_VALUE_TYPE);
   assert(!other.objects && untouched == 91);
+  check_weak_sequence_lookup(&data, &roots);
   rinzu_managed_publish(&roots, NULL, 0);
   rinzu_managed_collect(&data, &roots);
   assert(!data.objects && !data.heap_bytes && !data.live_views && !data.view_allocations);

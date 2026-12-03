@@ -95,8 +95,13 @@ typedef struct rinzu_managed_value {
       int64_t error_primary;
       rinzu_diagnostic_node_t *error_head, *error_tail;
     };
-    /* Immutable Bytes can retain the same content hash used for Map keys. */
-    uint64_t byte_key_hash;
+    /* Immutable String/Bytes metadata. The Map identity and slot are weak
+       hints, with no pointers into a payload and no additional GC edges. */
+    struct {
+      uint64_t sequence_key_hash;
+      uint64_t sequence_map_identity;
+      size_t sequence_map_slot;
+    };
   };
   struct rinzu_managed_value *mark_next;
   struct rinzu_managed_value *next;

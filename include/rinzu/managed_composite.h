@@ -228,7 +228,7 @@ static inline rinzu_managed_value_t *rinzu_managed_slice_bytes_owned(rinzu_manag
   if (entry) {
     rinzu_key_hasher_t hash = rinzu_key_init();
     rinzu_key_sequence(&hash, 0x21, bytes, length);
-    value->byte_key_hash = hash.hash;
+    value->sequence_key_hash = hash.hash;
     *entry = (rinzu_managed_slice_entry_t){fingerprint, value->identity};
   }
   return value;
@@ -503,6 +503,15 @@ static inline int rinzu_managed_values_equal(rinzu_managed_data_t *data, size_t 
   rinzu_managed_owner(data);
   return rinzu_managed_values_equal_owned(data, type, left, right, output);
 }
+static inline uint64_t rinzu_managed_sequence_key_hash(rinzu_managed_value_t *value) {
+  if (!value->sequence_key_hash) {
+    rinzu_key_hasher_t hash = rinzu_key_init();
+    const unsigned char prefix = value->kind == RINZU_MANAGED_STRING ? 0x20 : 0x21;
+    rinzu_key_sequence(&hash, prefix, value->bytes, value->length);
+    value->sequence_key_hash = hash.hash;
+  }
+  return value->sequence_key_hash;
+}
 /* Resolve the search key while hashing it. A Map probe may then reuse the
    immutable byte sequence for every collision in the same Owner operation. */
 static inline int rinzu_managed_hash_key_owned(rinzu_managed_data_t *data, size_t type,
@@ -530,12 +539,7 @@ static inline int rinzu_managed_hash_key_owned(rinzu_managed_data_t *data, size_
         (void)rinzu_key_integer(&hash, layout->scalar_kind, slot.bits);
     } else {
       /* String validity is immutable metadata checked by slot resolution. */
-      if (value->kind == RINZU_MANAGED_BYTES && value->byte_key_hash) {
-        hash.hash = value->byte_key_hash;
-      } else {
-        const unsigned char prefix = layout->kind == RINZU_VALUE_STRING ? 0x20 : 0x21;
-        rinzu_key_sequence(&hash, prefix, value->bytes, value->length);
-      }
+      hash.hash = rinzu_managed_sequence_key_hash(value);
       *sequence = value;
     }
     *output = hash.hash;
@@ -624,6 +628,38 @@ static inline int rinzu_managed_map_find_owned(rinzu_managed_data_t *data, size_
     return status;
   return rinzu_managed_map_probe_owned(data, key_type, slots, index, key, sequence, *hash, bucket,
                                        selected);
+}
+/* The caller has resolved a completed Map on its Owner. Published Maps and
+   sequence keys are immutable. A full, never-reused Map identity certifies a
+   prior probe, even if GC has moved its slots. A miss is cacheable as well. */
+static inline int rinzu_managed_map_lookup_owned(rinzu_managed_data_t *data,
+                                                 const rinzu_managed_value_t *map,
+                                                 rinzu_managed_slot_t key, size_t *selected) {
+  size_t type = data->schema->types[map->type].key;
+  unsigned kind = data->schema->types[type].kind;
+  size_t bucket;
+  if (kind != RINZU_VALUE_STRING && kind != RINZU_VALUE_BYTES &&
+      kind != RINZU_VALUE_DYNAMIC_BYTES) {
+    uint64_t hash;
+    return rinzu_managed_map_find_owned(data, type, map->slots, map->map_index, key, &hash, &bucket,
+                                        selected);
+  }
+  rinzu_managed_value_t *sequence = NULL;
+  int status = rinzu_managed_slot_resolve_owned(data, type, key, &sequence);
+  if (status)
+    return status;
+  if (sequence->sequence_map_identity == map->identity) {
+    *selected = sequence->sequence_map_slot;
+    return RINZU_VALUE_OK;
+  }
+  uint64_t hash = rinzu_managed_sequence_key_hash(sequence);
+  status = rinzu_managed_map_probe_owned(data, type, map->slots, map->map_index, key, sequence,
+                                         hash, &bucket, selected);
+  if (!status) {
+    sequence->sequence_map_identity = map->identity;
+    sequence->sequence_map_slot = *selected;
+  }
+  return status;
 }
 static inline void rinzu_managed_map_index_add(rinzu_managed_map_index_t *index, uint64_t hash,
                                                size_t slot) {

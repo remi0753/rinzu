@@ -38,7 +38,7 @@ static void check_short_slices(void) {
   for (unsigned i = 0; i < 32; ++i)
     last = rinzu_managed_slice_bytes_owned(&data, text, length);
   uint64_t handle = last->identity;
-  assert(last->byte_key_hash && data.byte_slices);
+  assert(last->sequence_key_hash && data.byte_slices);
   rinzu_managed_publish(&roots, &handle, 1);
   data.gc.stress = 1;
   rinzu_managed_collect(&data, &roots);

@@ -738,6 +738,15 @@ static inline size_t rinzu_aot_map_probe_owned(rinzu_managed_data_t *data,
   return selected;
 }
 
+static inline size_t rinzu_aot_map_lookup_owned(rinzu_managed_data_t *data,
+                                                const rinzu_managed_value_t *map,
+                                                rinzu_managed_slot_t key) {
+  size_t selected;
+  if (rinzu_managed_map_lookup_owned(data, map, key, &selected))
+    rinzu_failure_fatal();
+  return selected;
+}
+
 /* The closed catalog supplies slot tags; numeric bits never imply references. */
 static inline __attribute__((always_inline)) int64_t rinzu_aot_data_operation_owner_mode(
     void *raw, int64_t operation, int64_t result_type, const uint64_t *types, const uint64_t *bits,
@@ -853,14 +862,15 @@ static inline __attribute__((always_inline)) int64_t rinzu_aot_data_operation_ow
       operation == RINZU_DATA_MAP_REMOVE) {
     rinzu_managed_slot_t wanted = {bits[1], rinzu_program_slot_references[types[1]]};
     uint64_t hash = 0, output = 0;
-    size_t selected = rinzu_aot_map_probe_owned(data, value, layout->key, wanted, &hash);
     if (operation == RINZU_DATA_MAP_GET) {
+      size_t selected = rinzu_aot_map_lookup_owned(data, value, wanted);
       rinzu_managed_slot_t child =
           selected == SIZE_MAX ? (rinzu_managed_slot_t){0} : value->slots[selected + 1];
       if (rinzu_managed_composite_owned(data, result, selected != SIZE_MAX, &child,
                                         selected != SIZE_MAX, &output))
         rinzu_failure_fatal();
     } else {
+      size_t selected = rinzu_aot_map_probe_owned(data, value, layout->key, wanted, &hash);
       if (operation == RINZU_DATA_MAP_INSERT && selected == SIZE_MAX &&
           !rinzu_collection_length_fits(length, 1))
         return rinzu_aot_collection_overflow(context, rinzu_map_length_overflow, length, 1);
@@ -1246,8 +1256,7 @@ rinzu_aot_map_get_option_owner_mode(void *raw, int64_t type, int64_t bits, int64
       input->collection_building)
     rinzu_failure_fatal();
   rinzu_managed_slot_t key = rinzu_data_slot(layout->key, (uint64_t)key_bits);
-  uint64_t hash = 0;
-  size_t selected = rinzu_aot_map_probe_owned(data, input, layout->key, key, &hash);
+  size_t selected = rinzu_aot_map_lookup_owned(data, input, key);
   *payload = 0;
   if (selected != SIZE_MAX) {
     rinzu_managed_slot_t child = input->slots[selected + 1];
