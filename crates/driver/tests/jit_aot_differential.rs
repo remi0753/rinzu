@@ -82,7 +82,9 @@ fn signed_overflow_uses_the_same_aot_failure_and_finally_paths() {
 import rinzu.stdio;
 
 fn calculate(left: Int, right: Int) -> Int {{
-    return left {operator} right;
+    let intermediate = left + 0;
+    let value = intermediate {operator} right;
+    return value + 0;
 }}
 
 fn main() {{
