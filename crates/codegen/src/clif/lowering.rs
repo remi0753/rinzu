@@ -719,6 +719,7 @@ fn lower_function(
         .map(|block| (block.range, block.id))
         .collect();
     let mut values = HashMap::new();
+    let mut integer_ranges = integer_ranges::IntegerRanges::new(function);
     for block in &function.blocks {
         let cl_block = blocks[&block.id];
         if block.id != function.entry {
@@ -763,6 +764,7 @@ fn lower_function(
             &bound_locals,
             &mut values,
             &value_types,
+            &mut integer_ranges,
             is_cleanup,
         )?;
         lower_terminator(
@@ -862,6 +864,7 @@ fn lower_block_operations(
     bound_locals: &HashMap<String, Variable>,
     values: &mut HashMap<ValueId, Value>,
     value_types: &HashMap<ValueId, rinzu_compiler::Type>,
+    integer_ranges: &mut integer_ranges::IntegerRanges<'_>,
     is_cleanup: bool,
 ) -> Result<Option<Value>> {
     let unwind = runtime.unwind.as_ref().unwrap();
@@ -901,11 +904,19 @@ fn lower_block_operations(
                 *operator,
                 &value_types[left],
                 value_of(values, *right)?,
+                value_types[left].scalar() == Some(AbiScalar::I64)
+                    && matches!(
+                        operator,
+                        BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply
+                    )
+                    && integer_ranges.proves_arithmetic(*operator, *left, *right),
             ),
             _ => None,
         };
         let native_scalar = native_binary.is_some();
         let mut deferred_source = None;
+        // The cancellation marker selects cleanup routing. Its adjacent
+        // safepoint publishes the same source before doing the actual poll.
         let source_at_safepoint = runtime.direct_source
             && matches!(operation.kind, OperationKind::CancellationPoll { .. })
             && block
@@ -2960,9 +2971,9 @@ fn lower_constant(
 
 enum NativeBinary {
     Compare(IntCC),
-    Add,
-    Subtract,
-    Multiply,
+    Add { overflow_check: bool },
+    Subtract { overflow_check: bool },
+    Multiply { overflow_check: bool },
     DivideByPowerOfTwo(i64),
     RemainderByPowerOfTwo(i64),
 }
@@ -2973,6 +2984,7 @@ impl NativeBinary {
         operator: BinaryOperator,
         ty: &rinzu_compiler::Type,
         right: Value,
+        bounded: bool,
     ) -> Option<Self> {
         let scalar = ty.scalar()?;
         let signed = matches!(
@@ -3006,9 +3018,15 @@ impl NativeBinary {
             return None;
         }
         match operator {
-            BinaryOperator::Add => Some(Self::Add),
-            BinaryOperator::Subtract => Some(Self::Subtract),
-            BinaryOperator::Multiply => Some(Self::Multiply),
+            BinaryOperator::Add => Some(Self::Add {
+                overflow_check: !bounded,
+            }),
+            BinaryOperator::Subtract => Some(Self::Subtract {
+                overflow_check: !bounded,
+            }),
+            BinaryOperator::Multiply => Some(Self::Multiply {
+                overflow_check: !bounded,
+            }),
             BinaryOperator::Divide | BinaryOperator::Remainder => {
                 let inst = builder.func.dfg.value_def(right).inst()?;
                 let cranelift_codegen::ir::InstructionData::UnaryImm {
@@ -3067,13 +3085,22 @@ impl NativeBinary {
                 };
                 (value, None)
             }
-            Self::Add | Self::Subtract | Self::Multiply => {
+            Self::Add {
+                overflow_check: false,
+            } => (builder.ins().iadd(left, right), None),
+            Self::Subtract {
+                overflow_check: false,
+            } => (builder.ins().isub(left, right), None),
+            Self::Multiply {
+                overflow_check: false,
+            } => (builder.ins().imul(left, right), None),
+            Self::Add { .. } | Self::Subtract { .. } | Self::Multiply { .. } => {
                 let (value, overflow, code) = match self {
-                    Self::Add => {
+                    Self::Add { .. } => {
                         let (value, overflow) = builder.ins().sadd_overflow(left, right);
                         (value, overflow, OP_ADD)
                     }
-                    Self::Subtract => {
+                    Self::Subtract { .. } => {
                         let (value, overflow) = builder.ins().ssub_overflow(left, right);
                         (value, overflow, OP_SUBTRACT)
                     }

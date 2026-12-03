@@ -112,6 +112,42 @@ fn main() {{
 }
 
 #[test]
+fn bounded_int_arithmetic_handles_signed_endpoints() {
+    let fixtures = scratch::Scratch::new("rinzu-bounded-int");
+    let source = fixtures.path().join("bounded-int.rinzu");
+    std::fs::write(
+        &source,
+        r#"
+fn extract(word: Int, lowOnly: Bool) -> Int {
+    let low = word % 256;
+    let high = word / 72057594037927936;
+    if lowOnly {
+        return low;
+    }
+    return (low - 48) * 10 + (high - 48);
+}
+
+fn main() {
+    if extract(0, false) != -528 || extract(-1, false) != -538 {
+        panic("small signed input");
+    }
+    if extract(9223372036854775807, false) != 2149 {
+        panic("maximum signed input");
+    }
+    if extract(-9223372036854775808, false) != -656 {
+        panic("minimum signed input");
+    }
+    if extract(-1, true) != -1 {
+        panic("negative remainder");
+    }
+}
+"#,
+    )
+    .unwrap();
+    verify(source.to_str().unwrap(), &[], "outcome=success");
+}
+
+#[test]
 fn state_word_fields_survive_gc_with_and_without_the_lookup_cache() {
     let fixtures = scratch::Scratch::new("rinzu-state-word-fields");
     let source = fixtures.path().join("words.rinzu");

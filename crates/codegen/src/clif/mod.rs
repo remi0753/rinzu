@@ -2,6 +2,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod app_descriptor;
+mod integer_ranges;
 pub(crate) mod isa;
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
