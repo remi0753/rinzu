@@ -18,6 +18,26 @@ _Static_assert(sizeof(((RinzuContext *)0)->pending.current.primary) == 8, "pendi
 _Static_assert(offsetof(RinzuContext, failure_origin) == 904, "private failure origin offset");
 _Static_assert(sizeof(((RinzuContext *)0)->failure_origin) == 8, "failure origin width");
 _Static_assert(_Alignof(RinzuContext) >= 8, "private Context alignment");
+#define RINZU_FIELD_OFFSET(type, field, offset)                                                    \
+  _Static_assert(offsetof(type, field) == offset, "private field-cache layout")
+RINZU_FIELD_OFFSET(RinzuContext, shared_data, 832);
+RINZU_FIELD_OFFSET(RinzuContext, data, 416);
+RINZU_FIELD_OFFSET(rinzu_managed_data_t, lookup_cache, 232);
+RINZU_FIELD_OFFSET(rinzu_managed_data_t, native_record_loans, 56);
+RINZU_FIELD_OFFSET(rinzu_managed_lookup_entry_t, identity, 0);
+RINZU_FIELD_OFFSET(rinzu_managed_lookup_entry_t, value, 8);
+RINZU_FIELD_OFFSET(rinzu_managed_value_t, kind, 8);
+RINZU_FIELD_OFFSET(rinzu_managed_value_t, type, 72);
+RINZU_FIELD_OFFSET(rinzu_managed_value_t, count, 80);
+RINZU_FIELD_OFFSET(rinzu_managed_value_t, has_variant, 92);
+RINZU_FIELD_OFFSET(rinzu_managed_value_t, slots, 96);
+RINZU_FIELD_OFFSET(rinzu_managed_slot_t, bits, 0);
+_Static_assert(sizeof(rinzu_managed_lookup_entry_t) == 16 && sizeof(rinzu_managed_slot_t) == 16 &&
+                   sizeof(((rinzu_managed_value_t *)0)->kind) == 4 &&
+                   sizeof(((rinzu_managed_value_t *)0)->has_variant) == 4 &&
+                   RINZU_MANAGED_LOOKUP_CACHE_CAPACITY == 4096 && RINZU_MANAGED_COMPOSITE == 4,
+               "private field-cache entries");
+#undef RINZU_FIELD_OFFSET
 #endif
 
 #define rinzu_program_sources (rinzu_app_v6.sources)

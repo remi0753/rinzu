@@ -17,12 +17,17 @@ use std::path::Path;
 use std::process::Command;
 
 fn verify(input: &str, controls: &[&str], expected: &str) {
+    verify_with_env(input, controls, expected, &[]);
+}
+
+fn verify_with_env(input: &str, controls: &[&str], expected: &str, env: &[(&str, &str)]) {
     let scratch = scratch::Scratch::new("rinzu-jit-aot-differential");
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(input);
     let mut command = Command::new(frozen_cli::path());
     command
         .current_dir(scratch.path())
         .env("RINZU_CACHE_DIR", scratch.path().join("cache"))
+        .envs(env.iter().copied())
         .arg("verify-aot")
         .arg(&source);
     if source.is_dir() {
@@ -103,6 +108,51 @@ fn main() {{
         )
         .unwrap();
         verify(source.to_str().unwrap(), &[], "outcome=failure");
+    }
+}
+
+#[test]
+fn state_word_fields_survive_gc_with_and_without_the_lookup_cache() {
+    let fixtures = scratch::Scratch::new("rinzu-state-word-fields");
+    let source = fixtures.path().join("words.rinzu");
+    std::fs::write(
+        &source,
+        r#"
+import rinzu.bytes;
+import rinzu.string;
+
+class Cell {
+    signed: Int,
+    const label: String,
+    unsigned: CUInt64
+}
+
+fn main() {
+    let cell = Cell(signed: 0, label: "word", unsigned: 0);
+    let high: CUInt64 = 18446744073709551615;
+    cell.signed = -9223372036854775808;
+    cell.unsigned = high;
+    let bytes = rinzu.string.encodeUtf8(cell.label);
+    if cell.signed != -9223372036854775808 || cell.unsigned != high {
+        panic("wrong full-width field");
+    }
+    if rinzu.bytes.length(bytes) != 4 || cell.label != "word" {
+        panic("wrong managed field");
+    }
+}
+"#,
+    )
+    .unwrap();
+    for cache in ["0", "1"] {
+        verify_with_env(
+            source.to_str().unwrap(),
+            &[],
+            "outcome=success",
+            &[
+                ("RINZU_MANAGED_LOOKUP_CACHE", cache),
+                ("RINZU_GC_STRESS", "1"),
+            ],
+        );
     }
 }
 

@@ -677,6 +677,9 @@ fn lower_function(
     let descriptor = builder.inst_results(entered)[0];
     let source_region = builder.ins().band_imm_s(descriptor, -2);
     let source_traced = builder.ins().band_imm_s(descriptor, 1);
+    let field_data = runtime
+        .direct_source
+        .then(|| native_field::data(builder, context_value));
     let root_frame = runtime.root_frame.and_then(|entry| {
         let needs_frame = function.blocks.iter().any(|block| {
             block.operations.iter().any(|operation| {
@@ -754,6 +757,7 @@ fn lower_function(
             source_region,
             source_traced,
             root_frame,
+            field_data,
             &blocks,
             &locals,
             &bound_locals,
@@ -852,6 +856,7 @@ fn lower_block_operations(
     source_region: Value,
     source_traced: Value,
     root_frame: Option<Value>,
+    field_data: Option<Value>,
     blocks: &HashMap<BlockId, cranelift_codegen::ir::Block>,
     locals: &HashMap<String, Variable>,
     bound_locals: &HashMap<String, Variable>,
@@ -1040,14 +1045,24 @@ fn lower_block_operations(
                 field,
                 value,
             } => {
+                let owner = Type::Named(identity.clone());
+                let word = native_field::WordField::new(
+                    runtime.data_schema,
+                    &owner,
+                    *field,
+                    &value_types[value],
+                );
                 let operand = value_of(values, *operand)?;
                 let value = value_of(values, *value)?;
-                let ty = runtime.type_number(builder, &Type::Named(identity.clone()))?;
+                let ty = runtime.type_number(builder, &owner)?;
                 let field = builder.ins().iconst(types::I64, i64::from(*field));
-                builder.ins().call(
-                    owner_helper(runtime, "store_field", runtime.store_field, owner_proven),
-                    &[context_value, operand, ty, field, value],
-                );
+                let entry = owner_helper(runtime, "store_field", runtime.store_field, owner_proven);
+                let args = [context_value, operand, ty, field, value];
+                if owner_proven && let (Some(data), Some(word)) = (field_data, word) {
+                    word.lower(builder, data, operand, ty, Some(value), entry, &args);
+                } else {
+                    builder.ins().call(entry, &args);
+                }
                 branch_after_runtime_call(
                     builder,
                     runtime,
@@ -1124,24 +1139,32 @@ fn lower_block_operations(
                     OperationKind::EnumPayload { variant, .. } => i64::from(*variant),
                     _ => -1,
                 };
+                let owner = Type::Named(identity.clone());
+                let word = operation.result.as_ref().and_then(|result| {
+                    native_field::WordField::new(runtime.data_schema, &owner, *field, &result.ty)
+                });
                 let operand = value_of(values, *operand)?;
-                let ty = runtime.type_number(builder, &Type::Named(identity.clone()))?;
+                let ty = runtime.type_number(builder, &owner)?;
                 let field = builder.ins().iconst(types::I64, i64::from(*field));
-                let call = if variant == -1
+                let result = if variant == -1
                     && let Some(project) = runtime.project_field
                 {
-                    builder.ins().call(
-                        owner_helper(runtime, "project_field", project, owner_proven),
-                        &[context_value, operand, ty, field],
-                    )
+                    let entry = owner_helper(runtime, "project_field", project, owner_proven);
+                    let args = [context_value, operand, ty, field];
+                    if owner_proven && let (Some(data), Some(word)) = (field_data, word) {
+                        word.lower(builder, data, operand, ty, None, entry, &args)
+                    } else {
+                        let call = builder.ins().call(entry, &args);
+                        builder.inst_results(call)[0]
+                    }
                 } else {
                     let variant = builder.ins().iconst(types::I64, variant);
-                    builder.ins().call(
+                    let call = builder.ins().call(
                         owner_helper(runtime, "project", runtime.project, owner_proven),
                         &[context_value, operand, ty, variant, field],
-                    )
+                    );
+                    builder.inst_results(call)[0]
                 };
-                let result = builder.inst_results(call)[0];
                 if let OperationKind::Field {
                     error: Some(error), ..
                 } = &operation.kind
