@@ -7,6 +7,9 @@ use target_lexicon::Triple;
 fn flags(pic: bool) -> Result<settings::Flags> {
     let mut flags = settings::builder();
     flags
+        .set("opt_level", "speed")
+        .context("enable optimization for generated machine code")?;
+    flags
         .set("is_pic", if pic { "true" } else { "false" })
         .context("configure position-independent code")?;
     flags
