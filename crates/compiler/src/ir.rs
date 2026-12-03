@@ -5,6 +5,7 @@ pub use proven_owner::proven_data_owner_operations;
 mod proven_roots;
 pub use proven_roots::{
     FrameProofs, proven_frame_memberships, proven_frame_plans, proven_frame_roots,
+    reusable_frame_roots,
 };
 mod fresh_futures;
 pub use fresh_futures::fresh_return_consuming_awaits;

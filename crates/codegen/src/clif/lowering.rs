@@ -3,6 +3,9 @@ use super::link_values::{LinkValue, LinkValues};
 use super::*;
 use rinzu_compiler::AbiScalar;
 
+// Private publication argument shared with aot_safepoint.c.
+const REUSE_ROOT_WORDS: i64 = i64::MIN;
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn define_function<M: Module>(
     module: &mut M,
@@ -720,6 +723,12 @@ fn lower_function(
         .collect();
     let mut values = HashMap::new();
     let mut integer_ranges = integer_ranges::IntegerRanges::new(function);
+    let root_publications = rinzu_compiler::reusable_frame_roots(
+        function,
+        &runtime.proven_frame_roots,
+        &runtime.proven_frame_memberships,
+        &runtime.virtual_options,
+    );
     for block in &function.blocks {
         let cl_block = blocks[&block.id];
         if block.id != function.entry {
@@ -765,6 +774,7 @@ fn lower_function(
             &mut values,
             &value_types,
             &mut integer_ranges,
+            &root_publications,
             is_cleanup,
         )?;
         lower_terminator(
@@ -865,6 +875,7 @@ fn lower_block_operations(
     values: &mut HashMap<ValueId, Value>,
     value_types: &HashMap<ValueId, rinzu_compiler::Type>,
     integer_ranges: &mut integer_ranges::IntegerRanges<'_>,
+    root_publications: &HashMap<(BlockId, usize), bool>,
     is_cleanup: bool,
 ) -> Result<Option<Value>> {
     let unwind = runtime.unwind.as_ref().unwrap();
@@ -1478,18 +1489,26 @@ fn lower_block_operations(
                 use rinzu_compiler::DataOperation;
                 let publication = option_roots
                     .take()
-                    .map(|live: Vec<Value>| -> Result<Value> {
-                        let count = builder.ins().iconst(types::I64, i64::try_from(live.len())?);
-                        let frame = root_frame.expect("native Option safepoint frame");
-                        let address =
-                            root_frame_buffer(builder, runtime, context_value, frame, count);
-                        store_root_words(builder, address, &live)?;
+                    .map(|(live, reuse): (Vec<Value>, bool)| -> Result<Value> {
+                        if !reuse {
+                            let count =
+                                builder.ins().iconst(types::I64, i64::try_from(live.len())?);
+                            let frame = root_frame.expect("native Option safepoint frame");
+                            let address =
+                                root_frame_buffer(builder, runtime, context_value, frame, count);
+                            store_root_words(builder, address, &live)?;
+                        }
                         // The option helper clears the task error origin after
                         // the poll succeeds, at the original operation boundary.
                         let reset_origin =
                             runtime.source_async.is_some() && operation.unwind.is_some();
                         let publication =
                             (i64::try_from(live.len())? << 1) | i64::from(reset_origin);
+                        let publication = if reuse {
+                            publication | REUSE_ROOT_WORDS
+                        } else {
+                            publication
+                        };
                         Ok(builder.ins().iconst(types::I64, publication))
                     })
                     .transpose()?;
@@ -1771,14 +1790,20 @@ fn lower_block_operations(
             OperationKind::GcSafepoint {
                 stack_map, reason, ..
             } => {
+                let publication = root_publications
+                    .get(&(block.id, operation_index))
+                    .filter(|_| root_frame.is_some());
+                // An approved local-only vector already represents all its
+                // temporary aliases. Other sites retain the original mask order.
                 let mut live = Vec::new();
                 for root in &stack_map.roots {
                     if let StackRoot::Value { value, .. } = root
-                        && runtime.dead_temporary_roots.contains(&(
-                            block.id,
-                            operation_index,
-                            *value,
-                        ))
+                        && (publication.is_some()
+                            || runtime.dead_temporary_roots.contains(&(
+                                block.id,
+                                operation_index,
+                                *value,
+                            )))
                     {
                         continue;
                     }
@@ -1810,8 +1835,12 @@ fn lower_block_operations(
                     builder.declare_value_needs_stack_map(root);
                     live.push(root);
                 }
-                let unchecked =
-                    unchecked_frame_roots(runtime, block.id, operation_index, live.len());
+                let unchecked = if publication.is_some() {
+                    0
+                } else {
+                    unchecked_frame_roots(runtime, block.id, operation_index, live.len())
+                };
+                let reuse = publication.copied().unwrap_or(false) && owner_proven;
                 if root_frame.is_some()
                     && owner_proven
                     && !is_cleanup
@@ -1823,7 +1852,7 @@ fn lower_block_operations(
                     && next.range == operation.range
                     && polled_option_operation(runtime, next)
                 {
-                    option_roots = Some(live);
+                    option_roots = Some((live, reuse));
                     continue;
                 }
                 let count = builder.ins().iconst(types::I64, i64::try_from(live.len())?);
@@ -1842,17 +1871,24 @@ fn lower_block_operations(
                     );
                     builder.inst_results(call)[0]
                 } else {
-                    let address = if let Some(frame) = root_frame {
-                        root_frame_buffer(builder, runtime, context_value, frame, count)
-                    } else {
-                        let prepared = builder
-                            .ins()
-                            .call(runtime.prepare_roots, &[context_value, count]);
-                        builder.inst_results(prepared)[0]
-                    };
-                    store_root_words(builder, address, &live)?;
+                    if !reuse {
+                        let address = if let Some(frame) = root_frame {
+                            root_frame_buffer(builder, runtime, context_value, frame, count)
+                        } else {
+                            let prepared = builder
+                                .ins()
+                                .call(runtime.prepare_roots, &[context_value, count]);
+                            builder.inst_results(prepared)[0]
+                        };
+                        store_root_words(builder, address, &live)?;
+                    }
                     let call = if let Some(publish) = runtime.publish_root_frame {
                         let unchecked = builder.ins().iconst(types::I64, unchecked as i64);
+                        let count = if reuse {
+                            builder.ins().bor_imm_s(count, REUSE_ROOT_WORDS)
+                        } else {
+                            count
+                        };
                         builder.ins().call(
                             owner_helper(runtime, "publish_root_frame", publish, owner_proven),
                             &[context_value, count, unchecked],

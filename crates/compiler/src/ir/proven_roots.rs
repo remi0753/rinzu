@@ -572,3 +572,170 @@ fn wide_proofs(module: &IrModule, returns: &HashSet<String>) -> HashMap<String, 
         })
         .collect()
 }
+
+/// An ordered vector of local words whose equal temporary roots can be omitted.
+/// Reuse means the same physical frame already contains this whole vector.
+struct RootPublication {
+    locals: Vec<String>,
+    reuse: bool,
+}
+
+/// Private native lowering proof for the existing root frame. Every poll still
+/// checks GC pressure and cancellation. A returned site can publish the same
+/// live handles using local words alone. A true entry also proves the exact
+/// ordered words are already in the current frame on every incoming path.
+#[must_use]
+pub fn reusable_frame_roots(
+    ir: &IrFunction,
+    known: &FramePlan,
+    masks: &MembershipMasks,
+    options: &super::VirtualOptions,
+) -> HashMap<(BlockId, usize), bool> {
+    if known.is_empty() && masks.is_empty() {
+        return HashMap::new();
+    }
+    let Some(function) = Function::new(ir) else {
+        return HashMap::new();
+    };
+    let mut publications = HashMap::new();
+    for block in &ir.blocks {
+        // A load refers to the current local only until that local is written.
+        // Across blocks or across a write, keep the original temporary root.
+        let mut loads = HashMap::new();
+        for (index, op) in block.operations.iter().enumerate() {
+            match &op.kind {
+                O::LoadLocal { name } => {
+                    loads.insert(op.result.as_ref().unwrap().id, name);
+                }
+                O::DeclareLocal { name } | O::StoreLocal { name, .. } => {
+                    loads.retain(|_, local| *local != name);
+                }
+                O::GcSafepoint {
+                    reason: super::PollReason::Allocation | super::PollReason::LoopBackedge,
+                    ..
+                } => {
+                    let site = (block.id, index);
+                    let words = &function.roots[&site];
+                    let all_known = known.contains(&site)
+                        || (!words.is_empty()
+                            && words.len() <= 64
+                            && masks.get(&site).copied() == Some(u64::MAX >> (64 - words.len())));
+                    if !all_known {
+                        continue;
+                    }
+                    let locals: Vec<_> = words
+                        .iter()
+                        .filter_map(|slot| match slot {
+                            Slot::Local(name) => Some(name),
+                            Slot::Value(_) => None,
+                        })
+                        .collect();
+                    if !locals.is_empty()
+                        && words.iter().all(|slot| match slot {
+                            Slot::Local(_) => true,
+                            Slot::Value(id) => loads.get(id).is_some_and(|name| {
+                                locals.contains(name)
+                                    && options.scalar_values.contains(id)
+                                        == options.scalar_locals.contains(*name)
+                            }),
+                        })
+                    {
+                        publications.insert(
+                            site,
+                            RootPublication {
+                                locals: locals.into_iter().cloned().collect(),
+                                reuse: false,
+                            },
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if publications.is_empty() {
+        return HashMap::new();
+    }
+
+    // Function::new rules out exceptional edges that rejoin the normal CFG.
+    // An unvisited predecessor contributes no fact yet. Once visited, an
+    // unknown or conflicting predecessor forces a rewrite at the next poll.
+    let mut entries = HashMap::from([(ir.entry, None)]);
+    let mut queue = std::collections::VecDeque::from([ir.entry]);
+    let blocks: HashMap<_, _> = ir.blocks.iter().map(|block| (block.id, block)).collect();
+    while let Some(id) = queue.pop_front() {
+        let block = blocks[&id];
+        let mut frame = entries[&id];
+        for (index, op) in block.operations.iter().enumerate() {
+            let site = (id, index);
+            let previous = frame.map(|previous| &publications[&previous].locals);
+            if let Some(current) = publications.get(&site) {
+                let reuse = previous == Some(&current.locals);
+                publications.get_mut(&site).unwrap().reuse = reuse;
+                frame = Some(site);
+            } else if !keeps_root_frame(op, previous.map(Vec::as_slice)) {
+                frame = None;
+            }
+        }
+        for target in successors(&block.terminator) {
+            match entries.entry(target) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(frame);
+                    queue.push_back(target);
+                }
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    if let Some(saved) = *entry.get()
+                        && frame.is_none_or(|current| {
+                            publications[&saved].locals != publications[&current].locals
+                        })
+                    {
+                        entry.insert(None);
+                        queue.push_back(target);
+                    }
+                }
+            }
+        }
+    }
+    publications
+        .into_iter()
+        .map(|(site, publication)| (site, publication.reuse))
+        .collect()
+}
+
+fn keeps_root_frame(op: &Operation, previous: Option<&[String]>) -> bool {
+    use crate::DataOperation;
+    match &op.kind {
+        O::DeclareLocal { name } | O::StoreLocal { name, .. } => {
+            previous.is_some_and(|locals| !locals.contains(name))
+        }
+        O::DataOperation { kind, .. } => matches!(
+            kind,
+            DataOperation::BytesFindAny
+                | DataOperation::BytesFindNotAny
+                | DataOperation::BytesGet
+                | DataOperation::BytesReadInt64LE
+                | DataOperation::BytesLength
+                | DataOperation::BytesSlice
+                | DataOperation::ListGet
+                | DataOperation::MapGet
+        ),
+        O::CancellationPoll { .. }
+        | O::Parameter { .. }
+        | O::CheckLocal { .. }
+        | O::LoadLocal { .. }
+        | O::Constant(
+            ConstantValue::Unit
+            | ConstantValue::Bool(_)
+            | ConstantValue::Int(_)
+            | ConstantValue::Float(_),
+        )
+        | O::EnterScope { .. }
+        | O::ExitScope { .. }
+        | O::Binary { .. }
+        | O::Unary { .. }
+        | O::EnumPayload { .. }
+        | O::Field { .. }
+        | O::StoreField { .. } => true,
+        _ => false,
+    }
+}

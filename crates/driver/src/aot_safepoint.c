@@ -249,6 +249,10 @@ rinzu_aot_validate_publication(rinzu_managed_data_t *data, const rinzu_managed_f
   }
 }
 
+/* A reusable publication already has the exact ordered words and count in
+   this activation. The compiler excludes any intervening frame mutation. */
+#define RINZU_AOT_REUSE_ROOTS (UINT64_C(1) << 63)
+
 /* The generated stores have completed, with no call or suspension between the
    first store and this publication. Native writes still use prepare/commit.
    A mask of all ones requests the checked entry for any vector size. */
@@ -258,7 +262,12 @@ rinzu_aot_publish_root_frame(RinzuContext *context, size_t count, uint64_t unche
   rinzu_managed_frame_t *frame = context->roots.current;
   if (!frame || frame->writing)
     rinzu_failure_fatal();
-  rinzu_managed_set_count(&context->roots, count);
+  if (owner_proven && (count & RINZU_AOT_REUSE_ROOTS)) {
+    if (unchecked || frame->count != (count & ~RINZU_AOT_REUSE_ROOTS))
+      rinzu_failure_fatal();
+  } else {
+    rinzu_managed_set_count(&context->roots, count);
+  }
   context->roots.publications++;
   rinzu_managed_data_t *data = rinzu_context_data(context);
   if (!owner_proven)

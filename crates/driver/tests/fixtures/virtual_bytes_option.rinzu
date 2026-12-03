@@ -102,6 +102,37 @@ fn scan(data: ByteArray, set: ByteArray, start: Int, invert: Bool) -> Int {
     }
 }
 
+fn repeatedScans(replace: Bool) -> Int {
+    var source = bytesApi.from(b"ab;abcdefghijklmnop");
+    let replacement = bytesApi.from(b"abcd;abcdefghijklmnop");
+    let needle = bytesApi.from(b";");
+    var sum = 0;
+    var iteration = 0;
+    while iteration < 4 {
+        switch bytesApi.findAny(source, needle, 0) {
+            case Option.Some(index): {
+                sum = sum + index;
+            }
+            case Option.None: {
+                return -1;
+            }
+        }
+        if replace {
+            source = replacement;
+        }
+        switch bytesApi.findAny(source, needle, 0) {
+            case Option.Some(index): {
+                sum = sum + index;
+            }
+            case Option.None: {
+                return -2;
+            }
+        }
+        iteration = iteration + 1;
+    }
+    return sum;
+}
+
 fn mapNumber(data: Map<Int, Int>, key: Int) -> Int {
     switch mapApi.get(data, key) {
         case Option.Some(value): {
@@ -266,6 +297,7 @@ async fn main() {
         check(escapedWord(words, 3) == Option<Int>.None());
         let zero = bytesApi.from(b"\x00");
         let high = bytesApi.from(b"\x80\xff");
+        check(repeatedScans(false) == 16 && repeatedScans(true) == 30);
         check(scan(input, zero, 0, false) == 0 && scan(input, zero, 1, false) == -1);
         check(scan(input, high, 0, false) == 1 && scan(input, high, 2, false) == 2);
         check(scan(input, high, 0, true) == 0 && scan(input, high, 1, true) == 3);

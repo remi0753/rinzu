@@ -110,7 +110,8 @@ pub use ir::{
     dead_local_roots, dead_temporary_roots, directly_constructed_option_return,
     fresh_return_consuming_awaits, option_payload, option_switch_projections,
     proven_data_owner_operations, proven_frame_memberships, proven_frame_plans, proven_frame_roots,
-    verify_module, virtual_bytes_options, virtual_native_options, virtual_options,
+    reusable_frame_roots, verify_module, virtual_bytes_options, virtual_native_options,
+    virtual_options,
 };
 #[cfg(feature = "host")]
 pub use manifest::{

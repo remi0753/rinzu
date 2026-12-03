@@ -1281,7 +1281,9 @@ int64_t rinzu_baseline_map_get_option_owner_proven(void *raw, int64_t type, int6
    operation and its logical allocation charge. None and Some remain 0 and 1. */
 static inline __attribute__((always_inline)) int
 rinzu_aot_poll_option(RinzuContext *context, uint64_t publication, rinzu_managed_data_t **data) {
-  if (rinzu_aot_publish_root_frame(context, publication >> 1, 0, 1, data))
+  uint64_t count =
+      ((publication & ~RINZU_AOT_REUSE_ROOTS) >> 1) | (publication & RINZU_AOT_REUSE_ROOTS);
+  if (rinzu_aot_publish_root_frame(context, count, 0, 1, data))
     return 1;
   if (publication & 1)
     context->failure_origin = 0;
