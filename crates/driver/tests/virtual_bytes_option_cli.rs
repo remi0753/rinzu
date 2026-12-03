@@ -19,7 +19,7 @@ fn virtual_option_payloads_preserve_jit_aot_and_worker_roots() {
     assert!(built.status.success(), "{built:?}");
     let bytes = fs::read(root.join("options.o")).unwrap();
     let object = object::File::parse(bytes.as_slice()).unwrap();
-    use object::{Object, ObjectSymbol};
+    use object::{Object, ObjectSection, ObjectSymbol, RelocationTarget};
     let symbols: Vec<_> = object
         .symbols()
         .filter_map(|symbol| symbol.name().ok())
@@ -39,6 +39,23 @@ fn virtual_option_payloads_preserve_jit_aot_and_worker_roots() {
             .iter()
             .any(|name| name.ends_with("_withCleanup_option"))
     );
+    let calls: Vec<_> = object
+        .sections()
+        .flat_map(|section| section.relocations())
+        .filter_map(|(_, relocation)| match relocation.target() {
+            RelocationTarget::Symbol(index) => object.symbol_by_index(index).ok()?.name().ok(),
+            _ => None,
+        })
+        .collect();
+    for operation in [
+        "indexed_option",
+        "bytes_slice",
+        "bytes_find_option",
+        "map_get_option",
+    ] {
+        let symbol = format!("_rinzu_baseline_polled_{operation}_owner_proven");
+        assert!(calls.contains(&symbol.as_str()), "{symbol}");
+    }
     for stress in ["0", "1"] {
         let report = root.join(format!("resources-{stress}.jsonl"));
         let result = Command::new(frozen_cli::path())

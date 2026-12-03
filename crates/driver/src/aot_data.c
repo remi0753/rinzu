@@ -1270,6 +1270,55 @@ int64_t rinzu_baseline_map_get_option_owner_proven(void *raw, int64_t type, int6
   return rinzu_aot_map_get_option_owner_mode(raw, type, bits, key, payload, 1);
 }
 
+/* The compiler supplies the completed, proven root vector from the Allocation
+   safepoint for this very operation. A pending poll status prevents the
+   operation and its logical allocation charge. None and Some remain 0 and 1. */
+static inline __attribute__((always_inline)) int rinzu_aot_poll_option(RinzuContext *context,
+                                                                       uint64_t publication) {
+  if (rinzu_aot_publish_root_frame(context, publication >> 1, 0, 1))
+    return 1;
+  if (publication & 1)
+    context->failure_origin = 0;
+  return 0;
+}
+int64_t rinzu_baseline_polled_indexed_option_owner_proven(void *raw, int64_t type, int64_t bits,
+                                                          int64_t index, uint64_t *payload,
+                                                          uint64_t publication) {
+  if (rinzu_aot_poll_option(raw, publication))
+    return -1;
+  return rinzu_aot_indexed_option_owner_mode(raw, type, bits, index, payload, 1);
+}
+int64_t rinzu_baseline_polled_bytes_read_int64_le_owner_proven(void *raw, int64_t type,
+                                                               int64_t bits, int64_t index,
+                                                               uint64_t *payload,
+                                                               uint64_t publication) {
+  if (rinzu_aot_poll_option(raw, publication))
+    return -1;
+  return rinzu_aot_bytes_read_int64_le_owner_mode(raw, type, bits, index, payload, 1);
+}
+int64_t rinzu_baseline_polled_bytes_find_option_owner_proven(void *raw, int64_t in_set,
+                                                             int64_t bits, int64_t set,
+                                                             int64_t start, uint64_t *payload,
+                                                             uint64_t publication) {
+  if (rinzu_aot_poll_option(raw, publication))
+    return -1;
+  return rinzu_aot_bytes_find_option_owner_mode(raw, in_set, bits, set, start, payload, 1);
+}
+int64_t rinzu_baseline_polled_map_get_option_owner_proven(void *raw, int64_t type, int64_t bits,
+                                                          int64_t key, uint64_t *payload,
+                                                          uint64_t publication) {
+  if (rinzu_aot_poll_option(raw, publication))
+    return -1;
+  return rinzu_aot_map_get_option_owner_mode(raw, type, bits, key, payload, 1);
+}
+int64_t rinzu_baseline_polled_bytes_slice_owner_proven(void *raw, int64_t result, int64_t bits,
+                                                       int64_t start, int64_t end,
+                                                       uint64_t publication) {
+  if (rinzu_aot_poll_option(raw, publication))
+    return -1;
+  return rinzu_aot_bytes_slice_payload_owner_mode(raw, result, bits, start, end, 1);
+}
+
 /* The caller has checked the exact fixed layout and the Owner. Validate
    each child while writing its final slot, then publish the complete object. */
 static inline uint64_t rinzu_aot_construct_fields_owned(rinzu_managed_data_t *data, size_t type,

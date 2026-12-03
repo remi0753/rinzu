@@ -851,6 +851,7 @@ fn lower_block_operations(
         .collect();
     let mut cleanup_chain = Vec::new();
     let mut indexed_tag = None;
+    let mut option_roots = None;
     let last_source = block.operations.iter().rposition(records_source);
     for (operation_index, operation) in block.operations.iter().enumerate() {
         let owner_proven = runtime
@@ -866,7 +867,7 @@ fn lower_block_operations(
             identity <= u64::from(u32::MAX) && source.start_byte <= source.end_byte,
             "invalid generated source position"
         );
-        if records_source(operation) {
+        if option_roots.is_none() && records_source(operation) {
             let file = runtime.number(builder, LinkValue::SourceFile(identity as i64));
             let span = u64::from(source.start_byte) | (u64::from(source.end_byte) << 32);
             let span = runtime.number(builder, LinkValue::SourceSpan(span as i64));
@@ -924,6 +925,7 @@ fn lower_block_operations(
         }
         if let Some(async_runtime) = &runtime.source_async
             && operation.unwind.is_some()
+            && option_roots.is_none()
         {
             let future = if let OperationKind::Await { future, .. } = operation.kind {
                 Some(value_of(values, future)?)
@@ -1376,6 +1378,23 @@ fn lower_block_operations(
                     .collect::<Result<Vec<_>>>()?;
                 // Keep roots and failure routing at the same IR site.
                 use rinzu_compiler::DataOperation;
+                let publication = option_roots
+                    .take()
+                    .map(|live: Vec<Value>| -> Result<Value> {
+                        let count = builder.ins().iconst(types::I64, i64::try_from(live.len())?);
+                        let frame = root_frame.expect("native Option safepoint frame");
+                        let address =
+                            root_frame_buffer(builder, runtime, context_value, frame, count);
+                        store_root_words(builder, address, &live)?;
+                        // The option helper clears the task error origin after
+                        // the poll succeeds, at the original operation boundary.
+                        let reset_origin =
+                            runtime.source_async.is_some() && operation.unwind.is_some();
+                        let publication =
+                            (i64::try_from(live.len())? << 1) | i64::from(reset_origin);
+                        Ok(builder.ins().iconst(types::I64, publication))
+                    })
+                    .transpose()?;
                 let mut indexed_payload = None;
                 let virtual_option = operation
                     .result
@@ -1390,15 +1409,27 @@ fn lower_block_operations(
                     | DataOperation::MapGet
                         if virtual_option =>
                     {
-                        let (name, helper) = match kind {
-                            DataOperation::BytesReadInt64LE => {
-                                ("bytes_read_int64_le", runtime.bytes_read_int64_le)
-                            }
-                            DataOperation::BytesFindAny | DataOperation::BytesFindNotAny => {
-                                ("bytes_find_option", runtime.bytes_find_option)
-                            }
-                            DataOperation::MapGet => ("map_get_option", runtime.map_get_option),
-                            _ => ("indexed_option", runtime.indexed_option),
+                        let (name, helper, polled) = match kind {
+                            DataOperation::BytesReadInt64LE => (
+                                "bytes_read_int64_le",
+                                runtime.bytes_read_int64_le,
+                                "polled_bytes_read_int64_le",
+                            ),
+                            DataOperation::BytesFindAny | DataOperation::BytesFindNotAny => (
+                                "bytes_find_option",
+                                runtime.bytes_find_option,
+                                "polled_bytes_find_option",
+                            ),
+                            DataOperation::MapGet => (
+                                "map_get_option",
+                                runtime.map_get_option,
+                                "polled_map_get_option",
+                            ),
+                            _ => (
+                                "indexed_option",
+                                runtime.indexed_option,
+                                "polled_indexed_option",
+                            ),
                         };
                         let selector = if matches!(
                             kind,
@@ -1422,34 +1453,36 @@ fn lower_block_operations(
                         let mut arguments = vec![context_value, selector];
                         arguments.extend(argument_values);
                         arguments.push(address);
-                        builder.ins().call(
+                        let entry = if let Some(count) = publication {
+                            arguments.push(count);
+                            runtime.owner_helpers[polled]
+                        } else {
                             owner_helper(
                                 runtime,
                                 name,
                                 helper.expect("C virtual option entry"),
                                 owner_proven,
-                            ),
-                            &arguments,
-                        )
+                            )
+                        };
+                        builder.ins().call(entry, &arguments)
                     }
                     DataOperation::BytesSlice if virtual_option => {
                         let result =
                             runtime.type_number(builder, &operation.result.as_ref().unwrap().ty)?;
-                        builder.ins().call(
+                        let mut arguments = vec![context_value, result];
+                        arguments.extend(argument_values);
+                        let entry = if let Some(count) = publication {
+                            arguments.push(count);
+                            runtime.owner_helpers["polled_bytes_slice"]
+                        } else {
                             owner_helper(
                                 runtime,
                                 "bytes_slice_payload",
                                 runtime.bytes_slice_payload.expect("C bytes-slice entry"),
                                 owner_proven,
-                            ),
-                            &[
-                                context_value,
-                                result,
-                                argument_values[0],
-                                argument_values[1],
-                                argument_values[2],
-                            ],
-                        )
+                            )
+                        };
+                        builder.ins().call(entry, &arguments)
                     }
                     DataOperation::BytesLength => builder.ins().call(
                         owner_helper(
@@ -1504,15 +1537,28 @@ fn lower_block_operations(
                     }
                 };
                 let value = builder.inst_results(call)[0];
-                branch_after_error_call(
-                    builder,
-                    runtime,
-                    context_value,
-                    blocks,
-                    error,
-                    function.failure,
-                    &cleanup_chain,
-                )?;
+                if publication.is_some() {
+                    let failed = builder.ins().icmp_imm_s(IntCC::Equal, value, -1);
+                    branch_after_runtime_status(
+                        builder,
+                        runtime,
+                        context_value,
+                        failed,
+                        blocks,
+                        function.failure,
+                        &cleanup_chain,
+                    );
+                } else {
+                    branch_after_error_call(
+                        builder,
+                        runtime,
+                        context_value,
+                        blocks,
+                        error,
+                        function.failure,
+                        &cleanup_chain,
+                    )?;
+                }
                 if let Some(slot) = indexed_payload {
                     // The verified immediate switch terminates this block.
                     indexed_tag = Some(value);
@@ -1624,7 +1670,9 @@ fn lower_block_operations(
                 );
                 Some(result)
             }
-            OperationKind::GcSafepoint { stack_map, .. } => {
+            OperationKind::GcSafepoint {
+                stack_map, reason, ..
+            } => {
                 let mut live = Vec::new();
                 for root in &stack_map.roots {
                     if let StackRoot::Value { value, .. } = root
@@ -1664,6 +1712,22 @@ fn lower_block_operations(
                     builder.declare_value_needs_stack_map(root);
                     live.push(root);
                 }
+                let unchecked =
+                    unchecked_frame_roots(runtime, block.id, operation_index, live.len());
+                if root_frame.is_some()
+                    && owner_proven
+                    && !is_cleanup
+                    && unchecked == 0
+                    && *reason == rinzu_compiler::PollReason::Allocation
+                    && !live.is_empty()
+                    && operation.unwind.is_none()
+                    && let Some(next) = block.operations.get(operation_index + 1)
+                    && next.range == operation.range
+                    && polled_option_operation(runtime, next)
+                {
+                    option_roots = Some(live);
+                    continue;
+                }
                 let count = builder.ins().iconst(types::I64, i64::try_from(live.len())?);
                 let status = if live.is_empty() {
                     // The compiler knows there is nothing to store. Keep the
@@ -1688,34 +1752,8 @@ fn lower_block_operations(
                             .call(runtime.prepare_roots, &[context_value, count]);
                         builder.inst_results(prepared)[0]
                     };
-                    // The buffer is private to this activation. No calls or
-                    // control transitions may separate these stores from publication.
-                    for (index, root) in live.iter().enumerate() {
-                        builder.ins().store(
-                            cranelift_codegen::ir::MemFlagsData::new(),
-                            *root,
-                            address,
-                            i32::try_from(
-                                index
-                                    .checked_mul(8)
-                                    .ok_or_else(|| anyhow!("managed root buffer is too large"))?,
-                            )?,
-                        );
-                    }
+                    store_root_words(builder, address, &live)?;
                     let call = if let Some(publish) = runtime.publish_root_frame {
-                        let key = (block.id, operation_index);
-                        let known = runtime
-                            .proven_frame_memberships
-                            .get(&key)
-                            .copied()
-                            .unwrap_or(0);
-                        let unchecked = if runtime.proven_frame_roots.contains(&key) {
-                            0
-                        } else if live.len() <= u64::BITS as usize && known != 0 {
-                            (u64::MAX >> (u64::BITS as usize - live.len())) & !known
-                        } else {
-                            u64::MAX
-                        };
                         let unchecked = builder.ins().iconst(types::I64, unchecked as i64);
                         builder.ins().call(
                             owner_helper(runtime, "publish_root_frame", publish, owner_proven),
@@ -3259,6 +3297,72 @@ fn value_of(values: &HashMap<ValueId, Value>, value: ValueId) -> Result<Value> {
         .get(&value)
         .copied()
         .ok_or_else(|| anyhow!("missing lowered value {value:?}"))
+}
+
+fn polled_option_operation(
+    runtime: &RuntimeFunctionRefs<'_>,
+    operation: &rinzu_compiler::Operation,
+) -> bool {
+    use rinzu_compiler::DataOperation;
+    matches!(
+        operation.kind,
+        OperationKind::DataOperation {
+            kind: DataOperation::BytesGet
+                | DataOperation::ListGet
+                | DataOperation::BytesReadInt64LE
+                | DataOperation::BytesFindAny
+                | DataOperation::BytesFindNotAny
+                | DataOperation::MapGet
+                | DataOperation::BytesSlice,
+            ..
+        }
+    ) && operation
+        .result
+        .as_ref()
+        .is_some_and(|result| runtime.virtual_options.values.contains(&result.id))
+}
+
+fn unchecked_frame_roots(
+    runtime: &RuntimeFunctionRefs<'_>,
+    block: BlockId,
+    operation: usize,
+    count: usize,
+) -> u64 {
+    let key = (block, operation);
+    let known = runtime
+        .proven_frame_memberships
+        .get(&key)
+        .copied()
+        .unwrap_or(0);
+    if runtime.proven_frame_roots.contains(&key) {
+        0
+    } else if count != 0 && count <= u64::BITS as usize && known != 0 {
+        (u64::MAX >> (u64::BITS as usize - count)) & !known
+    } else {
+        u64::MAX
+    }
+}
+
+fn store_root_words(
+    builder: &mut FunctionBuilder<'_>,
+    address: Value,
+    roots: &[Value],
+) -> Result<()> {
+    // The buffer is private to this activation. Publication follows the
+    // stores without reentry, allocation or suspension.
+    for (index, root) in roots.iter().enumerate() {
+        builder.ins().store(
+            cranelift_codegen::ir::MemFlagsData::new(),
+            *root,
+            address,
+            i32::try_from(
+                index
+                    .checked_mul(8)
+                    .ok_or_else(|| anyhow!("managed root buffer is too large"))?,
+            )?,
+        );
+    }
+    Ok(())
 }
 
 fn root_frame_buffer(

@@ -24,6 +24,38 @@ static size_t c06_option_type(rinzu_managed_data_t *data) {
   }
   abort();
 }
+static void c06_polled_lookup(RinzuContext *context, uint64_t input) {
+  rinzu_managed_data_t *data = rinzu_context_data(context);
+  rinzu_managed_value_t *needle = rinzu_managed_bytes_allocate_owned(data, 1);
+  needle->bytes[0] = 7;
+  uint64_t key = needle->identity;
+  uint64_t *roots = rinzu_baseline_reserve_root_frame(context, 2);
+  roots[0] = input;
+  roots[1] = key;
+  uint64_t allocations = context->allocations, collections = data->collections,
+           polls = context->polls;
+  uint64_t payload = 99;
+  context->failure_origin = 37;
+  assert(rinzu_baseline_polled_bytes_find_option_owner_proven(context, 1, input, key, 0, &payload,
+                                                              5) == 1);
+  assert(payload == 1 && !context->failure_origin);
+  assert(context->allocations == allocations + 1 && data->collections == collections + 1);
+  assert(context->polls == polls + 1 && context->roots.current->count == 2);
+
+  rinzu_owner_transition_managed(rinzu_context_transitions(context));
+  context->cancel_after = context->polls + 1;
+  context->failure_origin = 37;
+  payload = 99;
+  rinzu_baseline_set_source(context, 3, 10, 24);
+  assert(rinzu_baseline_polled_bytes_find_option_owner_proven(context, 1, input, key, 0, &payload,
+                                                              5) == -1);
+  assert(payload == 99 && context->allocations == allocations + 1);
+  assert(context->failure_origin == 37 && context->polls == polls + 2);
+  assert(context->pending.current.primary == 2);
+  rinzu_source_position_t failure = context->pending.current.primary_source;
+  assert(failure.file == 3 && failure.start_byte == 10 && failure.end_byte == 24);
+}
+
 int main(int argc, char **argv) {
   assert(argc == 2);
   assert(!rinzu_aot_init_program_schema());
@@ -144,6 +176,8 @@ int main(int argc, char **argv) {
     rinzu_managed_collect(data, &context.roots);
     assert(data->objects == 1);
   }
+  if (!strcmp(mode, "normal"))
+    c06_polled_lookup(&context, input);
   rinzu_managed_leave(&context.roots);
   rinzu_managed_collect(data, &context.roots);
   assert(!data->objects && !data->heap_bytes);
