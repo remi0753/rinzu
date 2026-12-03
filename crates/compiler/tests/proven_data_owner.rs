@@ -12,6 +12,7 @@ fn nativeChild(value:ByteArray)->ByteArray{let n=tick();return value;}
 fn owned(seed:String)->ByteArray {
     let left=utf8Encode(seed);
     let node=Cell(value:bytesConcat(left,utf8Encode("right")));
+    node.value=left;
     return bytesConcat(node.value,left);
 }
 fn boundaries(seed:String)->ByteArray {
@@ -315,6 +316,24 @@ fn await_resume_requires_a_new_successful_check() {
         }
     }
     assert!(observed > 0);
+}
+#[test]
+fn stores_use_the_owner_fact_after_checked_operations() {
+    let artifact = fixture();
+    let function = function(&artifact, "owned");
+    let plan = &proven_data_owner_operations(&artifact.ir)["owned"];
+    let (block, index) = function
+        .blocks
+        .iter()
+        .find_map(|block| {
+            block
+                .operations
+                .iter()
+                .position(|op| matches!(op.kind, O::StoreField { .. }))
+                .map(|index| (block.id, index))
+        })
+        .expect("State field write");
+    assert!(plan.contains(&(block, index)));
 }
 #[test]
 fn virtual_option_projection_does_not_claim_a_nonexistent_runtime_check() {

@@ -90,6 +90,7 @@ fn checked(kind: &O, virtuals: &HashSet<ValueId>) -> bool {
             | O::UpdateRecordField { .. }
             | O::DataOperation { .. }
             | O::Field { .. }
+            | O::StoreField { .. }
             | O::EnumPayload { .. }
     )
 }
@@ -105,9 +106,9 @@ fn transfer(
         return true;
     }
     match kind {
-        O::Constant(ConstantValue::String(_) | ConstantValue::Bytes(_))
-        | O::BytesPad { .. }
-        | O::StoreField { .. } => true,
+        O::Constant(ConstantValue::String(_) | ConstantValue::Bytes(_)) | O::BytesPad { .. } => {
+            true
+        }
         O::ManagedCall { target, .. } if closed.contains(target) => known,
         O::ExitScope { .. } if closed.contains(name) => known,
         O::Parameter { .. }
