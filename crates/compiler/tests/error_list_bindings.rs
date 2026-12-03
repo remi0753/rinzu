@@ -43,12 +43,12 @@ fn whole_list_is_not_a_scalar_error_and_cannot_be_thrown() {
     for body in [
         "let wrong=errors.message;",
         "throw errors;",
-        "let wrong=errorCode(errors);",
+        "let wrong=rinzu.error.code(errors);",
         "errors=[];",
     ] {
         assert!(
             compile(&format!(
-                "error E{{}} fn main(){{try{{throw E(message:\"e\");}}catch errors{{{body}}}}}"
+                "import rinzu.error; error E{{}} fn main(){{try{{throw E(message:\"e\");}}catch errors{{{body}}}}}"
             ))
             .is_err(),
             "{body}"

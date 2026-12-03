@@ -38,7 +38,7 @@ pub(super) fn immutable_result(checked: &CheckedModule, ty: &Type) -> bool {
 
 fn data_type(checked: &CheckedModule, ty: &Type, seen: &mut BTreeSet<String>) -> bool {
     match ty {
-        Type::Future(_) | Type::FunctionReference(_) | Type::StaticHandler(_) => false,
+        Type::Future(_) | Type::FunctionReference(_) => false,
         Type::List(inner) => data_type(checked, inner, seen),
         Type::Map(key, value) => data_type(checked, key, seen) && data_type(checked, value, seen),
         Type::Named(name) => {

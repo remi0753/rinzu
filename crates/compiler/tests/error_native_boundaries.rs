@@ -166,53 +166,6 @@ fn capture_free_forwarding_keeps_target_conditions() {
     );
 }
 #[test]
-fn generated_static_handlers_have_the_same_body_boundary() {
-    use rinzu_compiler::{
-        CompilerOptions, NativeCallClass, NativeFunction, StaticHandlerType, Type,
-        compile_source_with_options,
-    };
-    let mut options = CompilerOptions::default();
-    options.native_functions.insert(
-        "generated".into(),
-        NativeFunction {
-            parameters: vec![Type::StaticHandler(Box::new(StaticHandlerType {
-                parameters: vec![Type::Int],
-                result: Box::new(Type::Int),
-                is_async: false,
-                owner_sync: false,
-            }))],
-            result: Type::Int,
-            call_class: NativeCallClass::NativeSafe,
-            metadata_complete: true,
-            cleanup_safe: true,
-        },
-    );
-    for (body, valid) in [
-        ("return risky(value);", false),
-        ("try{return risky(value);}catch errors{return 17;}", true),
-    ] {
-        let text = format!(
-            "{BASE}fn callback(value:Int)->Int{{{body}}}fn main(){{try{{let result=generated(callback);}}catch errors{{}}}}"
-        );
-        let result = compile_source_with_options(
-            &SourceFile::new(FileId(278), "generated-errors.rinzu", text),
-            &options,
-        );
-        if valid {
-            result.unwrap();
-        } else {
-            let errors = result.unwrap_err();
-            assert!(
-                errors
-                    .iter()
-                    .any(|error| error.code == DiagnosticCode::ErrorEscapesBoundary
-                        && error.message.contains("native callback")),
-                "{errors:#?}"
-            );
-        }
-    }
-}
-#[test]
 fn backend_fixture_has_checked_error_entries_and_private_captures() {
     let api = include_str!("../../driver/tests/fixtures/error_native_sdk/api.rinzu")
         .replace("export apply;", "")

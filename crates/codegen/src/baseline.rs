@@ -6,8 +6,8 @@ use rinzu_abi::target::Target;
 use rinzu_compiler::IrModule;
 use rinzu_runtime::failure::{ErrorKind, Failure, SourcePosition};
 
+use crate::CompileEvidence;
 use crate::clif;
-use crate::{CompileEvidence, LoadedNativePackages};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BaselineFailure {
@@ -159,30 +159,6 @@ impl CompiledAsyncJit {
     }
 }
 
-#[cfg(any(
-    all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
-))]
-pub fn compile_source_async_jit(
-    module: &IrModule,
-    external_symbols: &BTreeMap<String, usize>,
-    native_imports: &HashMap<String, u64>,
-) -> Result<CompiledAsyncJit> {
-    prepare_source_async_jit(module, native_imports)?.publish(external_symbols.clone())
-}
-
-#[cfg(any(
-    all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
-))]
-pub fn prepare_source_async_jit(
-    module: &IrModule,
-    native_imports: &HashMap<String, u64>,
-) -> Result<clif::PreparedAsyncJit> {
-    let (prepared, _) = clif::AsyncJitCompiler::new()?.prepare(module, native_imports, false)?;
-    Ok(prepared)
-}
-
 pub(crate) fn source_identities(module: &IrModule) -> (HashMap<u32, u64>, BTreeMap<u64, String>) {
     let mut files: Vec<_> = module.source_files.iter().collect();
     files.sort_by(|left, right| left.1.cmp(right.1));
@@ -220,40 +196,7 @@ pub fn run_baseline_jit_with_options(
         all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
     ))]
     {
-        clif::run(module, entry, options, None, None, Vec::new(), None)
-    }
-}
-
-pub fn run_baseline_jit_with_native_packages(
-    module: &IrModule,
-    entry: &str,
-    options: BaselineOptions,
-    native_packages: LoadedNativePackages,
-) -> Result<BaselineRun> {
-    crate::ensure_scalar_backend(module, true)?;
-    #[cfg(not(any(
-        all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
-    )))]
-    {
-        let _ = (module, entry, options, native_packages);
-        Err(anyhow!("native package JIT is unavailable on this host"))
-    }
-
-    #[cfg(any(
-        all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
-    ))]
-    {
-        clif::run(
-            module,
-            entry,
-            options,
-            Some(native_packages),
-            None,
-            Vec::new(),
-            None,
-        )
+        clif::run(module, entry, options, None, Vec::new(), None)
     }
 }
 
@@ -261,36 +204,19 @@ pub fn run_baseline_jit_with_package_bindings(
     module: &IrModule,
     entry: &str,
     options: BaselineOptions,
-    native_packages: Option<LoadedNativePackages>,
     source_packages: Option<crate::source_package::LoadedSourcePackages>,
 ) -> Result<BaselineRun> {
-    run_baseline_jit_with_arguments(
-        module,
-        entry,
-        options,
-        native_packages,
-        source_packages,
-        Vec::new(),
-    )
+    run_baseline_jit_with_arguments(module, entry, options, source_packages, Vec::new())
 }
 
 pub fn run_baseline_jit_with_arguments(
     module: &IrModule,
     entry: &str,
     options: BaselineOptions,
-    native_packages: Option<LoadedNativePackages>,
     source_packages: Option<crate::source_package::LoadedSourcePackages>,
     arguments: Vec<Vec<u8>>,
 ) -> Result<BaselineRun> {
-    run_baseline_jit_with_startup(
-        module,
-        entry,
-        options,
-        native_packages,
-        source_packages,
-        arguments,
-        None,
-    )
+    run_baseline_jit_with_startup(module, entry, options, source_packages, arguments, None)
 }
 
 /// Notify the caller after native binding and W^X publication succeed, before
@@ -299,7 +225,6 @@ pub fn run_baseline_jit_with_startup(
     module: &IrModule,
     entry: &str,
     options: BaselineOptions,
-    native_packages: Option<LoadedNativePackages>,
     source_packages: Option<crate::source_package::LoadedSourcePackages>,
     arguments: Vec<Vec<u8>>,
     on_ready: Option<&mut dyn FnMut()>,
@@ -310,15 +235,7 @@ pub fn run_baseline_jit_with_startup(
         all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
     )))]
     {
-        let _ = (
-            module,
-            entry,
-            options,
-            native_packages,
-            source_packages,
-            arguments,
-            on_ready,
-        );
+        let _ = (module, entry, options, source_packages, arguments, on_ready);
         anyhow::bail!("source native package JIT is unavailable on this host")
     }
     #[cfg(any(
@@ -326,20 +243,18 @@ pub fn run_baseline_jit_with_startup(
         all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
     ))]
     {
-        clif::run(
-            module,
-            entry,
-            options,
-            native_packages,
-            source_packages,
-            arguments,
-            on_ready,
-        )
+        clif::run(module, entry, options, source_packages, arguments, on_ready)
     }
 }
 
 pub fn emit_baseline_aot_object(module: &IrModule, entry: &str) -> Result<BaselineAotObject> {
-    emit_baseline_aot_object_with_native_bindings(module, entry, &HashMap::new())
+    let target = Target::host().ok_or_else(|| {
+        anyhow!(
+            "Rinzu AOT is unavailable on {}",
+            rinzu_runtime::current_target()
+        )
+    })?;
+    emit_baseline_aot_object_for_target(target, module, entry)
 }
 
 /// Diagnostic lowering inventory; emits no executable code or AOT object.
@@ -357,29 +272,14 @@ pub fn inspect_source_async_clif(module: &IrModule) -> Result<Vec<(String, Strin
     }
 }
 
-pub fn emit_baseline_aot_object_with_native_bindings(
-    module: &IrModule,
-    entry: &str,
-    native_imports: &HashMap<String, u64>,
-) -> Result<BaselineAotObject> {
-    let target = Target::host().ok_or_else(|| {
-        anyhow!(
-            "Rinzu AOT is unavailable on {}",
-            rinzu_runtime::current_target()
-        )
-    })?;
-    emit_baseline_aot_object_for_target(target, module, entry, native_imports)
-}
-
 pub fn emit_baseline_aot_object_for_target(
     target: Target,
     module: &IrModule,
     entry: &str,
-    native_imports: &HashMap<String, u64>,
 ) -> Result<BaselineAotObject> {
     if !target.supports_native_packages() {
         ensure!(
-            module.source_native_signatures.is_empty() && native_imports.is_empty(),
+            module.source_native_signatures.is_empty(),
             "native bindings are unavailable for {}",
             target.triple()
         );
@@ -392,14 +292,7 @@ pub fn emit_baseline_aot_object_for_target(
         );
     }
     crate::ensure_scalar_backend(module, true)?;
-    clif::emit_aot(
-        target,
-        module,
-        entry,
-        native_imports,
-        clif::AotMode::Baseline,
-        None,
-    )
+    clif::emit_aot(target, module, entry, clif::AotMode::Baseline, None)
 }
 
 /// Emit pure synchronous AOT code and immutable tables for the static runtime.
@@ -412,7 +305,7 @@ pub fn emit_sync_aot_object_for_target(
         !uses_async_runtime(module, target) && module.source_native_signatures.is_empty(),
         "static AOT runtime requires pure synchronous Rinzu"
     );
-    emit_static_sync_aot_object_for_target(target, module, entry, &HashMap::new(), |_| Ok(None))
+    emit_static_sync_aot_object_for_target(target, module, entry, |_| Ok(None))
 }
 
 /// Emit synchronous AOT code with optional native call and deployment tables.
@@ -420,7 +313,6 @@ pub fn emit_static_sync_aot_object_for_target(
     target: Target,
     module: &IrModule,
     entry: &str,
-    native_imports: &HashMap<String, u64>,
     plan: impl Fn(&BaselineAotObject) -> Result<Option<crate::aot_native::NativeAot>, String>,
 ) -> Result<BaselineAotObject> {
     ensure!(
@@ -432,7 +324,6 @@ pub fn emit_static_sync_aot_object_for_target(
         target,
         module,
         entry,
-        native_imports,
         clif::AotMode::SyncDescriptor,
         Some(&plan),
     )
@@ -448,9 +339,7 @@ pub fn emit_static_async_aot_object_for_target(
         uses_async_runtime(module, target) && module.source_native_signatures.is_empty(),
         "static async AOT requires pure Rinzu with async runtime operations"
     );
-    emit_static_async_native_aot_object_for_target(target, module, entry, &HashMap::new(), |_| {
-        Ok(None)
-    })
+    emit_static_async_native_aot_object_for_target(target, module, entry, |_| Ok(None))
 }
 
 /// Emit async AOT code with optional native call and deployment tables.
@@ -458,7 +347,6 @@ pub fn emit_static_async_native_aot_object_for_target(
     target: Target,
     module: &IrModule,
     entry: &str,
-    native_imports: &HashMap<String, u64>,
     plan: impl Fn(&BaselineAotObject) -> Result<Option<crate::aot_native::NativeAot>, String>,
 ) -> Result<BaselineAotObject> {
     crate::ensure_source_async_backend(module)?;
@@ -466,7 +354,6 @@ pub fn emit_static_async_native_aot_object_for_target(
         target,
         module,
         entry,
-        native_imports,
         clif::AotMode::AsyncDescriptor,
         Some(&plan),
     )

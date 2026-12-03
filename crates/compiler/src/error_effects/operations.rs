@@ -53,12 +53,6 @@ impl flow::Analyzer<'_> {
         {
             return native_errors(signature);
         }
-        if self.checked.fact_native_calls(&expression.range).is_some() {
-            // Generated binding metadata does not declare a normal Error
-            // contract. Do not use may_fail (which also includes traps) as a
-            // proof that an external implementation cannot raise an Error.
-            return language::unknown(self.bound);
-        }
         if self
             .checked
             .fact_supplant_calls(&expression.range)
@@ -109,8 +103,8 @@ fn data_errors(checked: &CheckedModule, operation: crate::DataOperation) -> Lang
     // contract here. Invalid collection indices return Option; overflow in ordinary
     // arithmetic remains a trap.
     match operation {
-        ErrorWithCause | ErrorWithCauseOption | NativeStatus | ParseInt | Utf8Decode
-        | ShiftLeft | ShiftRight | CheckedAdd | CheckedSub | CheckedMul => language::one(Tag::Any),
+        ErrorWithCauseOption | NativeStatus | ParseInt | Utf8Decode | ShiftLeft | ShiftRight
+        | CheckedAdd | CheckedSub | CheckedMul => language::one(Tag::Any),
         ListAppend | ListConcatAll | MapInsert => {
             language::one(Tag::Named(operation.length_overflow().unwrap().into()))
         }
@@ -145,10 +139,7 @@ fn data_errors(checked: &CheckedModule, operation: crate::DataOperation) -> Lang
         | BytesAllIn
         | BytesTrim
         | ErrorCreate
-        | ErrorCode
         | ErrorMessage
-        | ErrorContext
-        | ErrorWithContext
         | ErrorCause
         | ErrorCleanup
         | ErrorCodeOption

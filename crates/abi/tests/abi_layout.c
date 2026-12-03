@@ -12,16 +12,6 @@ _Static_assert(_Alignof(rinzu_abi_descriptor_t) == 4, "rinzu_abi_descriptor_t al
 _Static_assert(sizeof(rinzu_host_loop_profile_v1_t) == 56, "rinzu_host_loop_profile_v1_t size");
 _Static_assert(_Alignof(rinzu_host_loop_profile_v1_t) == 8,
                "rinzu_host_loop_profile_v1_t alignment");
-_Static_assert(sizeof(rinzu_native_import_v1_t) == 32, "rinzu_native_import_v1_t size");
-_Static_assert(_Alignof(rinzu_native_import_v1_t) == 8, "rinzu_native_import_v1_t alignment");
-_Static_assert(sizeof(rinzu_native_package_descriptor_v1_t) == 48,
-               "rinzu_native_package_descriptor_v1_t size");
-_Static_assert(_Alignof(rinzu_native_package_descriptor_v1_t) == 8,
-               "rinzu_native_package_descriptor_v1_t alignment");
-_Static_assert(sizeof(rinzu_native_invocation_context_v1_t) == 24,
-               "rinzu_native_invocation_context_v1_t size");
-_Static_assert(_Alignof(rinzu_native_invocation_context_v1_t) == 8,
-               "rinzu_native_invocation_context_v1_t alignment");
 
 uint32_t rinzu_c_abi_version(void) {
   return RINZU_ABI_VERSION;
@@ -46,24 +36,6 @@ size_t rinzu_c_host_loop_profile_size(void) {
 }
 size_t rinzu_c_host_loop_profile_align(void) {
   return _Alignof(rinzu_host_loop_profile_v1_t);
-}
-size_t rinzu_c_native_import_size(void) {
-  return sizeof(rinzu_native_import_v1_t);
-}
-size_t rinzu_c_native_import_align(void) {
-  return _Alignof(rinzu_native_import_v1_t);
-}
-size_t rinzu_c_native_package_descriptor_size(void) {
-  return sizeof(rinzu_native_package_descriptor_v1_t);
-}
-size_t rinzu_c_native_package_descriptor_align(void) {
-  return _Alignof(rinzu_native_package_descriptor_v1_t);
-}
-size_t rinzu_c_native_invocation_context_size(void) {
-  return sizeof(rinzu_native_invocation_context_v1_t);
-}
-size_t rinzu_c_native_invocation_context_align(void) {
-  return _Alignof(rinzu_native_invocation_context_v1_t);
 }
 
 _Static_assert(sizeof(rinzu_source_import_v2_t) == 48, "source import v2 size");

@@ -46,10 +46,11 @@ fn error_values_and_caught_errors_survive_gc_in_the_same_domain() {
 #[test]
 fn cancellation_bypasses_error_value_recovery_and_runs_cleanup() {
     let text = r#"
+import rinzu.error;
 import rinzu.stdio;
 async fn main() {
-    try { var index=0; while index<100 {let ordinary=error(1000,"work");let result=errorWithCause(ordinary,error(1001,"cause"));index=index+1;} }
-    catch [caught: Error, ...caughtRest] {rinzu.stdio.writeLine(errorCode(caught));}
+    try { var index=0; while index<100 {let ordinary=error(1000,"work");let result=rinzu.error.withCause(ordinary,error(1001,"cause"));index=index+1;} }
+    catch [caught: Error, ...caughtRest] {rinzu.stdio.writeLine(rinzu.error.code(caught));}
     finally {rinzu.stdio.writeLine("cleanup");}
 }
 "#;

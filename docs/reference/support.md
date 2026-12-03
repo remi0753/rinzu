@@ -17,17 +17,15 @@
 | API snapshot                               | v4                                                                   |
 | Toolchain bundle                           | v2                                                                   |
 | Event trace / resource report              | v1                                                                   |
-| Test report (`rinzu.test-report`)          | v2 for file tests, including mixed runs. v1 for document-only tests. |
+| Test report (`rinzu.test-report`)          | v2                                                                   |
 
 On x86_64 Linux, `rinzu run`, `rinzu test`, `rinzu build`, and `rinzu verify-aot` support synchronous and async Main, Workers, and native SDKs with SysV AMD64 callbacks. Linux async execution requires CET shadow stacks to be disabled for the process. Native `supplant` requires macOS arm64. Other Linux targets, Windows, and macOS x86_64 remain portability compile targets.
 
-## Compatibility
+## Source and native inputs
 
-A standalone file uses Rinzu `0.5` source semantics. Package manifests accept `0.1` through `0.5` for compatibility, with the current frontend's grammar and semantic checks. The version participates in [source archive requirements](../packages/manifest.md#sdk-version-requirements). Declare `language = "0.5"` for current packages and follow the [syntax migration notes](../../CHANGELOG.md#upgrade-from-020) when upgrading older source.
+Use `language = "0.5"` in every package manifest. Standalone files use the same language level. SDK archives can declare a minimum toolchain release. [Manifest requirements](../packages/manifest.md#sdk-version-requirements)
 
-A `0.1` manifest is an application manifest with only the `[package]` section and its `name`, `language`, and optional `entry` keys. Its AOT build and ordinary JIT/AOT comparison use the legacy baseline path. Current async AOT and async comparison use the current package contract.
-
-The [standard API compatibility names](../libraries/core.md#compatibility-names) retain earlier spellings and reserve their ABI operation numbers. [Native completion layouts v1 through v3](../abi/native-lifetime.md#nls05-publication-and-carrier-retirement) are part of the current ABI contract. Compiled SDK descriptors and caches follow the toolchain's compatibility fingerprints.
+[Native completion layouts v1 through v3](../abi/native-lifetime.md#nls05-publication-and-carrier-retirement) are part of the current ABI contract. Compiled SDK descriptors and caches use the toolchain's fingerprints.
 
 ## Language boundaries
 
@@ -35,7 +33,7 @@ The language supports immutable structural records, nominal classes/enums, expli
 
 The following are outside the current public surface: inheritance, dynamic interfaces, operator overloading, nullable references, custom constructors/finalizers, arbitrary global initialization, range/for-await syntax and iteration over types other than List, shared mutable Worker memory, async Worker functions, and automatic live-code object migration.
 
-Function values do not have Equality/Key/Transferable and can be stored in same-Domain Lists, Map values and Future results under the ordinary capture and observation checks. Native handles, Error, and Future cannot cross ordinary Worker transport. Native opaque values and native records cannot declare methods. Standard Result and legacy named-record/state/with/bind/taskScope syntax are unavailable.
+Function values do not have Equality/Key/Transferable and can be stored in same-Domain Lists, Map values and Future results under the ordinary capture and observation checks. Native handles, Error, and Future cannot cross ordinary Worker transport. Native opaque values and native records cannot declare methods.
 
 ## Library boundaries
 

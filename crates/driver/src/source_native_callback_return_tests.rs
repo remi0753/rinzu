@@ -112,7 +112,6 @@ fn process_resource_snapshots_separate_other_connections_closed_growth_and_retur
             collect_every_allocation: true,
             ..Default::default()
         },
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -274,7 +273,6 @@ fn source_and_jit_callback_buffers_prepare_fallbacks_and_copy_results_without_re
             &artifact.ir,
             "execute",
             options,
-            None,
             Some(built.load_source_packages().unwrap()),
         )
         .unwrap(),
@@ -292,14 +290,8 @@ fn source_and_jit_callback_buffers_prepare_fallbacks_and_copy_results_without_re
             std::thread::spawn(move || {
                 let packages =
                     rinzu_codegen::source_package::LoadedSourcePackages::load(&artifacts).unwrap();
-                run_baseline_jit_with_package_bindings(
-                    &module,
-                    "execute",
-                    options,
-                    None,
-                    Some(packages),
-                )
-                .unwrap()
+                run_baseline_jit_with_package_bindings(&module, "execute", options, Some(packages))
+                    .unwrap()
             })
         })
         .collect::<Vec<_>>();
@@ -360,7 +352,6 @@ fn callback_buffers_remain_readable_after_source_and_jit_owners_and_worker_heaps
         &artifact.ir,
         "execute",
         options,
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -381,14 +372,8 @@ fn callback_buffers_remain_readable_after_source_and_jit_owners_and_worker_heaps
             std::thread::spawn(move || {
                 let packages =
                     rinzu_codegen::source_package::LoadedSourcePackages::load(&artifacts).unwrap();
-                run_baseline_jit_with_package_bindings(
-                    &module,
-                    "execute",
-                    options,
-                    None,
-                    Some(packages),
-                )
-                .unwrap()
+                run_baseline_jit_with_package_bindings(&module, "execute", options, Some(packages))
+                    .unwrap()
             })
         })
         .collect::<Vec<_>>();
@@ -406,7 +391,6 @@ fn callback_buffers_remain_readable_after_source_and_jit_owners_and_worker_heaps
         &artifact.ir,
         "main",
         options,
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();

@@ -18,7 +18,6 @@ pub fn dead_temporary_roots(function: &IrFunction) -> HashSet<(BlockId, usize, V
                 matches!(
                     op.kind,
                     OperationKind::IndirectCall { .. }
-                        | OperationKind::NativeCall { .. }
                         | OperationKind::SourceNativeCall { .. }
                         | OperationKind::PrepareNativeCall { .. }
                         | OperationKind::ReserveSupplant { .. }
@@ -98,7 +97,6 @@ pub fn dead_local_roots(function: &IrFunction) -> HashSet<(BlockId, usize, Strin
                             OperationKind::EnterTry { .. }
                                 | OperationKind::LeaveTry { .. }
                                 | OperationKind::IndirectCall { .. }
-                                | OperationKind::NativeCall { .. }
                                 | OperationKind::SourceNativeCall { .. }
                                 | OperationKind::PrepareNativeCall { .. }
                                 | OperationKind::ReserveSupplant { .. }

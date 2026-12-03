@@ -1,6 +1,6 @@
 #include "observer.h"
 #include "api.h"
-#include "completion.h"
+#include "rinzu/native_completion.h"
 #include <assert.h>
 #include <pthread.h>
 #include <stdlib.h>

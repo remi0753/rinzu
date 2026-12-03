@@ -119,7 +119,7 @@ void rinzu_cohort_event(const char *k, uint64_t id, int64_t a, int64_t b) {
 }
 void rinzu_cohort_call(const char *k, const char *symbol) {
   int poll = !strcmp(symbol, "cohort_poll_start");
-  if (strcmp(symbol, "cohort_start") && !poll)
+  if (strcmp(symbol, "cohort_start") != 0 && !poll)
     return;
   if (!strcmp(k, "call_enter")) {
     assert(poll || calls < (getenv("COHORT_SERIES_FIRST") ? 4u : 3u));

@@ -67,11 +67,8 @@ async fn main(){try all {await window();}finally{line("main");}}
     let options = rinzu_codegen::SourceAsyncOptions {
         capture_stdout: true,
         record_transport_evidence: true,
-        ..rinzu_codegen::SourceAsyncOptions::from_sdk_packages(
-            &manifest.root,
-            &artifact.sdk_packages,
-        )
-        .unwrap()
+        package_root: manifest.root,
+        ..Default::default()
     };
     let mut reference =
         rinzu_codegen::run_source_async_report(&artifact.ir, "main", options).unwrap();

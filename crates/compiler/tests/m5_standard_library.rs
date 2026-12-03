@@ -265,7 +265,7 @@ fn standard_source_requires_current_language_and_supported_target() {
     assert!(
         errors
             .iter()
-            .any(|e| e.message.contains("requires language 0.5"))
+            .any(|e| e.message.contains("unsupported language version `0.4`"))
     );
 }
 

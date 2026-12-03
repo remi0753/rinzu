@@ -130,7 +130,7 @@ impl Catalog {
                     _ => marker(packet, &format!("<class {name}>")),
                 }
             }
-            Type::StaticHandler(_) | Type::FunctionReference(_) => marker(packet, "<function>"),
+            Type::FunctionReference(_) => marker(packet, "<function>"),
             _ => marker(packet, &format!("<{ty}>")),
         }
     }

@@ -33,7 +33,6 @@ pub(super) fn prepare(
     manifest: &Manifest,
     artifact: &FrontendArtifact,
     aot: &BaselineAotObject,
-    imports: &HashMap<String, u64>,
     symbols: &[String],
     generation: Option<&str>,
 ) -> Result<(PreparedAsyncJit, Option<Pending>), String> {
@@ -58,7 +57,6 @@ pub(super) fn prepare(
     let (prepared, image) = compiler
         .prepare_with_cache(
             &artifact.ir,
-            imports,
             cache.is_some(),
             functions
                 .as_mut()

@@ -26,7 +26,6 @@ static ALLOCATOR: rinzu_runtime::allocation::FatalAllocator<
 mod aot;
 mod aot_source_native;
 mod app_layout;
-mod appkit;
 mod cli_diagnostics;
 mod cli_help;
 mod compile_cache;
@@ -63,7 +62,6 @@ mod package_commands;
 mod package_tests;
 mod platform;
 mod published_sdk;
-mod release;
 #[cfg(test)]
 mod resource_accounting_tests;
 mod resource_report;
@@ -102,6 +100,27 @@ mod source_receipt;
 mod source_service_tests;
 #[cfg(test)]
 mod source_sqlite_tests;
+
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+fn ran_process_counter_test_in_child(name: &str) -> bool {
+    const CHILD: &str = "RINZU_PROCESS_COUNTER_TEST_CHILD";
+    if std::env::var(CHILD).as_deref() == Ok(name) {
+        return false;
+    }
+    // Other tests can own native userdata in the same process.
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(CHILD, name)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    true
+}
 mod toolchain_bundle;
 mod verify_capture;
 
@@ -175,12 +194,6 @@ fn run(mut arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
                 return Err("native-quality-sources accepts one output directory".into());
             }
             aot::native_quality::write_sources(&PathBuf::from(directory))
-        }
-        Some("run-empty") => {
-            let result =
-                rinzu_runtime::run_empty_standalone().map_err(|error| error.to_string())?;
-            println!("empty standalone completed on {}", result.target);
-            Ok(())
         }
         Some("check") => {
             let parsed = native_cli::parse("check", arguments)?;
@@ -298,7 +311,6 @@ fn run(mut arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
                 std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
                 let package = rinzu_compiler::ResolvedSdkPackage {
                     manifest,
-                    native_imports: Vec::new(),
                     source: Some(source),
                 };
                 let mut dependencies = native_package::build_with_native_inputs(
@@ -444,90 +456,10 @@ fn run(mut arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
             );
             Ok(())
         }
-        Some("verify-appkit") => {
-            let mut path = None;
-            let mut output = None;
-            while let Some(argument) = arguments.next() {
-                if argument == "--output" {
-                    output = Some(PathBuf::from(arguments.next().ok_or_else(|| {
-                        "--output requires an application bundle".to_owned()
-                    })?));
-                } else if path.is_none() {
-                    path = Some(PathBuf::from(argument));
-                } else {
-                    return Err(format!("unexpected argument `{argument}`"));
-                }
-            }
-            let path =
-                path.map_or_else(|| env::current_dir().map_err(|error| error.to_string()), Ok)?;
-            let output = output.unwrap_or_else(|| path.join("build/v0_2_appkit.app"));
-            let report = appkit::verify(&path, output)?;
-            println!("AppKit JIT/AOT equivalent: result={}", report.result);
-            println!("static handler callbacks: {}", report.callbacks);
-            println!("application bundle: {}", report.bundle.display());
-            Ok(())
-        }
-        Some("verify-async") => {
-            let path = arguments.next().map_or_else(
-                || env::current_dir().map_err(|error| error.to_string()),
-                |value| Ok(PathBuf::from(value)),
-            )?;
-            if let Some(extra) = arguments.next() {
-                return Err(format!("unexpected argument `{extra}`"));
-            }
-            input::require_package("verify-async", &path)?;
-            let (manifest, artifact) =
-                input::check_package(&path, &rinzu_compiler::NativeCliInputs::default())?;
-            let options = rinzu_codegen::SourceAsyncOptions::from_sdk_packages(
-                &manifest.root,
-                &artifact.sdk_packages,
-            )
-            .map_err(|error| format!("configure source async runtime: {error:#}"))?;
-            let run = rinzu_codegen::run_source_async(&artifact.ir, "main", options)
-                .map_err(|error| format!("source async runtime failed: {error:#}"))?;
-            eprintln!(
-                "source async complete: result={}, last-awaited={}, resources={}",
-                run.result,
-                run.last_awaited_result
-                    .map_or_else(|| "none".to_owned(), |value| value.to_string()),
-                if run.resources_returned {
-                    "baseline"
-                } else {
-                    "leaked"
-                }
-            );
-            eprintln!("source async events: {}", run.events.len());
-            Ok(())
-        }
         Some("dev") => {
             let (path, mut options) = dev::parse(arguments)?;
             options.program_arguments = program_arguments;
             dev::run_dev(path, options)
-        }
-        Some("release") => {
-            let mut path = None;
-            let mut output = None;
-            while let Some(argument) = arguments.next() {
-                if argument == "--output" {
-                    output = Some(PathBuf::from(
-                        arguments
-                            .next()
-                            .ok_or_else(|| "--output requires a directory".to_owned())?,
-                    ));
-                } else if path.is_none() {
-                    path = Some(PathBuf::from(argument));
-                } else {
-                    return Err(format!("unexpected argument `{argument}`"));
-                }
-            }
-            let path =
-                path.map_or_else(|| env::current_dir().map_err(|error| error.to_string()), Ok)?;
-            let output = output.unwrap_or_else(|| path.join("build/release-v0.1"));
-            let artifact = release::build_release(&path, output)?;
-            println!("release directory: {}", artifact.directory.display());
-            println!("executable: {}", artifact.executable.display());
-            println!("manifest: {}", artifact.manifest.display());
-            Ok(())
         }
         None => {
             cli_help::print_root();
@@ -643,43 +575,12 @@ fn run_package_engines(
         frontend_generation,
         mut on_ready,
     } = preparation;
-    let main_facts = artifact
-        .checked
-        .functions
-        .iter()
-        .find(|function| function.declaration.name == "main")
-        .map(|function| &function.facts);
-    let represented_exports = artifact
-        .sdk_packages
-        .iter()
-        .flat_map(|package| &package.native_imports)
-        .map(|import| import.export_name.as_str())
-        .chain(
-            artifact
-                .ir
-                .source_native_signatures
-                .iter()
-                .map(|signature| signature.name.as_str()),
-        )
-        .collect::<std::collections::HashSet<_>>();
     let has_source_packages = artifact.source_interface.is_some()
         || artifact
             .sdk_packages
             .iter()
             .any(|package| package.source.is_some());
-    let has_native_artifacts = artifact
-        .sdk_packages
-        .iter()
-        .flat_map(|package| &package.native_imports)
-        .any(|import| import.runtime_service.is_none());
-    let source_async = main_facts.is_some_and(|facts| {
-        aot::main_uses_source_async(artifact)
-            && facts
-                .native_requirements
-                .iter()
-                .all(|requirement| represented_exports.contains(requirement.as_str()))
-    });
-    if source_async {
+    if aot::main_uses_source_async(artifact) {
         #[cfg(any(
             all(target_os = "macos", target_arch = "aarch64"),
             all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
@@ -743,16 +644,12 @@ fn run_package_engines(
             eprintln!("exit status: {status}");
             return Ok(());
         }
-        let mut options = rinzu_codegen::SourceAsyncOptions::from_sdk_packages(
-            &manifest.root,
-            &artifact.sdk_packages,
-        )
-        .map_err(|error| format!("configure source async runtime: {error:#}"))?;
-        options.arguments = argument_bytes(program_arguments);
-        let built = if has_native_artifacts
-            || has_source_packages
-            || !artifact.native_inputs.is_empty()
-        {
+        let mut options = rinzu_codegen::SourceAsyncOptions {
+            package_root: manifest.root.clone(),
+            arguments: argument_bytes(program_arguments),
+            ..Default::default()
+        };
+        let built = if has_source_packages || !artifact.native_inputs.is_empty() {
             jit_progress::phase("Preparing native dependencies");
             let built =
                 native_package::build_artifact_with_dependencies(manifest, artifact, dependencies)?;
@@ -761,10 +658,6 @@ fn run_package_engines(
                 &built.source_packages,
                 &input::publication_directory(manifest, artifact, &built.directory),
             )?;
-            options.native_packages = Some(
-                rinzu_codegen::LoadedNativePackages::load(&built.artifacts)
-                    .map_err(|error| format!("load native SDK packages: {error:#}"))?,
-            );
             options.source_packages = Some(built.load_source_packages()?);
             Some(built)
         } else {
@@ -839,55 +732,50 @@ fn run_package_engines(
             &format!("{error:#}"),
         )
     };
-    let execution =
-        if has_native_artifacts || has_source_packages || !artifact.native_inputs.is_empty() {
-            jit_progress::phase("Preparing native dependencies");
-            let built =
-                native_package::build_artifact_with_dependencies(manifest, artifact, dependencies)?;
-            let _scratch = verify_capture::TemporaryDirectory(built.directory.clone());
-            built.validate_source_packages()?;
-            source_package_bundle::save(
-                &built.source_packages,
-                &input::publication_directory(manifest, artifact, &built.directory),
-            )?;
-            let loaded = rinzu_codegen::LoadedNativePackages::load(&built.artifacts)
-                .map_err(|error| format!("load native SDK packages: {error:#}"))?;
-            let mut ready = || {
-                for pending in built
-                    .source_packages
-                    .iter()
-                    .filter_map(|package| package.pending_early_cache.as_ref())
-                {
-                    pending.store();
-                }
-                if let Some(publish) = on_ready.as_deref_mut() {
-                    publish();
-                }
-            };
-            jit_progress::phase("Compiling JIT code");
-            rinzu_codegen::run_baseline_jit_with_startup(
-                &artifact.ir,
-                "main",
-                options,
-                Some(loaded),
-                Some(built.load_source_packages()?),
-                arguments,
-                Some(&mut ready),
-            )
-            .map_err(jit_error)?
-        } else {
-            jit_progress::phase("Compiling JIT code");
-            rinzu_codegen::run_baseline_jit_with_startup(
-                &artifact.ir,
-                "main",
-                options,
-                None,
-                None,
-                arguments,
-                on_ready,
-            )
-            .map_err(jit_error)?
+    let execution = if has_source_packages || !artifact.native_inputs.is_empty() {
+        jit_progress::phase("Preparing native dependencies");
+        let built =
+            native_package::build_artifact_with_dependencies(manifest, artifact, dependencies)?;
+        let _scratch = verify_capture::TemporaryDirectory(built.directory.clone());
+        built.validate_source_packages()?;
+        source_package_bundle::save(
+            &built.source_packages,
+            &input::publication_directory(manifest, artifact, &built.directory),
+        )?;
+        let mut ready = || {
+            for pending in built
+                .source_packages
+                .iter()
+                .filter_map(|package| package.pending_early_cache.as_ref())
+            {
+                pending.store();
+            }
+            if let Some(publish) = on_ready.as_deref_mut() {
+                publish();
+            }
         };
+        jit_progress::phase("Compiling JIT code");
+        rinzu_codegen::run_baseline_jit_with_startup(
+            &artifact.ir,
+            "main",
+            options,
+            Some(built.load_source_packages()?),
+            arguments,
+            Some(&mut ready),
+        )
+        .map_err(jit_error)?
+    } else {
+        jit_progress::phase("Compiling JIT code");
+        rinzu_codegen::run_baseline_jit_with_startup(
+            &artifact.ir,
+            "main",
+            options,
+            None,
+            arguments,
+            on_ready,
+        )
+        .map_err(jit_error)?
+    };
     eprintln!("ran {} with baseline JIT", manifest.name);
     package_tests::observe_baseline(&execution);
     if let Some(report) = report {

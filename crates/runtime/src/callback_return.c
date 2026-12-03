@@ -9,9 +9,6 @@ const unsigned char *rinzu_callback_return_copy(const unsigned char *input, size
 rinzu_callback_return_stats_t rinzu_callback_return_stats(void) {
   return rinzu_callback_return_buffer_stats();
 }
-size_t rinzu_callback_return_copy_bytes(void) {
-  return rinzu_callback_return_process_copy_bytes();
-}
 uint64_t rinzu_callback_scope_prepare(void) {
   return rinzu_return_scope_prepare();
 }

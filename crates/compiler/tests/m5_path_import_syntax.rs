@@ -125,7 +125,7 @@ fn main(){}"#;
 #[test]
 fn builtin_import_aliases_work_in_the_in_memory_compiler() {
     let source = source(
-        "import rinzu.list as lists;import rinzu.core as core;fn main(){let count=lists.length([1]);let size=core.utf8ByteLength(\"x\");let lists={length:Int=42};let field=lists.length;}",
+        "import rinzu.list as lists;import rinzu.string as text;fn main(){let count=lists.length([1]);let size=text.utf8ByteLength(\"x\");let lists={length:Int=42};let field=lists.length;}",
     );
     rinzu_compiler::compile_source(&source).unwrap();
 }

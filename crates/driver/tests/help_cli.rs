@@ -55,10 +55,6 @@ fn public_commands_show_their_own_usage_and_options() {
         ("bundle-verify", "<path.app>"),
         ("toolchain-bundle", "--output <directory>"),
         ("doctor", "--sdk <name>"),
-        ("verify-appkit", "--output <path.app>"),
-        ("verify-async", "[<package>]"),
-        ("release", "--output <directory>"),
-        ("run-empty", "Smoke-test"),
         ("native-quality-sources", "<directory>"),
     ] {
         assert!(
@@ -86,7 +82,7 @@ fn public_commands_show_their_own_usage_and_options() {
 fn modules_help_resolves_each_subcommand() {
     let modules = help(&["modules"]);
     assert_eq!(help(&["modules", "--help"]), modules);
-    for name in ["add", "sync", "relock"] {
+    for name in ["add", "sync"] {
         assert!(
             modules
                 .lines()

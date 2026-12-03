@@ -1,4 +1,4 @@
-//! Regression coverage for the former task-group surface, now lexical try all.
+//! Verification of lexical Error collection and cleanup.
 use rinzu_compiler::{
     FileId, OperationKind, SourceFile, compile_source, format_source, verify_module,
 };
@@ -12,18 +12,6 @@ fn lexical_collection_registers_cleanup_and_verifies_finish_outcome_and_roots() 
     let text = format_source(&source).unwrap();
     assert!(text.contains("try all {"));
     compile_source(&SourceFile::new(FileId(1), "scope.rinzu", text)).unwrap();
-    assert!(
-        !artifact
-            .ir
-            .functions
-            .iter()
-            .flat_map(|function| &function.blocks)
-            .flat_map(|block| &block.operations)
-            .any(|operation| matches!(
-                operation.kind,
-                OperationKind::JoinTaskScope { .. } | OperationKind::EnterTaskScope { .. }
-            ))
-    );
     for mutation in 0..6 {
         let mut ir = artifact.ir.clone();
         let function = ir

@@ -19,11 +19,11 @@
 #include "../aot_source_package.c"
 
 static void *rinzu_aot_callback_parent_scope(RinzuContext *context) {
-  const rinzu_aot_async_api_t *api = rinzu_app_v5.async_runtime;
+  const rinzu_aot_async_api_t *api = rinzu_app_v6.async_runtime;
   return api ? api->callback_parent_scope(context) : NULL;
 }
 static void *rinzu_aot_callback_enter_scope(RinzuContext *context, void *scope) {
-  const rinzu_aot_async_api_t *api = rinzu_app_v5.async_runtime;
+  const rinzu_aot_async_api_t *api = rinzu_app_v6.async_runtime;
   if (api)
     return api->callback_enter_scope(context, scope);
   if (scope)
@@ -31,7 +31,7 @@ static void *rinzu_aot_callback_enter_scope(RinzuContext *context, void *scope) 
   return NULL;
 }
 static void rinzu_aot_callback_leave_scope(RinzuContext *context, void *scope) {
-  const rinzu_aot_async_api_t *api = rinzu_app_v5.async_runtime;
+  const rinzu_aot_async_api_t *api = rinzu_app_v6.async_runtime;
   if (api)
     api->callback_leave_scope(context, scope);
   else if (scope)
@@ -58,9 +58,9 @@ const rinzu_aot_supplant_api_t rinzu_aot_supplant_api = {
 #undef RINZU_PROGRAM_API
 
 static const rinzu_native_record_layout_t *rinzu_native_record_layout(uint64_t index) {
-  if (!index || index > rinzu_app_v5.native->record_count)
+  if (!index || index > rinzu_app_v6.native->record_count)
     rinzu_interop_fatal();
-  return &rinzu_app_v5.native->records[index - 1].layout;
+  return &rinzu_app_v6.native->records[index - 1].layout;
 }
 
 static int rinzu_native_receive_record_prepared(rinzu_managed_data_t *data,
@@ -68,7 +68,7 @@ static int rinzu_native_receive_record_prepared(rinzu_managed_data_t *data,
                                                 uint64_t index, const unsigned char *input,
                                                 uint64_t *output) {
   const rinzu_native_record_layout_t *layout = rinzu_native_record_layout(index);
-  if (!rinzu_app_v5.native->records[index - 1].wide || !root || root->data != data ||
+  if (!rinzu_app_v6.native->records[index - 1].wide || !root || root->data != data ||
       data->schema != &rinzu_program_schema)
     return rinzu_managed_receive_record(data, layout, input, output);
   /* Prepare already validated the immutable native layout against this Owner's
@@ -103,12 +103,8 @@ static int rinzu_aot_native_binding_valid(const RinzuAotDeployment *deployment,
 
 static int rinzu_aot_native_valid(const struct rinzu_aot_native *native) {
   if ((native->target_count && (!native->targets || !native->target_addresses)) ||
-      (native->record_count && !native->records) || (native->import_count && !native->imports) ||
-      (native->file_read_count && (!native->file_read_keys || !rinzu_app_v5.file_read)))
+      (native->record_count && !native->records))
     return 0;
-  for (size_t i = 0; i < native->import_count; ++i)
-    if (!native->imports[i].address)
-      return 0;
   if (!native->call_count)
     return !native->deployment;
   const RinzuAotDeployment *deployment = native->deployment;
@@ -130,7 +126,7 @@ static int rinzu_aot_native_valid(const struct rinzu_aot_native *native) {
   }
   for (size_t i = 0; i < native->call_count; ++i) {
     const RinzuNativePlan *call = &native->calls[i];
-    if (!call->symbol || (call->supplant && !rinzu_app_v5.supplant) ||
+    if (!call->symbol || (call->supplant && !rinzu_app_v6.supplant) ||
         (call->count && !call->parameters) ||
         !rinzu_aot_native_binding_valid(deployment, deployment->calls[i]))
       return 0;
@@ -170,7 +166,7 @@ static char *rinzu_aot_native_directory(const char *sidecar) {
 }
 
 static void rinzu_aot_native_startup(void) {
-  const struct rinzu_aot_native *native = rinzu_app_v5.native;
+  const struct rinzu_aot_native *native = rinzu_app_v6.native;
   const RinzuAotDeployment *deployment = native->deployment;
   if (!deployment)
     return;
@@ -225,49 +221,3 @@ static void rinzu_aot_native_resource(rinzu_aot_native_resource_t *resource) {
 const rinzu_aot_native_api_t rinzu_aot_native_api = {
     rinzu_aot_native_valid, rinzu_aot_native_startup, rinzu_aot_native_baseline,
     rinzu_aot_native_evidence, rinzu_aot_native_resource};
-
-static int64_t rinzu_aot_native_invoke_handler(void *raw, uint64_t handler) {
-  ((RinzuContext *)raw)->callback_dispatches++;
-  int64_t address = rinzu_baseline_resolve_dispatch(raw, (int64_t)handler);
-  if (!address)
-    return 0;
-  int64_t result = ((int64_t (*)(void *))(intptr_t)address)(raw);
-  rinzu_baseline_leave_dispatch(raw);
-  return result;
-}
-
-int64_t rinzu_baseline_native_invoke(void *raw, int64_t key, int64_t count, int64_t a0, int64_t a1,
-                                     int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6,
-                                     int64_t a7) {
-  const struct rinzu_aot_native *native = rinzu_app_v5.native;
-  if (native && count >= 0 && count <= 8) {
-    const rinzu_aot_async_api_t *api = rinzu_app_v5.async_runtime;
-    for (size_t index = 0; index < native->file_read_count; ++index) {
-      if (native->file_read_keys[index] == (uint64_t)key) {
-        if (count != 1)
-          rinzu_failure_fatal();
-        return rinzu_app_v5.file_read(raw, a0);
-      }
-    }
-    const int64_t arguments[] = {a0, a1, a2, a3, a4, a5, a6, a7};
-    const rinzu_native_invocation_context_v1_t invocation = {sizeof(invocation), RINZU_ABI_VERSION,
-                                                             raw, rinzu_aot_native_invoke_handler};
-    for (size_t index = 0; index < native->import_count; ++index) {
-      const RinzuAotStaticImport *import = &native->imports[index];
-      if (import->key == (uint64_t)key) {
-        int64_t result = 0;
-        if (api)
-          api->native_event(raw, 1);
-        rinzu_status_t status = import->address(&invocation, arguments, (size_t)count, &result);
-        if (api)
-          api->native_event(raw, 0);
-        if (status == RINZU_STATUS_OK)
-          return result;
-        break;
-      }
-    }
-  }
-  RinzuContext *context = raw;
-  rinzu_failure_fail(&context->pending, 3, context->source);
-  return 0;
-}

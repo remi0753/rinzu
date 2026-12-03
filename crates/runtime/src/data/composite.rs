@@ -376,7 +376,7 @@ impl ManagedData {
             }
             fields.truncate(length);
         }
-        let reference = heap.allocate(COMPOSITE_TYPE, &fields, FinalizerPolicy::None)?;
+        let reference = heap.allocate(COMPOSITE_TYPE, &fields)?;
         self.root(heap, reference, DataKind::Composite(ty))
     }
 

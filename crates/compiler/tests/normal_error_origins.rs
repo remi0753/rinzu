@@ -1,6 +1,6 @@
 use rinzu_compiler::{
-    CompilerOptions, DiagnosticCode, FileId, NativeCallClass, NativeFunction, SourceFile, Type,
-    compile_source, compile_source_with_options,
+    CompilerOptions, DiagnosticCode, FileId, SourceFile, compile_source,
+    compile_source_with_options,
 };
 
 fn compile(
@@ -231,45 +231,4 @@ fn scalar_constructor_precedence_and_local_callable_shadowing_match_checked_sema
             "error A{{}} {declaration} fn main(){{try{{let value=CInt8(300);}}catch[A]{{}}}}"
         ));
     }
-}
-
-#[test]
-fn an_external_binding_without_a_normal_error_contract_does_not_prove_a_singleton_or_empty_effect()
-{
-    let mut options = CompilerOptions::default();
-    options.native_functions.insert(
-        "rinzu.test.external".into(),
-        NativeFunction {
-            parameters: vec![],
-            result: Type::Unit,
-            call_class: NativeCallClass::NativeSafe,
-            metadata_complete: true,
-            cleanup_safe: true,
-        },
-    );
-    for catch in ["catch[A]{}", "catch[Error]{}"] {
-        let source = SourceFile::new(
-            FileId(250),
-            "external-error-contract.rinzu",
-            format!(
-                "import rinzu.test; error A{{}} fn main(){{try{{rinzu.test.external();}}{catch}}}"
-            ),
-        );
-        let diagnostics = compile_source_with_options(&source, &options).unwrap_err();
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d.code == DiagnosticCode::NonExhaustiveCatch),
-            "{diagnostics:#?}"
-        );
-    }
-    compile_source_with_options(
-        &SourceFile::new(
-            FileId(250),
-            "external-error-contract.rinzu",
-            "import rinzu.test; fn main(){try{rinzu.test.external();}catch errors{}}",
-        ),
-        &options,
-    )
-    .unwrap();
 }

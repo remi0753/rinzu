@@ -42,21 +42,21 @@ fn oversized_managed_allocation_is_fatal_in_jit_source_workers_and_callback_bodi
     fixture::create(&root);
     let app = root.join("app");
     let constant = "let TOO_LARGE:CSize=18446744073709551615;";
-    let body = "try {let bytes:Bytes(TOO_LARGE)=b\"\";let length=rinzu.core.byteLength(bytes);if length==0 {panic(\"invalid\");}}catch failure {panic(\"wrong\");}finally {let ordinaryCleanup=1;}";
+    let body = "try {let bytes:Bytes(TOO_LARGE)=b\"\";let length=rinzu.bytes.byteLength(bytes);if length==0 {panic(\"invalid\");}}catch failure {panic(\"wrong\");}finally {let ordinaryCleanup=1;}";
     // Synchronous baseline JIT uses the Rust allocator. Source SDK async CLI
     // now shares AOT's C allocator and its existing immediate-fatal exit code.
     for (main, run_code) in [
         (
-            format!("import rinzu.core;{constant}fn main(){{{body}}}"),
+            format!("import rinzu.bytes;{constant}fn main(){{{body}}}"),
             71,
         ),
         (
-            format!("import rinzu.core;{constant}async fn main(){{{body}}}"),
+            format!("import rinzu.bytes;{constant}async fn main(){{{body}}}"),
             70,
         ),
         (
             format!(
-                "import rinzu.core;{constant}fn fail()->Unit {{{body}}}async fn main(){{let returned=await spawn fail();}}"
+                "import rinzu.bytes;{constant}fn fail()->Unit {{{body}}}async fn main(){{let returned=await spawn fail();}}"
             ),
             70,
         ),
@@ -75,13 +75,13 @@ fn oversized_managed_allocation_is_fatal_in_jit_source_workers_and_callback_bodi
     let label = source.find("fn label(").unwrap();
     let body = source[label..].replacen(
         "    try {\n",
-        "    try {\n        let impossible:Bytes(TOO_LARGE)=b\"\";let size=rinzu.core.byteLength(impossible);\n",
+        "    try {\n        let impossible:Bytes(TOO_LARGE)=b\"\";let size=rinzu.bytes.byteLength(impossible);\n",
         1,
     );
     let source = format!("{}{body}", &source[..label]);
     let source = source.replacen(
         "import rinzu.core;",
-        &format!("import rinzu.core;{constant}"),
+        &format!("import rinzu.core;import rinzu.bytes;{constant}"),
         1,
     );
     std::fs::write(sdk, source).unwrap();

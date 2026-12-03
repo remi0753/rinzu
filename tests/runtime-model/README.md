@@ -34,11 +34,3 @@ The [registration/publication extension](src/native_lifetime/registration.rs) st
 ```sh
 cargo test --manifest-path tests/runtime-model/Cargo.toml --release --config profile.release.debug-assertions=true --config profile.release.overflow-checks=true --test registration_lifetime -- --nocapture
 ```
-
-## Historical prototypes
-
-The original standalone ownership, cancellation, settlement, transport, callback and Host Loop experiments are available with `historical-prototypes`. The feature adds these test targets to the current model suite for historical reproduction.
-
-```sh
-cargo test --manifest-path tests/runtime-model/Cargo.toml --features historical-prototypes --test cancellation --test reload
-```

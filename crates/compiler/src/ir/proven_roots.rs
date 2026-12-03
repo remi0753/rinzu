@@ -59,18 +59,13 @@ impl<'a> Function<'a> {
                             | O::StartSupplant { .. }
                             | O::SettleSupplant { .. }
                             | O::IndirectCall { .. }
-                            | O::NativeCall { .. }
                             | O::AsyncStart
                             | O::Await { .. }
                             | O::Spawn { .. }
-                            | O::EnterTaskScope { .. }
-                            | O::JoinTaskScope { .. }
-                            | O::TaskScopeOutcome { .. }
                             | O::EnterErrorGroup { .. }
                             | O::FinishErrorGroup { .. }
                             | O::ErrorGroupOutcome { .. }
                             | O::RecordTaskError { .. }
-                            | O::TakeTaskErrors { .. }
                             | O::TaskControl { .. }
                     )
                 {
@@ -305,8 +300,7 @@ impl<'a> Function<'a> {
             | O::CancellationPoll { .. }
             | O::StoreField { .. }
             | O::CoreLength { .. }
-            | O::FunctionReference { .. }
-            | O::StaticHandlerReference { .. } => {}
+            | O::FunctionReference { .. } => {}
             _ => state.clear(),
         }
         if let Some(result) = &op.result {

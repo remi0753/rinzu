@@ -1209,8 +1209,7 @@ impl Resolver<'_> {
                     self.block(b)?;
                 }
             }
-            StatementKind::TryFinally { body, cleanup }
-            | StatementKind::TaskScope { body, cleanup } => {
+            StatementKind::TryFinally { body, cleanup } => {
                 self.block(body)?;
                 self.block(cleanup)?;
             }

@@ -105,11 +105,11 @@ impl ManagedData {
                 &[],
             )?));
         }
-        let cause = if matches!(op, ErrorWithCause | ErrorWithCauseOption) {
+        let cause = if op == ErrorWithCauseOption {
             let ManagedSlot::Reference(cause) = slots[1] else {
                 return Err(DataError::WrongKind);
             };
-            if op == ErrorWithCauseOption && self.error_record_type(heap, cause)?.is_some() {
+            if self.error_record_type(heap, cause)?.is_some() {
                 return self.error_option(heap, result, None);
             }
             Some(cause)
@@ -120,18 +120,7 @@ impl ManagedData {
             return self.error_option(heap, result, None);
         }
         let value = self.error_value(heap, handle)?;
-        if op == ErrorCode {
-            return Ok(scalar(ScalarKind::I64, value.root().code as u64));
-        }
-        if op == ErrorContext {
-            return Ok(ManagedSlot::Reference(
-                self.create_string(heap, &value.root().context)?,
-            ));
-        }
-        if matches!(
-            op,
-            ErrorWithContext | ErrorWithCause | ErrorWithContextOption | ErrorWithCauseOption
-        ) {
+        if matches!(op, ErrorWithContextOption | ErrorWithCauseOption) {
             let value = if let Some(cause) = cause {
                 value
                     .with_cause(&self.error_value(heap, cause)?)
@@ -140,13 +129,10 @@ impl ManagedData {
                 value.with_context(text(self, 1)?)
             };
             let updated = self.create_error_value(heap, &value)?;
-            if op.is_optional_error_metadata() {
-                if let Some(trace) = self.error_trace(heap, handle)? {
-                    self.first_error_trace(heap, updated, trace)?;
-                }
-                return self.error_option(heap, result, Some(ManagedSlot::Reference(updated)));
+            if let Some(trace) = self.error_trace(heap, handle)? {
+                self.first_error_trace(heap, updated, trace)?;
             }
-            return Ok(ManagedSlot::Reference(updated));
+            return self.error_option(heap, result, Some(ManagedSlot::Reference(updated)));
         }
         if op == ErrorCleanup {
             let children = value

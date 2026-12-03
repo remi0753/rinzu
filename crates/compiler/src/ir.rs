@@ -19,7 +19,7 @@ use crate::ast::{
     Arguments, BinaryOperator, Block, Expression, ExpressionKind, Literal, Statement,
     StatementKind, UnaryOperator,
 };
-use crate::sema::{CheckedFunction, CheckedModule, FunctionFacts, NativeCallClass, Type};
+use crate::sema::{CheckedFunction, CheckedModule, FunctionFacts, Type};
 use crate::{Diagnostic, DiagnosticCode, SourceRange};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -46,12 +46,6 @@ pub enum AwaitPendingPath {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum SpawnAdmission {
     Required,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub enum NativeTransition {
-    NativeSafe,
-    OwnerThreadSync,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -230,9 +224,6 @@ pub enum OperationKind {
     RecordTaskError {
         scope: SourceRange,
     },
-    TakeTaskErrors {
-        scope: SourceRange,
-    },
     TaskControl {
         kind: crate::TaskControlKind,
         future: Option<ValueId>,
@@ -354,9 +345,6 @@ pub enum OperationKind {
         error: ErrorEdge,
         cleanup_chain: Vec<BlockId>,
     },
-    StaticHandlerReference {
-        target: String,
-    },
     StoreField {
         operand: ValueId,
         identity: String,
@@ -457,14 +445,6 @@ pub enum OperationKind {
         error: ErrorEdge,
         cleanup_chain: Vec<BlockId>,
     },
-    NativeCall {
-        target: String,
-        arguments: Vec<ValueId>,
-        failure: BlockId,
-        error: ErrorEdge,
-        transition: NativeTransition,
-        cleanup_chain: Vec<BlockId>,
-    },
     Construct {
         target: String,
         /// Some only for a closed enum; arguments are in declaration order.
@@ -498,23 +478,6 @@ pub enum OperationKind {
     GcSafepoint {
         reason: PollReason,
         stack_map: StackMap,
-    },
-    EnterTaskScope {
-        all: bool,
-        scope: SourceRange,
-        body_scope: SourceRange,
-        cleanup_scope: SourceRange,
-    },
-    JoinTaskScope {
-        scope: SourceRange,
-        cleanup: bool,
-    },
-    TaskScopeOutcome {
-        scope: SourceRange,
-        cleanup: BlockId,
-        error: ErrorEdge,
-        failure: BlockId,
-        cleanup_chain: Vec<BlockId>,
     },
     EnterTry {
         cleanup: BlockId,
@@ -681,7 +644,6 @@ struct Builder<'a> {
     active_native_calls: Vec<NativeCallId>,
     loop_stack: Vec<(BlockId, BlockId, usize, usize)>,
     cleanup_stack: Vec<BlockId>,
-    task_joins: HashMap<SourceRange, (SourceRange, bool)>,
     catch_stack: Vec<(BlockId, usize, usize)>,
     scope_stack: Vec<SourceRange>,
     scopes: Vec<ScopeInfo>,
@@ -728,7 +690,6 @@ impl<'a> Builder<'a> {
             active_native_calls: Vec::new(),
             loop_stack: Vec::new(),
             cleanup_stack: Vec::new(),
-            task_joins: HashMap::new(),
             catch_stack: Vec::new(),
             scope_stack: Vec::new(),
             scopes: Vec::new(),
@@ -832,9 +793,6 @@ impl<'a> Builder<'a> {
         if let Some(scope) = self.all_bodies.get(&block.range) {
             self.all_scope = Some(*scope);
         }
-        if self.task_joins.contains_key(&block.range) {
-            self.all_scope = None;
-        }
 
         let before: HashSet<_> = self.local_types.keys().cloned().collect();
         let deferred_finally = self
@@ -854,14 +812,6 @@ impl<'a> Builder<'a> {
             None,
             block.range,
         );
-        if let Some(&(scope, cleanup)) = self.task_joins.get(&block.range) {
-            self.emit_gc(PollReason::Await, block.range);
-            self.emit(
-                OperationKind::JoinTaskScope { scope, cleanup },
-                None,
-                block.range,
-            );
-        }
         let epilogue = if self.all_outcomes.contains(&block.range) {
             let range = SourceRange {
                 instance: block.range.instance.wrapping_add(0x60000000),
@@ -926,34 +876,6 @@ impl<'a> Builder<'a> {
                     .id;
                 self.emit(
                     OperationKind::ErrorGroupOutcome {
-                        scope: block.range,
-                        cleanup,
-                        error: self.error_edge(),
-                        failure: self.failure,
-                        cleanup_chain: self.cleanup_chain(),
-                    },
-                    None,
-                    block.range,
-                );
-            }
-            if self
-                .task_joins
-                .get(&block.range)
-                .is_some_and(|(_, cleanup)| !cleanup)
-            {
-                let cleanup = self
-                    .blocks
-                    .iter()
-                    .find(|b| {
-                        b.range == block.range
-                            && b.operations
-                                .iter()
-                                .any(|op| matches!(op.kind, OperationKind::LeaveTry { .. }))
-                    })
-                    .expect("task cleanup entry")
-                    .id;
-                self.emit(
-                    OperationKind::TaskScopeOutcome {
                         scope: block.range,
                         cleanup,
                         error: self.error_edge(),
@@ -1497,46 +1419,6 @@ impl<'a> Builder<'a> {
                 let handler = crate::ast::CatchClause::whole(binding, *binding_range, handler);
                 self.lower_error_handlers(body, &[handler], cleanup.as_ref(), statement.range);
             }
-            StatementKind::TaskScope { body, cleanup } => {
-                let scope = statement.range;
-                self.emit(
-                    OperationKind::EnterTaskScope {
-                        all: false,
-                        scope,
-                        body_scope: body.range,
-                        cleanup_scope: cleanup.range,
-                    },
-                    None,
-                    scope,
-                );
-                let join_range = SourceRange::new(
-                    scope.file_id,
-                    cleanup.range.end_byte as usize - 1,
-                    cleanup.range.end_byte as usize,
-                );
-                self.task_joins.insert(scope, (scope, false));
-                self.task_joins.insert(join_range, (scope, true));
-                let cleanup = Block {
-                    range: scope,
-                    statements: vec![Statement {
-                        range: cleanup.range,
-                        kind: StatementKind::TryFinally {
-                            body: cleanup.clone(),
-                            cleanup: Block {
-                                range: join_range,
-                                statements: Vec::new(),
-                            },
-                        },
-                    }],
-                };
-                self.lower_statement(&Statement {
-                    range: scope,
-                    kind: StatementKind::TryFinally {
-                        body: body.clone(),
-                        cleanup,
-                    },
-                });
-            }
             StatementKind::TryFinally { body, cleanup } => {
                 let previous_all = self.all_scope.take();
                 let try_block = self.new_block(body.range);
@@ -1837,14 +1719,6 @@ impl<'a> Builder<'a> {
                         ty,
                         expression.range,
                     )
-                } else if matches!(ty, Type::StaticHandler(_)) {
-                    self.emit_value(
-                        OperationKind::StaticHandlerReference {
-                            target: path.join("."),
-                        },
-                        ty,
-                        expression.range,
-                    )
                 } else {
                     self.emit_value(
                         OperationKind::LoadLocal {
@@ -2089,24 +1963,6 @@ impl<'a> Builder<'a> {
                         signature,
                         source_arguments,
                         arguments,
-                        ty,
-                        expression.range,
-                    )
-                } else if let Some(call_class) = self.checked.fact_native_calls(&expression.range) {
-                    self.emit_poll(PollReason::NativeCall, expression.range);
-                    let transition = match call_class {
-                        NativeCallClass::NativeSafe => NativeTransition::NativeSafe,
-                        NativeCallClass::OwnerThreadSync => NativeTransition::OwnerThreadSync,
-                    };
-                    self.emit_value(
-                        OperationKind::NativeCall {
-                            target: target.join("."),
-                            arguments,
-                            failure: self.failure,
-                            error: self.error_edge(),
-                            transition,
-                            cleanup_chain: self.cleanup_chain(),
-                        },
                         ty,
                         expression.range,
                     )
@@ -2761,7 +2617,7 @@ pub fn verify_module(module: &IrModule) -> Result<(), Vec<Diagnostic>> {
     }
 }
 
-fn verify_task_groups(function: &IrFunction, diagnostics: &mut Vec<Diagnostic>) {
+fn verify_error_collection_entries(function: &IrFunction, diagnostics: &mut Vec<Diagnostic>) {
     let all_groups = function
         .blocks
         .iter()
@@ -2774,105 +2630,22 @@ fn verify_task_groups(function: &IrFunction, diagnostics: &mut Vec<Diagnostic>) 
             }
         })
         .collect::<HashSet<_>>();
-    let mut groups = HashMap::new();
-    let mut outcomes: HashMap<SourceRange, Vec<(BlockId, &BasicBlock)>> = HashMap::new();
-    let mut joins: HashMap<SourceRange, Vec<(bool, &BasicBlock, usize)>> = HashMap::new();
     for block in &function.blocks {
         for (index, operation) in block.operations.iter().enumerate() {
-            match operation.kind {
-                OperationKind::RecordTaskError { scope } => {
-                    if !all_groups.contains(&scope) || index != 0 || operation.result.is_some() {
-                        diagnostics.push(ir_error(
-                            operation.range,
-                            "Error collection requires a lexical Error group catch entry",
-                        ));
-                    }
-                }
-                OperationKind::TakeTaskErrors { scope } => {
-                    if !all_groups.contains(&scope)
-                        || operation.result.as_ref().map(|v| &v.ty)
-                            != Some(&Type::List(Box::new(Type::Error)))
-                        || !function.is_async
-                    {
-                        diagnostics.push(ir_error(
-                            operation.range,
-                            "group catch requires List<Error> after an all-group join",
-                        ));
-                    }
-                }
-                OperationKind::EnterTaskScope {
-                    scope,
-                    body_scope,
-                    cleanup_scope,
-                    ..
-                } => {
-                    if groups.insert(scope, (body_scope, cleanup_scope)).is_some() {
-                        diagnostics.push(ir_error(operation.range, "duplicate task group entry"));
-                    }
-                }
-                OperationKind::TaskScopeOutcome { scope, cleanup, .. } => {
-                    outcomes.entry(scope).or_default().push((cleanup, block));
-                }
-                OperationKind::JoinTaskScope { scope, cleanup } => {
-                    joins
-                        .entry(scope)
-                        .or_default()
-                        .push((cleanup, block, index));
-                    if !block.operations[..index].iter().any(|op| matches!(op.kind, OperationKind::LeaveTry { cleanup } if cleanup == block.id))
-                        || !block.operations[..index].iter().all(|op| matches!(op.kind,
-                            OperationKind::LeaveTry { .. } | OperationKind::EnterScope { .. } | OperationKind::GcSafepoint { .. }))
-                        || index == 0 || !matches!(block.operations[index - 1].kind, OperationKind::GcSafepoint { .. }) {
-                        diagnostics.push(ir_error(operation.range, "task group join must start a rooted cleanup before user effects"));
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    for (scope, (body, cleanup)) in &groups {
-        let boundaries = joins.remove(scope).unwrap_or_default();
-        if boundaries.len() != 2 || boundaries.iter().filter(|b| b.0).count() != 1 {
-            diagnostics.push(ir_error(
-                *scope,
-                "task group requires exactly one body join and one cleanup join",
-            ));
-            continue;
-        }
-        let checks = outcomes.remove(scope).unwrap_or_default();
-        let body_join = boundaries.iter().find(|b| !b.0).unwrap().1.id;
-        if checks.len() != 1
-            || checks[0].0 != body_join
-            || !checks[0].1.entry_scopes.contains(scope)
-        {
-            diagnostics.push(ir_error(
-                *scope,
-                "task group requires one outcome edge after both joins",
-            ));
-        }
-        for (cleaning, block, _) in boundaries {
-            let lexical = if cleaning { cleanup } else { body };
-            if !function
-                .scopes
-                .iter()
-                .any(|info| info.scope == *lexical && info.deferred_finally == [block.id])
+            if let OperationKind::RecordTaskError { scope } = operation.kind
+                && (!all_groups.contains(&scope) || index != 0 || operation.result.is_some())
             {
                 diagnostics.push(ir_error(
-                    *scope,
-                    "task group join is missing from its lexical unwind plan",
+                    operation.range,
+                    "Error collection requires a lexical Error group catch entry",
                 ));
             }
         }
     }
-    for scope in outcomes.keys() {
-        diagnostics.push(ir_error(*scope, "task group outcome has no matching entry"));
-    }
-    for scope in joins.keys() {
-        diagnostics.push(ir_error(*scope, "task group join has no matching entry"));
-    }
 }
 
 fn verify_function(module: &IrModule, function: &IrFunction, diagnostics: &mut Vec<Diagnostic>) {
-    verify_task_groups(function, diagnostics);
+    verify_error_collection_entries(function, diagnostics);
     errors::verify_groups(function, diagnostics);
     errors::verify_caught(function, diagnostics);
     if function
@@ -3786,30 +3559,6 @@ fn verify_function(module: &IrModule, function: &IrFunction, diagnostics: &mut V
                         }
                     }
                 }
-                OperationKind::NativeCall {
-                    failure,
-                    transition,
-                    cleanup_chain,
-                    ..
-                } => {
-                    verify_target(*failure, &block_ids, operation.range, diagnostics);
-                    verify_chain(cleanup_chain, &block_ids, operation.range, diagnostics);
-                    if !matches!(
-                        transition,
-                        NativeTransition::NativeSafe | NativeTransition::OwnerThreadSync
-                    ) {
-                        diagnostics.push(ir_error(
-                            operation.range,
-                            "native call has no verified transition",
-                        ));
-                    }
-                    if !has_poll_before(block, index, PollReason::NativeCall) {
-                        diagnostics.push(ir_error(
-                            operation.range,
-                            "native call lacks an immediately preceding cancellation/GC poll",
-                        ));
-                    }
-                }
                 OperationKind::Await {
                     future,
                     consume,
@@ -3860,24 +3609,10 @@ fn verify_function(module: &IrModule, function: &IrFunction, diagnostics: &mut V
                     failure,
                     cleanup_chain,
                     ..
-                }
-                | OperationKind::TaskScopeOutcome {
-                    cleanup,
-                    failure,
-                    cleanup_chain,
-                    ..
                 } => {
                     verify_target(*cleanup, &block_ids, operation.range, diagnostics);
                     verify_target(*failure, &block_ids, operation.range, diagnostics);
                     verify_chain(cleanup_chain, &block_ids, operation.range, diagnostics);
-                }
-                OperationKind::EnterTaskScope { .. } | OperationKind::JoinTaskScope { .. } => {
-                    if !function.is_async || operation.result.is_some() {
-                        diagnostics.push(ir_error(
-                            operation.range,
-                            "task group operation requires an async function and no result",
-                        ));
-                    }
                 }
                 OperationKind::EnterTry { cleanup } | OperationKind::LeaveTry { cleanup } => {
                     verify_target(*cleanup, &block_ids, operation.range, diagnostics);
@@ -4511,7 +4246,6 @@ fn operation_inputs(kind: &OperationKind) -> Vec<ValueId> {
         OperationKind::DataOperation { arguments, .. }
         | OperationKind::PrepareNativeCall { arguments, .. }
         | OperationKind::ManagedCall { arguments, .. }
-        | OperationKind::NativeCall { arguments, .. }
         | OperationKind::SourceNativeCall { arguments, .. }
         | OperationKind::Construct { arguments, .. }
         | OperationKind::Spawn { arguments, .. } => arguments.clone(),
@@ -4566,7 +4300,6 @@ fn operation_inputs_mut(kind: &mut OperationKind) -> Vec<&mut ValueId> {
         OperationKind::DataOperation { arguments, .. }
         | OperationKind::PrepareNativeCall { arguments, .. }
         | OperationKind::ManagedCall { arguments, .. }
-        | OperationKind::NativeCall { arguments, .. }
         | OperationKind::SourceNativeCall { arguments, .. }
         | OperationKind::Construct { arguments, .. }
         | OperationKind::Spawn { arguments, .. } => arguments.iter_mut().collect(),
@@ -4687,7 +4420,6 @@ fn operation_error_edge(kind: &OperationKind) -> Option<&ErrorEdge> {
         | OperationKind::RethrowCaught { error, .. }
         | OperationKind::CheckLocal { error, .. }
         | OperationKind::ErrorGroupOutcome { error, .. }
-        | OperationKind::TaskScopeOutcome { error, .. }
         | OperationKind::PrepareNativeCall { error, .. }
         | OperationKind::Stdout { error, .. }
         | OperationKind::ReadNativeResult { error, .. }
@@ -4697,7 +4429,6 @@ fn operation_error_edge(kind: &OperationKind) -> Option<&ErrorEdge> {
         | OperationKind::SettleSupplant { error, .. }
         | OperationKind::DataOperation { error, .. }
         | OperationKind::SourceNativeCall { error, .. }
-        | OperationKind::NativeCall { error, .. }
         | OperationKind::Await { error, .. } => Some(error),
         _ => None,
     }
@@ -4713,7 +4444,6 @@ fn operation_failure_target(kind: &OperationKind) -> Option<BlockId> {
         | OperationKind::RethrowCaught { failure, .. }
         | OperationKind::CheckLocal { failure, .. }
         | OperationKind::ErrorGroupOutcome { failure, .. }
-        | OperationKind::TaskScopeOutcome { failure, .. }
         | OperationKind::PrepareNativeCall { failure, .. }
         | OperationKind::Stdout { failure, .. }
         | OperationKind::ReadNativeResult { failure, .. }
@@ -4723,7 +4453,6 @@ fn operation_failure_target(kind: &OperationKind) -> Option<BlockId> {
         | OperationKind::SettleSupplant { failure, .. }
         | OperationKind::DataOperation { failure, .. }
         | OperationKind::SourceNativeCall { failure, .. }
-        | OperationKind::NativeCall { failure, .. }
         | OperationKind::Await { failure, .. }
         | OperationKind::Construct { failure, .. }
         | OperationKind::UpdateRecordField { failure, .. }
@@ -4740,7 +4469,6 @@ fn operation_cleanup_chain(kind: &OperationKind) -> Option<&[BlockId]> {
         | OperationKind::RethrowCaught { cleanup_chain, .. }
         | OperationKind::CheckLocal { cleanup_chain, .. }
         | OperationKind::ErrorGroupOutcome { cleanup_chain, .. }
-        | OperationKind::TaskScopeOutcome { cleanup_chain, .. }
         | OperationKind::PrepareNativeCall { cleanup_chain, .. }
         | OperationKind::Stdout { cleanup_chain, .. }
         | OperationKind::ReadNativeResult { cleanup_chain, .. }
@@ -4752,7 +4480,6 @@ fn operation_cleanup_chain(kind: &OperationKind) -> Option<&[BlockId]> {
         | OperationKind::SettleSupplant { cleanup_chain, .. }
         | OperationKind::DataOperation { cleanup_chain, .. }
         | OperationKind::SourceNativeCall { cleanup_chain, .. }
-        | OperationKind::NativeCall { cleanup_chain, .. }
         | OperationKind::Await { cleanup_chain, .. }
         | OperationKind::Construct { cleanup_chain, .. }
         | OperationKind::UpdateRecordField { cleanup_chain, .. }

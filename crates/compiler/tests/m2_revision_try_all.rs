@@ -44,7 +44,7 @@ fn try_all_uses_statement_edges_unbound_reads_and_list_catch() {
             "observation path",
         ),
         (
-            "async fn main(){try all {} catch errors {let code=errorCode(errors);}}",
+            "import rinzu.error; async fn main(){try all {} catch errors {let code=rinzu.error.code(errors);}}",
             "List<Error>",
         ),
         ("async fn main(){try all {} }", "finally"),

@@ -39,13 +39,6 @@ typedef struct RinzuAsyncResultRoot {
   rinzu_managed_root_set_t entry;
   struct RinzuAsyncResultRoot *next;
 } RinzuAsyncResultRoot;
-typedef struct RinzuTaskScope {
-  uint64_t identity, depth, cleanup_region;
-  rinzu_child_scope_t body, cleanup;
-  rinzu_child_scope_t *parent;
-  int cleaning, allow_cancel;
-  struct RinzuTaskScope *previous;
-} RinzuTaskScope;
 #ifdef RINZU_AOT_HAS_SUPPLANT
 typedef struct RinzuSupplant RinzuSupplant;
 #endif

@@ -5,7 +5,7 @@ mod native;
 use rinzu_runtime::allocation::FatalAllocator;
 use rinzu_runtime::data::ManagedData;
 use rinzu_runtime::failure::PendingFailure;
-use rinzu_runtime::heap::{CollectionKind, DomainHeap, FinalizerPolicy, HeapValue};
+use rinzu_runtime::heap::{CollectionKind, DomainHeap, HeapValue};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::process::{Command, Output, Stdio};
@@ -199,9 +199,7 @@ fn allocation_failure_child() {
     let _cleanup = Cleanup;
     let mut heap = DomainHeap::new(1);
     let mut data = ManagedData::new(1);
-    let object = heap
-        .allocate(1, &[HeapValue::Integer(42)], FinalizerPolicy::None)
-        .unwrap();
+    let object = heap.allocate(1, &[HeapValue::Integer(42)]).unwrap();
     if mode == "gc" {
         heap.create_root(Some(object)).unwrap();
     }

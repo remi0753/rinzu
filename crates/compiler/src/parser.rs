@@ -139,13 +139,6 @@ impl Parser<'_> {
         } else if self.at(&TokenKind::Async) || self.at(&TokenKind::Fn) || self.at_private_method()
         {
             self.function().map(Declaration::Function)
-        } else if self.at(&TokenKind::Record)
-            || matches!(&self.current().kind,TokenKind::Identifier(name) if name=="state")
-        {
-            Err(self.removed(
-                "named record/state declarations",
-                "use a structural type alias and anonymous record, or class with const fields",
-            ))
         } else if self.at(&TokenKind::Enum) {
             self.enum_decl().map(Declaration::Enum)
         } else if self.at_identifier("error") {
@@ -329,15 +322,6 @@ impl Parser<'_> {
             fields,
             range: start.join(end),
         })
-    }
-
-    fn removed(&self, surface: &str, alternative: &str) -> Diagnostic {
-        Diagnostic::error(
-            DiagnosticCode::UnexpectedToken,
-            self.current().range,
-            format!("{surface} were removed in language 0.5"),
-            alternative,
-        )
     }
 
     fn at_identifier(&self, name: &str) -> bool {
@@ -853,12 +837,6 @@ impl Parser<'_> {
         if self.at(&TokenKind::Switch) {
             return self.switch_statement();
         }
-        if self.at(&TokenKind::TaskScope) {
-            return Err(self.removed(
-                "taskScope statements",
-                "use try all { ... } catch errors { ... } finally { ... }",
-            ));
-        }
         if self.at(&TokenKind::Try) {
             return self.try_finally();
         }
@@ -1262,11 +1240,6 @@ impl Parser<'_> {
     }
 
     fn unary(&mut self) -> Result<Expression, Diagnostic> {
-        if matches!(&self.current().kind, TokenKind::Identifier(name) if name == "bind")
-            && matches!(self.peek_kind(1), Some(TokenKind::Identifier(_)))
-        {
-            return Err(self.removed("bind expressions", "use fn(argument:Type)->Result { return target(captured, argument); } with all target arguments"));
-        }
         if self.at(&TokenKind::Minus)
             && matches!(self.peek_kind(1), Some(TokenKind::IntMagnitude(value)) if *value == (i64::MAX as u64) + 1)
         {
@@ -1324,18 +1297,7 @@ impl Parser<'_> {
                 kind: ExpressionKind::Spawn { target, arguments },
             });
         }
-        self.postfix()
-    }
-
-    fn postfix(&mut self) -> Result<Expression, Diagnostic> {
-        let base = self.primary()?;
-        if self.at(&TokenKind::With) {
-            return Err(self.removed(
-                "with expressions",
-                "create an anonymous record or class value by enumerating every field",
-            ));
-        }
-        Ok(base)
+        self.primary()
     }
 
     fn primary(&mut self) -> Result<Expression, Diagnostic> {

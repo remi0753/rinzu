@@ -235,12 +235,6 @@ impl PendingFailure {
     pub fn current(&self) -> Option<&Failure> {
         self.current.as_ref()
     }
-    /// Incoming failure of the active cleanup, before its body runs.
-    pub fn cleanup_incoming(&self) -> Option<&Failure> {
-        self.suspended
-            .last()
-            .and_then(|frame| frame.incoming.as_ref())
-    }
     pub fn replace_cleanup_incoming(
         &mut self,
         failure: Option<Failure>,
@@ -250,37 +244,6 @@ impl PendingFailure {
             .last_mut()
             .ok_or(FailureStateError::UnbalancedCleanup)?;
         Ok(std::mem::replace(&mut frame.incoming, failure))
-    }
-    pub fn settle_task_join(
-        &mut self,
-        activation: u64,
-        region: u64,
-        failure: Option<Failure>,
-    ) -> Result<(), FailureStateError> {
-        let current = self
-            .suspended
-            .len()
-            .checked_sub(1)
-            .ok_or(FailureStateError::UnbalancedCleanup)?;
-        let outer = self
-            .suspended
-            .iter()
-            .rposition(|frame| frame.owner == Some((activation, region)));
-        if let Some(outer) = outer.filter(|outer| *outer != current) {
-            self.suspended[current].incoming = None;
-            let incoming = self.suspended[outer].incoming.take();
-            self.suspended[outer].incoming = match (incoming, failure) {
-                (Some(mut primary), Some(cleanup)) => {
-                    primary.append_cleanup(cleanup);
-                    Some(primary)
-                }
-                (Some(primary), None) => Some(primary),
-                (None, failure) => failure,
-            };
-        } else {
-            self.suspended[current].incoming = failure;
-        }
-        Ok(())
     }
     pub fn cleanup_depth(&self) -> usize {
         self.suspended.len()

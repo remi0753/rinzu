@@ -2,6 +2,8 @@
     all(target_os = "macos", target_arch = "aarch64"),
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
 ))]
+#[path = "fixtures/cohort_sdk/setup.rs"]
+mod cohort;
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
 #[allow(dead_code)]
@@ -33,16 +35,11 @@ fn stage(root: &Path) {
         std::fs::create_dir_all(root.join(dir)).unwrap();
     }
     std::fs::write(root.join("app/rinzu.toml"),"[package]\nname=\"cohort_app\"\nlanguage=\"0.5\"\n[dependencies]\ncohort={path=\"../cohort\"}\n").unwrap();
-    std::fs::write(root.join("cohort/rinzu.toml"),"[package]\nname=\"cohort\"\nlanguage=\"0.5\"\nkind=\"sdk\"\nentry=\"src/api.rinzu\"\n[native]\nsources=[\"api.c\"]\nheaders=[\"sdk_observer.h\",\"api.h\",\"completion.h\"]\n").unwrap();
+    std::fs::write(root.join("cohort/rinzu.toml"),"[package]\nname=\"cohort\"\nlanguage=\"0.5\"\nkind=\"sdk\"\nentry=\"src/api.rinzu\"\n[native]\nsources=[\"api.c\"]\nheaders=[\"sdk_observer.h\",\"api.h\"]\n").unwrap();
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cohort_sdk");
     for file in ["api.c", "api.h", "observer.h", "sdk_observer.h", "relay.c"] {
         std::fs::copy(from.join(file), root.join("cohort").join(file)).unwrap();
     }
-    std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include/rinzu/native_completion.h"),
-        root.join("cohort/completion.h"),
-    )
-    .unwrap();
     std::fs::copy(from.join("api.rinzu"), root.join("cohort/src/api.rinzu")).unwrap();
     std::fs::copy(from.join("main.rinzu"), root.join("app/src/main.rinzu")).unwrap();
 }
@@ -106,11 +103,7 @@ fn managed_capture_cycle_keeps_native_results_with_gc_stress() {
     stage(root);
     std::fs::write(
         root.join("app/src/main.rinzu"),
-        format!(
-            "{}\n{}",
-            include_str!("fixtures/cohort_sdk/managed_graph.rinzu"),
-            include_str!("../../codegen/tests/fixtures/native-capture-graph.rinzu")
-        ),
+        cohort::managed_graph_source(),
     )
     .unwrap();
     let original = build_staged(root);

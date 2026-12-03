@@ -312,7 +312,6 @@ pub(super) extern "C" fn prepare(raw: *mut BaselineRuntime, plan_id: i64, argume
             SourceAbiType::Opaque(identity) => {
                 let ty = valid(runtime.data_schema.index(&rinzu_compiler::Type::Native {
                     name: identity.clone(),
-                    call_only: false,
                 }));
                 let handle = require(ManagedHandle::from_bits(*bits));
                 let pointer = valid(
@@ -512,7 +511,6 @@ pub(super) extern "C" fn prepare(raw: *mut BaselineRuntime, plan_id: i64, argume
     if let SourceAbiType::Opaque(identity) = &plan.signature.result {
         let ty = valid(runtime.data_schema.index(&rinzu_compiler::Type::Native {
             name: identity.clone(),
-            call_only: false,
         }));
         let reservation = valid(runtime.data.reserve_native_opaque(&mut runtime.heap, ty));
         call.roots
@@ -692,7 +690,6 @@ impl ManagedContext {
                 }
                 let ty = valid(runtime.data_schema.index(&rinzu_compiler::Type::Native {
                     name: identity.clone(),
-                    call_only: false,
                 }));
                 let mut reservation =
                     valid(runtime.data.reserve_native_opaque(&mut runtime.heap, ty));

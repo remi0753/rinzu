@@ -61,22 +61,6 @@ impl Checker<'_> {
                     (Some(expected), None) => expected,
                     (None, None) => return,
                 };
-                if self.contains_call_only_type(&ty, &mut HashSet::new()) {
-                    self.diagnostics.push(Diagnostic::error(
-                        DiagnosticCode::CallOnlyEscape,
-                        initializer.range,
-                        "CallOnly value cannot be stored in a local binding",
-                        "read the view or pass it directly to an approved synchronous native call",
-                    ));
-                }
-                if context.owner_sync && matches!(ty, Type::Future(_)) {
-                    self.diagnostics.push(Diagnostic::error(
-                        DiagnosticCode::InvalidAwait,
-                        initializer.range,
-                        "OwnerSync handler cannot create or store a Future",
-                        "move asynchronous work outside the synchronous callback",
-                    ));
-                }
                 let constant = if !*mutable && ty.is_integer() {
                     crate::constants::evaluate_integer_expression(initializer, ty.scalar(), &values)
                         .ok()
@@ -155,14 +139,6 @@ impl Checker<'_> {
                 };
                 if let Some(actual) = self.check_expression(value, Some(&expected), context) {
                     self.require_same(&expected, &actual, value.range);
-                    if self.contains_call_only_type(&actual, &mut HashSet::new()) {
-                        self.diagnostics.push(Diagnostic::error(
-                            DiagnosticCode::CallOnlyEscape,
-                            value.range,
-                            "borrowed value cannot escape into state",
-                            "store a copied owned value",
-                        ));
-                    }
                 }
             }
             StatementKind::Assign { name, value } => {
@@ -184,14 +160,6 @@ impl Checker<'_> {
                     local.callback_contract.map(ExpectedErrorBound::Annotation),
                     context,
                 ) {
-                    if self.contains_call_only_type(&actual, &mut HashSet::new()) {
-                        self.diagnostics.push(Diagnostic::error(
-                            DiagnosticCode::CallOnlyEscape,
-                            value.range,
-                            "CallOnly value cannot be assigned to local state",
-                            "use the value only during the current synchronous callback",
-                        ));
-                    }
                     self.require_same(&local.ty, &actual, value.range);
                     if let Some(targets) = self.reference_targets.get(&value.range) {
                         let local = context.locals.get_mut(name).expect("checked local");
@@ -233,14 +201,6 @@ impl Checker<'_> {
                 } else {
                     Type::Unit
                 };
-                if self.contains_call_only_type(&actual, &mut HashSet::new()) {
-                    self.diagnostics.push(Diagnostic::error(
-                        DiagnosticCode::CallOnlyEscape,
-                        statement.range,
-                        "CallOnly value cannot be returned",
-                        "consume the view synchronously inside the OwnerSync handler",
-                    ));
-                }
                 self.require_same(&result_type, &actual, statement.range);
             }
             StatementKind::Break | StatementKind::Continue => {
@@ -366,30 +326,6 @@ impl Checker<'_> {
             } => {
                 let handler = crate::ast::CatchClause::whole(binding, *binding_range, handler);
                 self.check_error_handlers(body, &[handler], cleanup.as_ref(), context, false);
-            }
-            StatementKind::TaskScope { body, cleanup } => {
-                if context.in_finally && !context.in_task_cleanup {
-                    self.invalid_finally(
-                        statement.range,
-                        "`taskScope` is not allowed in `finally`",
-                    );
-                }
-                if !context.function.is_async || context.owner_sync {
-                    self.diagnostics.push(Diagnostic::error(
-                        DiagnosticCode::InvalidAwait,
-                        statement.range,
-                        "`taskScope` requires an async Main function",
-                        "use a taskScope inside an async function",
-                    ));
-                }
-                context.facts.requires_owner = true;
-                context.facts.may_await = true;
-                self.check_block(body, context);
-                let previous = (context.in_finally, context.in_task_cleanup);
-                context.in_finally = true;
-                context.in_task_cleanup = true;
-                self.check_block(cleanup, context);
-                (context.in_finally, context.in_task_cleanup) = previous;
             }
             StatementKind::TryAll {
                 body,
@@ -571,8 +507,7 @@ fn statement_always_returns(statement: &Statement) -> bool {
         StatementKind::TryCatch { body, handler, .. } => {
             block_always_returns(body) && block_always_returns(handler)
         }
-        StatementKind::TryFinally { body, cleanup }
-        | StatementKind::TaskScope { body, cleanup } => {
+        StatementKind::TryFinally { body, cleanup } => {
             block_always_returns(body) || block_always_returns(cleanup)
         }
         _ => false,

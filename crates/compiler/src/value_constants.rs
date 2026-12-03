@@ -517,7 +517,7 @@ fn rewrite_statement(
                 rewrite_block(c, locals, rich, used);
             }
         }
-        TryFinally { body, cleanup } | TaskScope { body, cleanup } => {
+        TryFinally { body, cleanup } => {
             rewrite_block(body, locals, rich, used);
             rewrite_block(cleanup, locals, rich, used);
         }

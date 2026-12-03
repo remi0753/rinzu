@@ -43,7 +43,6 @@ MACOS_ONLY = (
     "sdk/socket/tests/lookup.c",
     "sdk/socket/tests/wake-coalescing.c",
     "tests/fixtures/programs/source-callback",
-    "tests/fixtures/trampoline",
 )
 LINUX_ONLY = (
     "crates/runtime/src/platform/linux",

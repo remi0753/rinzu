@@ -70,7 +70,6 @@ fn main() {
             collect_every_allocation: true,
             ..Default::default()
         },
-        None,
         Some(LoadedSourcePackages::load(std::slice::from_ref(&package)).unwrap()),
     )
     .unwrap();

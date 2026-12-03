@@ -158,7 +158,6 @@ fn compiled_jit_native_data_copies_results_and_releases_error_and_cancel_roots()
         &artifact.ir,
         "execute",
         options,
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -208,7 +207,6 @@ fn compiled_jit_native_data_copies_results_and_releases_error_and_cancel_roots()
                     &module,
                     "execute",
                     options,
-                    None,
                     Some(packages),
                 )
                 .unwrap()
@@ -226,7 +224,6 @@ fn compiled_jit_native_data_copies_results_and_releases_error_and_cancel_roots()
             &artifact.ir,
             entry,
             options,
-            None,
             Some(built.load_source_packages().unwrap()),
         )
         .unwrap();
@@ -252,7 +249,6 @@ fn compiled_jit_native_data_copies_results_and_releases_error_and_cancel_roots()
                 cancel_after_polls: Some(limit),
                 ..options
             },
-            None,
             Some(built.load_source_packages().unwrap()),
         )
         .unwrap();

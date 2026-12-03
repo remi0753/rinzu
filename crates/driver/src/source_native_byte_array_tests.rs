@@ -52,7 +52,6 @@ fn byte_array_results_match_source_jit_aot_workers_and_external_lifetimes() {
             collect_every_allocation: true,
             ..Default::default()
         },
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();

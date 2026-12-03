@@ -224,11 +224,15 @@ pub(crate) fn load_manifest_text_for_target(
         .at_value(package, "name"));
     }
     let language = required_string(package, "language", path)?;
-    if crate::compatibility::version_parts::<2>(&language).is_none() {
+    if language != crate::compatibility::LANGUAGE {
         return Err(ManifestError::new(
             path,
-            format!("invalid language version `{language}`"),
-            "use a major.minor language version such as 0.5",
+            format!("unsupported language version `{language}`"),
+            format!(
+                "use language = \"{}\" with Rinzu {}",
+                crate::compatibility::LANGUAGE,
+                crate::compatibility::RELEASE
+            ),
         )
         .at_value(package, "language"));
     }
@@ -252,21 +256,17 @@ pub(crate) fn load_manifest_text_for_target(
     let entry = PathBuf::from(optional_string(package, "entry", path)?.unwrap_or(default_entry));
     validate_entry(path, &entry).map_err(|error| error.at_value(package, "entry"))?;
 
-    let allowed_sections: &[&str] = if language == "0.1" {
-        &["package"]
-    } else {
-        &[
-            "package",
-            "dependencies",
-            "exports",
-            "native",
-            "native.platform.macos",
-            "native.platform.linux",
-            "native-artifacts",
-            "toolchain",
-            "requires",
-        ]
-    };
+    let allowed_sections = [
+        "package",
+        "dependencies",
+        "exports",
+        "native",
+        "native.platform.macos",
+        "native.platform.linux",
+        "native-artifacts",
+        "toolchain",
+        "requires",
+    ];
     if let Some((section, location)) = sections
         .iter()
         .find(|(section, _)| !allowed_sections.contains(&section.as_str()))
@@ -274,28 +274,16 @@ pub(crate) fn load_manifest_text_for_target(
         return Err(ManifestError::new(
             path,
             format!("unknown section `[{section}]`"),
-            if language == "0.1" {
-                "language 0.1 accepts only `[package]`"
-            } else {
-                "use a supported package, dependency, native, or toolchain section"
-            },
+            "use a supported package, dependency, native, or toolchain section",
         )
         .at(location.span.clone()));
     }
-    let allowed_package: &[&str] = if language == "0.1" {
-        &["name", "language", "entry"]
-    } else {
-        &["name", "language", "entry", "kind"]
-    };
-    reject_unknown_keys(path, "package", package, allowed_package)?;
-    if language == "0.1" && kind != PackageKind::Application {
-        return Err(ManifestError::new(
-            path,
-            "language 0.1 does not support SDK packages",
-            "set `language = \"0.5\"` or remove `package.kind`",
-        )
-        .at_value(package, "kind"));
-    }
+    reject_unknown_keys(
+        path,
+        "package",
+        package,
+        &["name", "language", "entry", "kind"],
+    )?;
 
     let toolchain_version = sections
         .get("toolchain")
@@ -1051,7 +1039,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_v02_sdk_manifest_for_compatibility() {
+    fn parses_current_sdk_manifest() {
         let root = std::env::temp_dir().join(format!("rinzu-manifest-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("rinzu.toml");
@@ -1060,7 +1048,7 @@ mod tests {
             r#"
 [package]
 name = "rinzu.example"
-language = "0.2"
+language = "0.5"
 kind = "sdk"
 
 [exports]
@@ -1074,7 +1062,7 @@ frameworks = ["Foundation"]
         )
         .unwrap();
         let manifest = load_manifest(&path).unwrap();
-        assert_eq!(manifest.language, "0.2");
+        assert_eq!(manifest.language, "0.5");
         assert_eq!(manifest.kind, PackageKind::Sdk);
         assert_eq!(manifest.entry, Path::new("src/example.rinzu"));
         assert_eq!(manifest.exports.modules, ["example"]);

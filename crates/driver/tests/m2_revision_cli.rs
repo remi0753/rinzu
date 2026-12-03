@@ -24,7 +24,8 @@ fn native_compiled_jit_collects_unbound_and_child_errors_and_matches_aot() {
     std::fs::write(
         root.join("src/main.rinzu"),
         checked_entry::source(
-            r#"import rinzu.list;
+            r#"import rinzu.error;
+import rinzu.list;
 
 import rinzu.sqlite;
 import rinzu.stdio;
@@ -42,7 +43,7 @@ async fn main() {
         rinzu.stdio.writeLine(rinzu.list.length(errors));
         switch rinzu.list.get(errors,2) {
             case Option.None: {panic("bad");}
-            case Option.Some(problem): {rinzu.stdio.writeLine(errorCode(problem));}
+            case Option.Some(problem): {rinzu.stdio.writeLine(rinzu.error.code(problem));}
         }
     } finally {
         let closed=rinzu.sqlite.close(connection);
@@ -53,7 +54,7 @@ async fn main() {
         ),
     )
     .unwrap();
-    let expected = b"continued\n3\n8\nclosed\n";
+    let expected = b"continued\n3\nOption<Int>.Some(value: 8)\nclosed\n";
     for command in ["run", "verify-aot", "build"] {
         let output = Command::new(frozen_cli::path())
             .arg(command)

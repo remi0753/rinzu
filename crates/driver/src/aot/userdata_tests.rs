@@ -11,6 +11,11 @@ mod context_fixture {
 
 #[test]
 fn supplant_context_results_and_discarded_results_match_aot_and_sanitizers() {
+    if crate::ran_process_counter_test_in_child(
+        "aot::userdata_tests::supplant_context_results_and_discarded_results_match_aot_and_sanitizers",
+    ) {
+        return;
+    }
     use rinzu_runtime::failure::FailureCause;
     for early in [false, true] {
         eprintln!("building supplant context fixture: early={early}");
@@ -88,6 +93,11 @@ fn supplant_context_results_and_discarded_results_match_aot_and_sanitizers() {
 
 #[test]
 fn context_results_and_null_errors_match_c_aot_and_sanitizers_after_gc() {
+    if crate::ran_process_counter_test_in_child(
+        "aot::userdata_tests::context_results_and_null_errors_match_c_aot_and_sanitizers_after_gc",
+    ) {
+        return;
+    }
     let root =
         std::env::temp_dir().join(format!("rinzu-aot-context-results-{}", std::process::id()));
     context_fixture::create_results(&root);

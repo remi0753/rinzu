@@ -197,7 +197,6 @@ unsafe extern "C" {
         generation: u64,
         eligible: i32,
     );
-    fn rinzu_callback_foreign_drain_one(queue: *mut c_void) -> i32;
     fn rinzu_callback_frame_prepare(
         handler: FrameHandler,
         context: *mut c_void,
@@ -354,11 +353,6 @@ pub fn stats() -> CallbackStats {
     unsafe { rinzu_callback_entry_stats() }
 }
 
-pub fn drain_foreign_one(queue: &crate::foreign_queue::ForeignQueue) -> bool {
-    // SAFETY: !Send Main queue is confined to Owner. C executes only previously
-    // admitted/pinned handlers and releases its record reference after result.
-    unsafe { rinzu_callback_foreign_drain_one(queue.raw_pointer()) != 0 }
-}
 /// True only while the common FIFO consumer executes an admitted Owner body.
 pub fn is_foreign_execution() -> bool {
     // SAFETY: this function reads only native thread-local admission metadata.

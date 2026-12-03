@@ -458,7 +458,6 @@ fn deploy(
         &mut command,
         &rinzu_compiler::ResolvedSdkPackage {
             manifest: manifest.clone(),
-            native_imports: Vec::new(),
             source: None,
         },
         false,

@@ -2,6 +2,7 @@
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static unsigned domain;
@@ -59,5 +60,5 @@ int main(int argc, char **argv) {
   admit(registered_carrier[1], RINZU_TRANSFER_UNIT);
   assert(runtime[0].native_wake != runtime[1].native_wake);
   admit(registered_carrier[0], kind);
-  return 99;
+  _Exit(99);
 }

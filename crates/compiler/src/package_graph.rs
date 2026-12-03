@@ -78,10 +78,6 @@ impl ResolvedGraph {
             .map(|(index, package)| (PackageId(index), package))
     }
 
-    pub fn dependency_order(&self) -> &[PackageId] {
-        &self.order
-    }
-
     pub(crate) fn dependency_path(&self, id: PackageId) -> String {
         let mut names = Vec::new();
         let mut current = Some(id);
@@ -254,7 +250,7 @@ fn check_name(name: &str, manifest: &Manifest) -> Result<(), Vec<Diagnostic>> {
             ),
             "make the dependency key equal the dependency package name",
         )
-    } else if manifest.kind != PackageKind::Sdk || manifest.language == "0.1" {
+    } else if manifest.kind != PackageKind::Sdk {
         (
             format!("dependency `{name}` is not a supported source SDK package"),
             "set `language = \"0.5\"` and `kind = \"sdk\"` in the dependency",

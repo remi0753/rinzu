@@ -102,7 +102,7 @@ fn rejected(output: Output) -> String {
 fn compilation_commands_share_one_diagnostic_and_one_summary() {
     let fixture = Fixture::new();
     fixture.app(DUPLICATE);
-    let mut commands = vec![
+    let commands = vec![
         vec!["check", "app"],
         vec!["run", "app"],
         vec!["run", "app", "--diagnostic-report", "report.json"],
@@ -112,12 +112,7 @@ fn compilation_commands_share_one_diagnostic_and_one_summary() {
         vec!["api", "app"],
         vec!["lock", "app"],
         vec!["test", "app"],
-        vec!["verify-async", "app"],
-        vec!["release", "app"],
     ];
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        commands.push(vec!["verify-appkit", "app"]);
-    }
     for args in commands {
         let stderr = rejected(fixture.cli(&args));
         assert_eq!(

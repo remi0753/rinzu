@@ -1,6 +1,6 @@
 use rinzu_compiler::{
-    CheckedModule, CompilerOptions, DiagnosticCode, ExternalType, FileId, SourceFile, Type,
-    check_module, check_module_with_options, compile_source, parse_source,
+    CheckedModule, DiagnosticCode, FileId, SourceFile, Type, check_module, compile_source,
+    parse_source,
 };
 
 fn source(text: &str) -> SourceFile {
@@ -215,21 +215,6 @@ fn a_function_can_produce_future_without_storing_a_future_in_the_payload() {
     );
     let text = "error E { payload: fn()->Future<Int> } async fn work()->Int { return 1; } async fn main() { let pending = work(); let value = E(message: \"x\", payload: async fn()->Int { return await pending; }); }";
     assert!(check_module(&parse_source(&source(text)).unwrap()).is_err());
-}
-
-#[test]
-fn call_only_values_cannot_escape_through_error_payloads() {
-    let syntax = parse_source(&source("error E { payload: Borrowed } fn main() {}")).unwrap();
-    let mut options = CompilerOptions::default();
-    options
-        .external_types
-        .insert("Borrowed".into(), ExternalType { call_only: true });
-    let errors = check_module_with_options(&syntax, &options).unwrap_err();
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.code == DiagnosticCode::CallOnlyEscape)
-    );
 }
 
 #[test]

@@ -1,9 +1,6 @@
 #![cfg(not(target_arch = "wasm32"))]
 
-use rinzu_abi::{
-    ABI_VERSION, AbiDescriptor, HostLoopProfileV1, NativeImportV1, NativeInvocationContextV1,
-    NativePackageDescriptorV1, RuntimeOptions, Status,
-};
+use rinzu_abi::{ABI_VERSION, AbiDescriptor, HostLoopProfileV1, RuntimeOptions, Status};
 
 unsafe extern "C" {
     fn rinzu_c_abi_version() -> u32;
@@ -14,12 +11,6 @@ unsafe extern "C" {
     fn rinzu_c_descriptor_align() -> usize;
     fn rinzu_c_host_loop_profile_size() -> usize;
     fn rinzu_c_host_loop_profile_align() -> usize;
-    fn rinzu_c_native_import_size() -> usize;
-    fn rinzu_c_native_import_align() -> usize;
-    fn rinzu_c_native_package_descriptor_size() -> usize;
-    fn rinzu_c_native_package_descriptor_align() -> usize;
-    fn rinzu_c_native_invocation_context_size() -> usize;
-    fn rinzu_c_native_invocation_context_align() -> usize;
 }
 
 #[test]
@@ -42,24 +33,6 @@ fn c_and_rust_layouts_match() {
         assert_eq!(
             rinzu_c_host_loop_profile_align(),
             align_of::<HostLoopProfileV1>()
-        );
-        assert_eq!(rinzu_c_native_import_size(), size_of::<NativeImportV1>());
-        assert_eq!(rinzu_c_native_import_align(), align_of::<NativeImportV1>());
-        assert_eq!(
-            rinzu_c_native_package_descriptor_size(),
-            size_of::<NativePackageDescriptorV1>()
-        );
-        assert_eq!(
-            rinzu_c_native_package_descriptor_align(),
-            align_of::<NativePackageDescriptorV1>()
-        );
-        assert_eq!(
-            rinzu_c_native_invocation_context_size(),
-            size_of::<NativeInvocationContextV1>()
-        );
-        assert_eq!(
-            rinzu_c_native_invocation_context_align(),
-            align_of::<NativeInvocationContextV1>()
         );
     }
 }

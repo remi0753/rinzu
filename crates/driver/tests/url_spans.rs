@@ -14,8 +14,6 @@ fn url_spans_match_bytewise_values_and_errors_under_gc() {
         .arg(root.join("tests/integration/test_url_spans.py"))
         .arg("--rinzu")
         .arg(frozen_cli::path())
-        .arg("--before")
-        .arg(root.join("tests/fixtures/http/trials/url-bytewise.rinzu"))
         .arg("--workdir")
         .arg(work.path())
         .arg("--output")

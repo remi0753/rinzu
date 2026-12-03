@@ -1,4 +1,4 @@
-//! Minimal standalone runtime and the versioned C boundary established by I0.
+//! Standalone runtime and its C ABI.
 
 pub mod allocation;
 pub mod blocking;
@@ -75,26 +75,6 @@ use crate::host_loop::{
 
 use rinzu_abi::target::Target;
 
-pub const V1_TARGET: &str = Target::Aarch64AppleDarwin.triple();
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UnsupportedTarget {
-    pub expected: &'static str,
-    pub actual: &'static str,
-}
-
-impl core::fmt::Display for UnsupportedTarget {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(
-            formatter,
-            "Rinzu v1 requires {}; current target is {}",
-            self.expected, self.actual
-        )
-    }
-}
-
-impl std::error::Error for UnsupportedTarget {}
-
 #[must_use]
 pub const fn current_target() -> &'static str {
     if let Some(target) = Target::host() {
@@ -108,29 +88,6 @@ pub const fn current_target() -> &'static str {
     } else {
         "unsupported-unknown-target"
     }
-}
-
-pub fn validate_v1_target() -> Result<(), UnsupportedTarget> {
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        Ok(())
-    } else {
-        Err(UnsupportedTarget {
-            expected: V1_TARGET,
-            actual: current_target(),
-        })
-    }
-}
-
-#[derive(Debug)]
-pub struct EmptyRun {
-    pub target: &'static str,
-}
-
-pub fn run_empty_standalone() -> Result<EmptyRun, UnsupportedTarget> {
-    validate_v1_target()?;
-    Ok(EmptyRun {
-        target: current_target(),
-    })
 }
 
 #[derive(Clone, Copy)]
@@ -797,15 +754,13 @@ mod tests {
 
     #[test]
     fn owner_sync_reentry_collects_after_a_long_native_safe_interval() {
-        use crate::heap::{CollectionKind, DomainHeap, FinalizerPolicy, HeapValue};
+        use crate::heap::{CollectionKind, DomainHeap, HeapValue};
         use crate::transition::{ExecutionState, RootPublication};
         use std::sync::Arc;
 
         let runtime = Arc::new(Runtime::new());
         let mut heap = DomainHeap::new(41);
-        let object = heap
-            .allocate(7, &[HeapValue::Integer(42)], FinalizerPolicy::None)
-            .unwrap();
+        let object = heap.allocate(7, &[HeapValue::Integer(42)]).unwrap();
         let root = heap.create_root(Some(object)).unwrap();
         let stable = heap.create_stable_handle(object).unwrap();
 

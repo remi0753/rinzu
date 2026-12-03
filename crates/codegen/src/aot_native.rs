@@ -7,8 +7,6 @@ pub struct NativeAot {
     pub targets: Vec<CallbackTarget>,
     pub records: Vec<NativeRecordLayout>,
     pub deployment: Deployment,
-    pub imports: Vec<(u64, String)>,
-    pub file_read_keys: Vec<u64>,
 }
 
 pub struct Call {

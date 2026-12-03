@@ -112,7 +112,6 @@ const BEGIN_CLEANUP_SYMBOL: &str = "rinzu_baseline_begin_cleanup";
 const END_CLEANUP_SYMBOL: &str = "rinzu_baseline_end_cleanup";
 const RESOLVE_DISPATCH_SYMBOL: &str = "rinzu_baseline_resolve_dispatch";
 const LEAVE_DISPATCH_SYMBOL: &str = "rinzu_baseline_leave_dispatch";
-const NATIVE_INVOKE_SYMBOL: &str = "rinzu_baseline_native_invoke";
 
 const OP_NEGATE: i64 = 0;
 const OP_ADD: i64 = 1;
@@ -122,9 +121,7 @@ const OP_DIVIDE: i64 = 4;
 const OP_REMAINDER: i64 = 5;
 
 struct AsyncRuntimeFunctions {
-    take_task_errors: FuncId,
     task_error_origin: FuncId,
-    task_scope: FuncId,
     spawn: FuncId,
     await_value: FuncId,
     call: FuncId,
@@ -194,7 +191,6 @@ struct RuntimeFunctions {
     resolve_dispatch: FuncId,
     leave_dispatch: FuncId,
     retain_return: FuncId,
-    native_invoke: FuncId,
 }
 
 struct FunctionInfo {
@@ -292,9 +288,7 @@ fn declare_runtime_functions<M: Module>(
         };
     let source_async = if source_async {
         Some(AsyncRuntimeFunctions {
-            take_task_errors: declare(module, "rinzu_baseline_take_task_errors", 3, true)?,
             task_error_origin: declare(module, "rinzu_baseline_task_error_origin", 2, false)?,
-            task_scope: declare(module, "rinzu_baseline_task_scope", 3, false)?,
             spawn: declare(module, "rinzu_baseline_async_spawn", 4, true)?,
             await_value: declare(module, "rinzu_baseline_async_await", 3, true)?,
             call: declare(module, "rinzu_baseline_async_call", 5, true)?,
@@ -449,7 +443,6 @@ fn declare_runtime_functions<M: Module>(
         resolve_dispatch: declare(module, RESOLVE_DISPATCH_SYMBOL, 2, true)?,
         leave_dispatch: declare(module, LEAVE_DISPATCH_SYMBOL, 1, false)?,
         retain_return: declare(module, "rinzu_baseline_retain_return", 2, false)?,
-        native_invoke: declare(module, NATIVE_INVOKE_SYMBOL, 11, true)?,
         owned_imports,
     })
 }
@@ -500,7 +493,6 @@ pub(crate) fn inspect_clif(ir: &IrModule) -> Result<Vec<(String, String)>> {
             index,
             &functions,
             &runtime,
-            &HashMap::new(),
             true,
             &mut compile,
             Some(&mut rows),

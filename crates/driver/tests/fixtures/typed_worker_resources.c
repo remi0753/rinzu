@@ -75,8 +75,8 @@ static void model_late_return(rinzu_async_future_t *future) {
   assert(!pthread_mutex_unlock(&control->gate));
 }
 static size_t model_function(const char *name) {
-  for (size_t index = 0; index < rinzu_app_v5.function_count; ++index)
-    if (!strcmp(rinzu_app_v5.functions[index].name, name))
+  for (size_t index = 0; index < rinzu_app_v6.function_count; ++index)
+    if (!strcmp(rinzu_app_v6.functions[index].name, name))
       return index;
   abort();
 }

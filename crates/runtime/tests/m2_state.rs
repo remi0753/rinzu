@@ -106,9 +106,8 @@ fn new_edges_self_and_mutual_cycles_survive_moving_gc_then_collect() {
         scalar(99)
     );
     data.release_all(&mut heap).unwrap();
-    let report = heap.collect(CollectionKind::Full).unwrap();
+    heap.collect(CollectionKind::Full).unwrap();
     assert_eq!((heap.object_count(), data.root_count()), (0, 0));
-    assert!(report.native_finalizers.is_empty());
 }
 #[test]
 fn wrong_domain_owner_schema_slot_and_index_are_rejected_before_mutation() {

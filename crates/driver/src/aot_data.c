@@ -369,6 +369,12 @@ static int64_t rinzu_error_operation(RinzuContext *context, int64_t operation, s
       return (int64_t)rinzu_error_option(context, data, result, (int)source.present,
                                          (rinzu_managed_slot_t){field, 0});
     }
+    int optional = operation >= RINZU_DATA_ERROR_CODE_OPTION &&
+                   operation <= RINZU_DATA_ERROR_WITH_CAUSE_OPTION;
+    if (optional && (error->kind == RINZU_MANAGED_COMPOSITE ||
+                     (operation == RINZU_DATA_ERROR_WITH_CAUSE_OPTION &&
+                      rinzu_managed_find(data, bits[1])->kind == RINZU_MANAGED_COMPOSITE)))
+      return (int64_t)rinzu_error_option(context, data, result, 0, (rinzu_managed_slot_t){0});
     if (error->kind == RINZU_MANAGED_COMPOSITE) {
       if (operation == RINZU_DATA_ERROR_CLEANUP) {
         if (rinzu_managed_composite(data, result, -1, NULL, 0, &output))
@@ -382,13 +388,14 @@ static int64_t rinzu_error_operation(RinzuContext *context, int64_t operation, s
     blob = rinzu_managed_error_blob(data, error);
     uint32_t count = (uint32_t)rinzu_error_integer(blob.bytes, 4);
     rinzu_error_node_t root = rinzu_error_node(blob.bytes, blob.length, count - 1);
-    if (operation == RINZU_DATA_ERROR_CODE) {
+    if (operation == RINZU_DATA_ERROR_CODE_OPTION) {
       free(blob.bytes);
-      return root.code;
+      return (int64_t)rinzu_error_option(context, data, result, 1,
+                                         (rinzu_managed_slot_t){(uint64_t)root.code, 0});
     }
-    if (operation == RINZU_DATA_ERROR_CONTEXT) {
+    if (operation == RINZU_DATA_ERROR_CONTEXT_OPTION) {
       output = rinzu_managed_string(data, root.context, root.context_length);
-    } else if (operation == RINZU_DATA_ERROR_WITH_CONTEXT) {
+    } else if (operation == RINZU_DATA_ERROR_WITH_CONTEXT_OPTION) {
       rinzu_managed_value_t *text = rinzu_managed_string_value(data, bits[1]);
       root.context = text->bytes;
       root.context_length = text->length;
@@ -397,7 +404,7 @@ static int64_t rinzu_error_operation(RinzuContext *context, int64_t operation, s
       rinzu_error_encode_node(&copy, &root, 0);
       output = rinzu_managed_rich_error(data, copy.bytes, copy.length);
       free(copy.bytes);
-    } else if (operation == RINZU_DATA_ERROR_WITH_CAUSE) {
+    } else if (operation == RINZU_DATA_ERROR_WITH_CAUSE_OPTION) {
       rinzu_error_buffer_t cause =
           rinzu_managed_error_blob(data, rinzu_managed_find(data, bits[1]));
       uint32_t other = (uint32_t)rinzu_error_integer(cause.bytes, 4);
@@ -452,32 +459,19 @@ static int64_t rinzu_error_operation(RinzuContext *context, int64_t operation, s
       return (int64_t)rinzu_error_option(context, data, result, (int)root.native_present,
                                          (rinzu_managed_slot_t){(uint64_t)root.native_status, 0});
     }
+    if (optional) {
+      free(blob.bytes);
+      context->allocations++;
+      if (operation != RINZU_DATA_ERROR_CONTEXT_OPTION)
+        (void)rinzu_managed_first_error_trace(data, output,
+                                              rinzu_managed_error_trace(data, bits[0]));
+      return (int64_t)rinzu_error_option(context, data, result, 1,
+                                         (rinzu_managed_slot_t){output, 1});
+    }
   }
   free(blob.bytes);
   context->allocations++;
   return (int64_t)output;
-}
-
-static int64_t rinzu_optional_error_operation(RinzuContext *context, rinzu_managed_data_t *data,
-                                              int64_t operation, size_t result,
-                                              const uint64_t *bits,
-                                              const rinzu_managed_value_t *error) {
-  int cause = operation == RINZU_DATA_ERROR_WITH_CAUSE_OPTION;
-  if (error->kind == RINZU_MANAGED_COMPOSITE ||
-      (cause && rinzu_managed_find(data, bits[1])->kind == RINZU_MANAGED_COMPOSITE))
-    return (int64_t)rinzu_error_option(context, data, result, 0, (rinzu_managed_slot_t){0});
-
-  int64_t raw = operation == RINZU_DATA_ERROR_CODE_OPTION      ? RINZU_DATA_ERROR_CODE
-                : operation == RINZU_DATA_ERROR_CONTEXT_OPTION ? RINZU_DATA_ERROR_CONTEXT
-                : cause                                        ? RINZU_DATA_ERROR_WITH_CAUSE
-                                                               : RINZU_DATA_ERROR_WITH_CONTEXT;
-  uint64_t value = (uint64_t)rinzu_error_operation(context, raw, result, bits);
-  if (context->pending.current.primary)
-    return 0;
-  if (raw == RINZU_DATA_ERROR_WITH_CAUSE || raw == RINZU_DATA_ERROR_WITH_CONTEXT)
-    (void)rinzu_managed_first_error_trace(data, value, rinzu_managed_error_trace(data, bits[0]));
-  return (int64_t)rinzu_error_option(context, data, result, 1,
-                                     (rinzu_managed_slot_t){value, raw != RINZU_DATA_ERROR_CODE});
 }
 
 /* The operation entry has checked the Owner and every typed argument. Keep
@@ -826,7 +820,7 @@ static inline __attribute__((always_inline)) int64_t rinzu_aot_data_operation_ow
     return rinzu_aot_collection_construction(context, data, operation, result, types, bits,
                                              (size_t)count, resolved[0]);
   if (operation >= RINZU_DATA_ERROR_CODE_OPTION && operation <= RINZU_DATA_ERROR_WITH_CAUSE_OPTION)
-    return rinzu_optional_error_operation(context, data, operation, result, bits, resolved[0]);
+    return rinzu_error_operation(context, operation, result, bits);
   if (operation >= RINZU_DATA_BIT_AND)
     return rinzu_numeric_operation(context, operation, types, bits);
   if (operation >= RINZU_DATA_STRING_LENGTH)

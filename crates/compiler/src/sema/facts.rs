@@ -139,7 +139,6 @@ checked_ranges! {
     TaskControl fact_task_controls task_controls: crate::TaskControlKind;
     DataOperation fact_data_operations data_operations: crate::DataOperation;
     Stdout fact_stdout_calls stdout_calls: bool;
-    NativeCall fact_native_calls native_calls: crate::NativeCallClass;
     SourceNativeCall fact_source_native_calls source_native_calls: crate::SourceNativeSignature;
     ReferenceTargets fact_reference_targets reference_targets: Vec<String>;
     IndirectCall fact_indirect_calls indirect_calls: Vec<String>;

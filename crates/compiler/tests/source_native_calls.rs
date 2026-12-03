@@ -54,15 +54,6 @@ fn ordinary_source_call_preserves_physical_signature_and_worker_safety() {
                         .is_some_and(|value| value.ty == Type::Int)
             )
     );
-    assert!(
-        !artifact
-            .ir
-            .functions
-            .iter()
-            .flat_map(|f| &f.blocks)
-            .flat_map(|b| &b.operations)
-            .any(|op| matches!(op.kind, OperationKind::NativeCall { .. }))
-    );
 }
 
 #[test]

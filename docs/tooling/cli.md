@@ -16,7 +16,6 @@ Use `rinzu --help` to find commands by purpose. `rinzu <command> --help` and `ri
 | `test [package] --doc file.md`                                     | Run explicit documentation examples                                      |
 | `modules add <SDK name> <HTTPS URL or archive path>`               | Add a source SDK and pin its dependency graph                            |
 | `modules sync [--offline]`                                         | Restore the SDKs pinned in the current project's modules lock            |
-| `modules relock`                                                   | Refresh declaration fingerprints with the same installed, pinned sources |
 | `lock [package]` / `lock [package] --check`                        | Create/update or check a package lock                                    |
 | `api [sdk] --output file.json --markdown file.md`                  | Export a checked public API                                              |
 | `dev [package] [-- args...]`                                       | Recheck and restart an application after edits                           |
@@ -26,7 +25,7 @@ Use `rinzu --help` to find commands by purpose. `rinzu <command> --help` and `ri
 | `diagnose report.json`                                             | Analyze a captured execution report                                      |
 | `editor --stdio [package]`                                         | Start the versioned editor protocol                                      |
 
-The `release`, `verify-appkit`, `verify-async`, `run-empty`, and `native-quality-sources` commands are specialized implementation/development entry points. Use build or bundle for ordinary application distribution.
+The native quality tools use `native-quality-sources` to generate C source fragments.
 
 ## Shared inputs
 

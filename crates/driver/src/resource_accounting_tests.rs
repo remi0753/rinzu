@@ -62,7 +62,6 @@ fn resource_vectors_quiescent_gc_workers_and_multiple_runs_preserve_retained_gro
                         collect_every_allocation: true,
                         ..Default::default()
                     },
-                    None,
                     Some(built.load_source_packages().unwrap()),
                 )
                 .unwrap();

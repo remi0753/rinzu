@@ -1,7 +1,7 @@
 #define RINZU_COHORT_SDK 1
 #include "observer.h"
 #include "api.h"
-#include "completion.h"
+#include "rinzu/native_completion.h"
 #include <assert.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -61,7 +61,7 @@ static void publish_after_selection(void) {
   (void)cohort_wave_notify(1);
 }
 static void finish_capture(int g) {
-  rinzu_cohort_producer((uint64_t)(100 + g));
+  rinzu_cohort_producer(UINT64_C(100) + (uint64_t)g);
   rinzu_native_completion_wake_t *target = batch_targets[g];
   assert(target);
   batch_targets[g] = NULL;
@@ -138,6 +138,7 @@ CohortCompletion *cohort_start(int64_t g, size_t (*callback)(void)) {
   rinzu_native_completion_v2_t *carrier = storage[slot];
   rinzu_native_completion_v2_init(carrier);
   if (!mixed_batches() || g % 2 == 0) {
+    assert((size_t)g < sizeof(payload) / sizeof(payload[0]));
     rinzu_native_completion_v3_t *transfer = (rinzu_native_completion_v3_t *)carrier;
     carrier->base.version = 3;
     carrier->base.size = sizeof(*transfer);
@@ -223,7 +224,7 @@ static int notify_batch(int leader, int duplicate) {
   assert(target && target == batch_targets[duplicate]);
   event("merge_wake", duplicate, 100 + leader, (intptr_t)target);
   finish_capture(duplicate);
-  rinzu_cohort_producer((uint64_t)(100 + leader));
+  rinzu_cohort_producer(UINT64_C(100) + (uint64_t)leader);
   target->notify(target);
   rinzu_cohort_producer(0);
   return 1;

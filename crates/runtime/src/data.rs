@@ -2,7 +2,7 @@
 //! never semispace addresses; all payloads and references remain in the Domain heap.
 
 use crate::failure::{Diagnostic, ErrorKind, Failure, FailureCause, SourcePosition};
-use crate::heap::{DomainHeap, FinalizerPolicy, HeapError, HeapRef, HeapValue, RootSlot};
+use crate::heap::{DomainHeap, HeapError, HeapRef, HeapValue, RootSlot};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
@@ -73,11 +73,7 @@ mod packed_read_tests {
             assert_eq!(data.string(&heap, handle), Err(DataError::InvalidEncoding));
         }
         let reference = heap
-            .allocate(
-                STRING_TYPE,
-                &[HeapValue::Integer(1), HeapValue::Null],
-                FinalizerPolicy::None,
-            )
+            .allocate(STRING_TYPE, &[HeapValue::Integer(1), HeapValue::Null])
             .unwrap();
         let handle = data.root(&mut heap, reference, DataKind::String).unwrap();
         assert_eq!(data.string(&heap, handle), Err(DataError::InvalidEncoding));
@@ -423,7 +419,7 @@ impl ManagedData {
                     HeapValue::Integer(source.map_or(0, |position| i64::from(position.end_byte))),
                 ]);
             }
-            let reference = heap.allocate(ERROR_TYPE, &fields, FinalizerPolicy::None)?;
+            let reference = heap.allocate(ERROR_TYPE, &fields)?;
             self.root(heap, reference, DataKind::Error)
         })();
         self.release(heap, message)?;

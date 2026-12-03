@@ -6,27 +6,16 @@ use super::*;
 impl Engine<'_> {
     pub fn check_native_entries(
         &self,
-        expression: &Expression,
         arguments: &[&Expression],
         values: &[Tracked],
         state: &mut State,
     ) {
-        let source_abi = !self.checked.fact_native_calls(&expression.range).is_some();
         for (argument, value) in arguments.iter().zip(values) {
             let captured = self.checked.fact_native_captures(&argument.range).is_some();
             let targets = self
                 .checked
                 .fact_reference_targets(&argument.range)
-                .cloned()
-                .or_else(|| {
-                    if let ExpressionKind::Name(path) = &argument.kind
-                        && matches!(self.type_at(argument.range), Type::StaticHandler(_))
-                    {
-                        Some(vec![path.join(".")])
-                    } else {
-                        None
-                    }
-                });
+                .cloned();
             let Some(targets) = targets else { continue };
             for (index, name) in targets.into_iter().enumerate() {
                 if !captured && self.checked.memo_native(&name).is_some() {
@@ -55,8 +44,6 @@ impl Engine<'_> {
                             Value::Bottom,
                         )
                         .selection_guards(&format!("V{index}"))
-                } else if matches!(self.type_at(argument.range), Type::StaticHandler(_)) {
-                    vec![BTreeMap::new()]
                 } else {
                     effect.target_guards(&name)
                 };
@@ -97,7 +84,7 @@ impl Engine<'_> {
                     .collect();
                 self.entry_requirement(state, argument.range, RequirementKind::Native, errors);
 
-                if source_abi {
+                {
                     let inputs = function
                         .map(|function| function.parameter_types[usize::from(captured)..].to_vec())
                         .unwrap_or_else(|| match self.type_at(argument.range) {

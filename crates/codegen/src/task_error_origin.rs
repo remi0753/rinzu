@@ -98,33 +98,40 @@ mod tests {
         std::fs::write(&object, module.finish().emit().unwrap()).unwrap();
         let source = root.join("check.c");
         std::fs::write(&source, r#"
+#include "aot/runtime.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 extern int64_t origin_zero(void*,int64_t),origin_future(void*,int64_t),origin_fallback(void*,int64_t);
 void rinzu_baseline_task_error_origin(void*raw,int64_t future){
  uint64_t value=future>=(int64_t)(UINT64_C(1)<<61)?(uint64_t)future-(UINT64_C(1)<<61):0;
- /* Mirror the independently checked RinzuContext layout in driver/aot.rs. */
- memcpy((unsigned char*)raw+896,&value,8);
+ ((RinzuContext*)raw)->failure_origin=value;
 }
 int main(void){
  uint64_t edges[]={0,1,(UINT64_C(1)<<61)-1,UINT64_C(1)<<61,(UINT64_C(1)<<61)+1,INT64_MAX,UINT64_C(1)<<63,UINT64_MAX};
  int64_t(*functions[])(void*,int64_t)={origin_zero,origin_future,origin_fallback};
  uint64_t random=UINT64_C(0x123456789abcdef);
  for(unsigned mode=0;mode<3;++mode)for(unsigned pattern=0;pattern<4;++pattern)for(unsigned i=0;i<2056;++i){
-  uint64_t actual[129],expected[129];unsigned char*p=(unsigned char*)actual;
-  for(unsigned k=0;k<1032;++k)p[k]=pattern==0?0:pattern==1?255:pattern==2?0xa5:(unsigned char)(k*31+i);
-  memcpy(expected,actual,1032);random^=random<<13;random^=random>>7;random^=random<<17;
+  RinzuContext actual, expected;
+  unsigned char *bytes=(unsigned char*)&actual;
+  for(size_t k=0;k<sizeof(actual);++k)
+    bytes[k]=pattern==0?0:pattern==1?255:pattern==2?0xa5:(unsigned char)(k*31+i);
+  memcpy(&expected,&actual,sizeof(actual));
+  random^=random<<13;random^=random>>7;random^=random<<17;
   uint64_t bits=i<8?edges[i]:random;int64_t future;memcpy(&future,&bits,8);
-  rinzu_baseline_task_error_origin(expected,mode==0?0:future);
-  if(functions[mode](actual,future)!=0||memcmp(actual,expected,1032))abort();
+  rinzu_baseline_task_error_origin(&expected,mode==0?0:future);
+  if(functions[mode](&actual,future)!=0||memcmp(&actual,&expected,sizeof(actual)))abort();
  }
  return 0;
 }
 "#).unwrap();
         let executable = root.join("check");
+        let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let compile = std::process::Command::new("clang")
-            .args(["-target", "arm64-apple-macos11", "-std=c11", "-O2"])
+            .args(["-target", "arm64-apple-macos11", "-std=c11", "-O2", "-I"])
+            .arg(workspace.join("include"))
+            .arg("-I")
+            .arg(workspace.join("crates/driver/src"))
             .arg(&source)
             .arg(&object)
             .arg("-o")

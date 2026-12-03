@@ -10,20 +10,9 @@ mod context_fixture {
 
 #[test]
 fn supplant_context_results_settle_before_cancellation_and_shutdown() {
-    const CHILD: &str = "RINZU_CONTEXT_SETTLEMENT_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        // This case asserts process-wide counters. Other test threads may own
-        // live userdata, so keep every zero-baseline assertion in a child.
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "source_native_userdata_tests::supplant_context_results_settle_before_cancellation_and_shutdown",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
+    if crate::ran_process_counter_test_in_child(
+        "source_native_userdata_tests::supplant_context_results_settle_before_cancellation_and_shutdown",
+    ) {
         return;
     }
     let root = std::env::temp_dir().join(format!("rinzu-context-supplant-{}", std::process::id()));
@@ -82,19 +71,9 @@ fn supplant_context_results_settle_before_cancellation_and_shutdown() {
 
 #[test]
 fn context_results_restore_the_selected_input_and_release_after_null_errors() {
-    const CHILD: &str = "RINZU_CONTEXT_RESULTS_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        // Process-wide token counters must be observed without other runs.
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "source_native_userdata_tests::context_results_restore_the_selected_input_and_release_after_null_errors",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
+    if crate::ran_process_counter_test_in_child(
+        "source_native_userdata_tests::context_results_restore_the_selected_input_and_release_after_null_errors",
+    ) {
         return;
     }
     let root = std::env::temp_dir().join(format!("rinzu-context-results-{}", std::process::id()));
@@ -113,7 +92,6 @@ fn context_results_restore_the_selected_input_and_release_after_null_errors() {
             collect_every_allocation: true,
             ..Default::default()
         },
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -167,7 +145,6 @@ fn context_records_retain_mutable_classes_native_references_and_closures_across_
             collect_every_allocation: true,
             ..Default::default()
         },
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -251,7 +228,6 @@ export exercise;
             collect_every_allocation: true,
             ..Default::default()
         },
-        None,
         Some(loaded),
     )
     .unwrap();
@@ -440,7 +416,6 @@ fn main() {let value=execute();if false {let failed=failure();}}
         &artifact.ir,
         "execute",
         options,
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -458,14 +433,8 @@ fn main() {let value=execute();if false {let failed=failure();}}
             std::thread::spawn(move || {
                 let packages =
                     rinzu_codegen::source_package::LoadedSourcePackages::load(&artifacts).unwrap();
-                run_baseline_jit_with_package_bindings(
-                    &module,
-                    "execute",
-                    options,
-                    None,
-                    Some(packages),
-                )
-                .unwrap()
+                run_baseline_jit_with_package_bindings(&module, "execute", options, Some(packages))
+                    .unwrap()
             })
         })
         .collect::<Vec<_>>();
@@ -476,7 +445,6 @@ fn main() {let value=execute();if false {let failed=failure();}}
         &artifact.ir,
         "failure",
         options,
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -492,7 +460,6 @@ fn main() {let value=execute();if false {let failed=failure();}}
                 cancel_after_polls: Some(limit),
                 ..options
             },
-            None,
             Some(built.load_source_packages().unwrap()),
         )
         .unwrap();

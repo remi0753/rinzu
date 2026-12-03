@@ -36,7 +36,7 @@ impl Scratch {
             "fn fromPackage() {} fn main() { fromPackage(); }",
         );
         std::fs::write(self.0.join("rinzu.toml"),
-            "[package]\nname = \"selected_package\"\nlanguage = \"0.3\"\nentry = \"src/chosen.rinzu\"\n").unwrap();
+            "[package]\nname = \"selected_package\"\nlanguage = \"0.5\"\nentry = \"src/chosen.rinzu\"\n").unwrap();
     }
 }
 impl Drop for Scratch {
@@ -153,14 +153,14 @@ fn explicit_unicode_file_ignores_nearby_manifest_lock_and_src_entry() {
 }
 
 #[test]
-fn directory_preserves_package_selection_and_legacy_manifest_version() {
+fn directory_selects_the_current_language_package() {
     let scratch = Scratch::new();
     scratch.package();
     scratch.write("outside.rinzu", "fn main() {}");
     let context = check(&scratch.0).unwrap();
     assert_eq!(context.mode, CompilationMode::Package);
     assert_eq!(context.metadata.name, "selected_package");
-    assert_eq!(context.metadata.language, "0.3");
+    assert_eq!(context.metadata.language, "0.5");
     assert_eq!(
         context.entry,
         scratch.0.join("src/chosen.rinzu").canonicalize().unwrap()
@@ -178,7 +178,6 @@ fn directory_preserves_package_selection_and_legacy_manifest_version() {
             .message
             .contains("cannot override")
     );
-    // The legacy package API remains available for manifest callers.
     assert!(rinzu_compiler::check_package(&scratch.0.join("rinzu.toml")).is_ok());
     assert!(
         check(&scratch.0.join("rinzu.toml")).unwrap_err()[0]
@@ -190,7 +189,7 @@ fn directory_preserves_package_selection_and_legacy_manifest_version() {
 #[test]
 fn async_and_unconventional_filename_use_existing_typed_entry_and_core_resolution() {
     let scratch = Scratch::new();
-    let path = scratch.write("自由な program", "import rinzu.core; async fn ready()->Int { return 1; } async fn main() { let pending=ready(); let isReady=rinzu.core.futureReady(pending); let value=await pending; let accepted=setProcessExitStatus(7); }");
+    let path = scratch.write("自由な program", "import rinzu.future; async fn ready()->Int { return 1; } async fn main() { let pending=ready(); let isReady=rinzu.future.isReady(pending); let value=await pending; let accepted=setProcessExitStatus(7); }");
     let context = check(&path).unwrap();
     assert!(
         context
@@ -209,12 +208,12 @@ fn async_and_unconventional_filename_use_existing_typed_entry_and_core_resolutio
         ..options()
     };
     assert!(check_input(&path, &explicit, &NativeCliInputs::default()).is_ok());
-    let legacy = CompilationOptions {
+    let unsupported = CompilationOptions {
         language: Some("0.1".into()),
         ..options()
     };
     assert!(
-        check_input(&path, &legacy, &NativeCliInputs::default()).unwrap_err()[0]
+        check_input(&path, &unsupported, &NativeCliInputs::default()).unwrap_err()[0]
             .message
             .contains("0.5 only")
     );

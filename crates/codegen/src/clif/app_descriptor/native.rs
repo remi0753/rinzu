@@ -2,7 +2,6 @@ use super::{CodeAddress, DataAddress, Emitter, Record, Records, emit_adapter};
 use crate::aot_native as input;
 use crate::clif::{CompileEvidence, FunctionInfo};
 use anyhow::{Context, Result, ensure};
-use cranelift_codegen::ir::types;
 use cranelift_module::{DataDescription, FuncId, Linkage, Module};
 use std::collections::HashMap;
 use std::mem::{align_of, offset_of, size_of};
@@ -10,7 +9,7 @@ use std::mem::{align_of, offset_of, size_of};
 // Layouts shared with the native AOT runtime. The loader and call ledger use
 // the same row shapes as the generated runtime on the other execution paths.
 c_records! {
-    struct Native(104) {
+    struct Native(72) {
         calls: DataAddress,
         call_count: u64,
         addresses: DataAddress,
@@ -20,10 +19,6 @@ c_records! {
         records: DataAddress,
         record_count: u64,
         deployment: DataAddress,
-        imports: DataAddress,
-        import_count: u64,
-        file_read_keys: DataAddress,
-        file_read_count: u64,
     }
     struct Call(64) {
         parameters: DataAddress,
@@ -134,10 +129,7 @@ c_records! {
         library: u64,
         import: u64,
     }
-    struct StaticImport(16) {
-        key: u64,
-        address: CodeAddress,
-    }
+
 }
 
 impl<M: Module> Emitter<'_, M> {
@@ -201,18 +193,6 @@ impl<M: Module> Emitter<'_, M> {
                 wide: u64::from(wide),
             });
         }
-        let pointer = self.module.isa().pointer_type();
-        let mut imports = Vec::with_capacity(input.imports.len());
-        for (key, symbol) in &input.imports {
-            imports.push(StaticImport {
-                key: *key,
-                address: self.import_code(
-                    symbol,
-                    &[pointer, pointer, pointer, pointer],
-                    types::I32,
-                )?,
-            });
-        }
         let native = Native {
             calls: self.table(&calls)?,
             call_count: calls.len() as u64,
@@ -223,10 +203,6 @@ impl<M: Module> Emitter<'_, M> {
             records: self.table(&records)?,
             record_count: records.len() as u64,
             deployment: self.native_deployment(&input.deployment)?,
-            imports: self.table(&imports)?,
-            import_count: imports.len() as u64,
-            file_read_keys: self.table(&input.file_read_keys)?,
-            file_read_count: input.file_read_keys.len() as u64,
         };
         let api =
             self.module

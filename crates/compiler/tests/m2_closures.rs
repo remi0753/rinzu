@@ -79,25 +79,8 @@ fn invalid_capture_signature_and_domain_are_rejected_at_source() {
 }
 
 #[test]
-fn call_only_capture_is_rejected_but_native_record_references_can_be_captured() {
-    use rinzu_compiler::{CompilerOptions, ExternalType, compile_source_with_options};
-    let options = CompilerOptions {
-        external_types: [("View".into(), ExternalType { call_only: true })]
-            .into_iter()
-            .collect(),
-        owner_sync_handlers: ["consume".into(), "owner".into()].into_iter().collect(),
-        ..Default::default()
-    };
-    let text = "class Envelope {const view:View} fn consume(envelope:Envelope,value:Int)->Int {return value;} fn owner(envelope:Envelope) {let function=fn(argument0:Int)->Int {return consume(envelope, argument0);};} fn main() {}";
-    let errors = compile_source_with_options(&source(text), &options).unwrap_err();
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("capture `envelope`")
-                && error.message.contains("envelope.view")
-                && error.primary.file_id == FileId(1)),
-        "{errors:#?}"
-    );
+fn native_record_references_can_be_captured() {
+    use rinzu_compiler::{CompilerOptions, compile_source_with_options};
     let options = CompilerOptions {
         sdk_files: [FileId(1)].into_iter().collect(),
         ..Default::default()

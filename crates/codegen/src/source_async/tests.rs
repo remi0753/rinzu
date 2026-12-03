@@ -1,8 +1,6 @@
 use super::*;
-use crate::test_library::{
-    compile_library as compile_source, compile_library_with_options as compile_source_with_options,
-};
-use rinzu_compiler::{CompilerOptions, FileId, NativeCallClass, NativeFunction, SourceFile, Type};
+use crate::test_library::compile_library as compile_source;
+use rinzu_compiler::{FileId, SourceFile};
 
 #[test]
 fn scalar_transport_preserves_all_kinds_and_exact_widths_in_source_workers() {
@@ -294,24 +292,13 @@ fn source_file_read_uses_reactor_and_resumes_on_owner_thread() {
         "main.rinzu",
         br#"
 async fn main() {
-    let size = await sdk.io.readSize("data.txt");
+    let size = await readResourceSize("data.txt");
 }
 "#
         .to_vec(),
     )
     .unwrap();
-    let mut compiler = CompilerOptions::default();
-    compiler.native_functions.insert(
-        "sdk.io.readSize".into(),
-        NativeFunction {
-            parameters: vec![Type::String],
-            result: Type::Future(Box::new(Type::Int)),
-            call_class: NativeCallClass::NativeSafe,
-            metadata_complete: true,
-            cleanup_safe: false,
-        },
-    );
-    let artifact = compile_source_with_options(&source, &compiler).unwrap();
+    let artifact = compile_source(&source).unwrap();
     let root = std::env::temp_dir().join(format!(
         "rinzu-source-async-{}-{:?}",
         std::process::id(),
@@ -325,10 +312,6 @@ async fn main() {
         "main",
         SourceAsyncOptions {
             package_root: root.clone(),
-            native_async: BTreeMap::from([(
-                "sdk.io.readSize".into(),
-                NativeAsyncOperation::FileReadSize { path_argument: 0 },
-            )]),
             ..SourceAsyncOptions::default()
         },
     )

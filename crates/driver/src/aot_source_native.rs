@@ -10,7 +10,6 @@ pub(crate) use descriptor::static_app;
 fn opaque_index(aot: &BaselineAotObject, identity: &str) -> Result<usize, String> {
     aot.data_type(&rinzu_compiler::Type::Native {
         name: identity.to_owned(),
-        call_only: false,
     })
     .filter(|ty| ty.managed)
     .map(|ty| ty.index)
@@ -89,10 +88,7 @@ fn callback_type(ty: &SourceAbiType) -> Result<Type, String> {
         SourceAbiType::Scalar(scalar) => Type::from_scalar(*scalar),
         SourceAbiType::String => Type::String,
         SourceAbiType::Bytes(length) => Type::FixedBytes(*length),
-        SourceAbiType::Opaque(name) => Type::Native {
-            name: name.clone(),
-            call_only: false,
-        },
+        SourceAbiType::Opaque(name) => Type::Native { name: name.clone() },
         SourceAbiType::Record(name) | SourceAbiType::UserData(name) => Type::Named(name.clone()),
         _ => return Err("invalid managed callback ABI type".into()),
     })

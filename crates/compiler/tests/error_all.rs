@@ -47,10 +47,6 @@ fn statement_collection_is_synchronous_and_has_no_task_group_or_implicit_join() 
         operation.kind,
         OperationKind::FinishErrorGroup { handles: true, .. }
     )));
-    assert!(!operations.iter().any(|operation| matches!(
-        operation.kind,
-        OperationKind::EnterTaskScope { .. } | OperationKind::JoinTaskScope { .. }
-    )));
 }
 
 #[test]

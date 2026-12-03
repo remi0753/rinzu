@@ -4,7 +4,7 @@ The Cargo workspace contains ABI definitions, tracing, the frontend, code genera
 
 ## Verification baseline
 
-The current source language and production toolchain define the baseline for verification. Write new specifications and ordinary fixtures for Rinzu `0.5`. When retaining compatibility, document the accepted older inputs, their behavior and supported paths, and the compatibility checks in the relevant specification. See the [supported compatibility contracts](docs/reference/support.md#compatibility).
+The current source language and production toolchain define the baseline for verification. Use Rinzu v0.6.0 and declare `language = "0.5"` in test package manifests. Exercise the current compiler, runtimes and tool entry points. [Supported versions](docs/reference/support.md#versions-and-targets)
 
 ## Build and check
 
@@ -28,7 +28,7 @@ On Apple Silicon, Cargo can build the Linux toolchain executable for `x86_64-unk
 
 ### Test suite
 
-`cargo xtask test` runs the workspace with all targets and features, the Rust doctests, the current runtime models, the SMT checks, and the VS Code diagnostics unit tests on macOS arm64 and x86_64 Linux with glibc. Both platforms exercise the C callback and continuation fixtures and the Python Socket and HTTP loopback tests. macOS arm64 also runs the signed trampoline fixture and the driver tests for published `rinzu-test` examples. Install Python 3, Node.js, Z3 on `PATH`, and the native toolchain with address and undefined-behavior sanitizers. Set `RINZU_TEST_TOOL_TIMEOUT` in seconds to give compiler invocations and the Socket transfer fixture more time on an emulated host.
+`cargo xtask test` runs the workspace with all targets and features, the Rust doctests, the current runtime models, the SMT checks, and the VS Code diagnostics unit tests on macOS arm64 and x86_64 Linux with glibc. Both platforms exercise the C callback and continuation fixtures and the Python Socket and HTTP loopback tests. macOS arm64 also exercises signed AOT callbacks and the driver tests for published `rinzu-test` examples. Install Python 3, Node.js, Z3 on `PATH`, and the native toolchain with address and undefined-behavior sanitizers. Set `RINZU_TEST_TOOL_TIMEOUT` in seconds to give compiler invocations and the Socket transfer fixture more time on an emulated host.
 
 `cargo xtask differential` runs six current-source cases through `rinzu verify-aot` on both supported hosts. They check synchronous and async success, arithmetic failure, cancellation, overload, and shutdown. The command requires a nonempty successful test summary.
 
@@ -64,8 +64,6 @@ cargo xtask differential
 
 Sanitizer fixtures are under `tests/fixtures/c-abi`. Run the [current runtime models](tests/runtime-model/README.md) separately with `cargo xtask model`. Use `CARGO_TARGET_DIR` for an isolated Cargo build and `BUILD_DIR` for an isolated C sanitizer build.
 
-The backend spike, resource profile, and v0.1 release sample are historical experiments available through their explicit commands or ignored tests. Run the original standalone C callback experiment with `make -C tests/fixtures/c-abi historical-sanitize`. The [standalone historical Rust models](tests/runtime-model/README.md#historical-prototypes) also require an opt-in. These runs provide evidence about the experiments' own inputs.
-
 Run the VS Code integration tests with an installed VS Code from a desktop session. The runner creates a temporary workspace and profile. On macOS the process must be able to register a desktop application.
 
 ```sh
@@ -78,8 +76,6 @@ The external macOS SDK repository runs Window, frame clock, sheet, and Metal che
 ## Fuzzing and extended checks
 
 The `fuzz/` package contains trace-schema and source-formatter fuzz targets. Install nightly Rust and cargo-fuzz for sanitizer instrumentation. `cargo xtask fuzz-build` builds both targets, and `cargo xtask fuzz 10` runs each for 10 seconds. Use `cargo xtask fuzz-replay <artifact> source_formatter` for formatter artifacts. The default replay target is `trace_schema`.
-
-Run the opt-in JIT memory timing probe with `cargo test -p rinzu-codegen --lib readonly_allocation_cost_probe -- --ignored --nocapture`.
 
 `cargo xtask ci --artifacts artifacts/ci` runs extended conformance checks and stores local reports. These checks have platform-specific SDK and fixture requirements. Run the relevant build, formatting, and test commands locally. The GitHub Actions workflow builds and checks the browser playground before publishing it. [Playground deployment](web/README.md#publish-on-github-pages)
 

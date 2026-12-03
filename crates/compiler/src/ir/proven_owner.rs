@@ -29,7 +29,6 @@ fn runtime_only(kind: &O) -> bool {
             | O::EnterScope { .. }
             | O::ExitScope { .. }
             | O::FunctionReference { .. }
-            | O::StaticHandlerReference { .. }
             | O::Binary { .. }
             | O::Unary { .. }
             | O::NumericConvert { .. }
@@ -120,7 +119,6 @@ fn transfer(
         | O::Constant(_)
         | O::EnterScope { .. }
         | O::FunctionReference { .. }
-        | O::StaticHandlerReference { .. }
         | O::Binary { .. }
         | O::Unary { .. }
         | O::NumericConvert { .. }
@@ -151,7 +149,6 @@ pub(super) fn exceptional(op: &Operation, forced: &mut HashSet<BlockId>) {
     match &op.kind {
         O::EnterTry { cleanup }
         | O::LeaveTry { cleanup }
-        | O::TaskScopeOutcome { cleanup, .. }
         | O::ErrorGroupOutcome { cleanup, .. } => {
             forced.insert(*cleanup);
         }

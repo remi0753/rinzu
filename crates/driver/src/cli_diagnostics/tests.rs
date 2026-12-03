@@ -208,31 +208,3 @@ fn compiler_blocks_keep_their_boundaries_when_forwarded() {
         ]
     );
 }
-
-#[test]
-fn call_only_boundary_diagnostic_uses_the_checked_payload_span() {
-    let file = SourceFile::new(
-        FileId(1),
-        "/workspace/native.rinzu",
-        "error E { payload: Borrowed } fn main() {}",
-    );
-    let mut options = rinzu_compiler::CompilerOptions::default();
-    options.external_types.insert(
-        "Borrowed".into(),
-        rinzu_compiler::ExternalType { call_only: true },
-    );
-    let syntax = rinzu_compiler::parse_source(&file).unwrap();
-    let errors = rinzu_compiler::check_module_with_options(&syntax, &options).unwrap_err();
-    let diagnostic = errors
-        .iter()
-        .find(|error| error.code == Code::CallOnlyEscape)
-        .unwrap();
-    let text = renderer().render(diagnostic, |_| Some(Input::Source(&file)));
-    assert!(
-        text.starts_with(
-            "native.rinzu:1:11: RZ0408: Error payload cannot retain a borrowed or call-only value\n"
-        ),
-        "{text}"
-    );
-    assert!(text.contains("\n  1 | error E { payload: Borrowed } fn main() {}\n    |           ^^^^^^^^^^^^^^^^^\n  help: "), "{text}");
-}

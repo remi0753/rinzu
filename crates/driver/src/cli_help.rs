@@ -441,7 +441,7 @@ const COMMAND_GROUPS: &[(&str, &[Command])] = &[
         ],
     ),
     (
-        "Toolchain checks and fixtures",
+        "Toolchain checks",
         &[
             Command {
                 name: "doctor",
@@ -456,50 +456,6 @@ const COMMAND_GROUPS: &[(&str, &[Command])] = &[
                     ("Inspect the installed toolchain", ""),
                     ("Check the SDL2 SDK", "--sdk rinzu.sdl2"),
                 ],
-            },
-            Command {
-                name: "verify-appkit",
-                description: "Compare JIT and AOT for the AppKit compatibility sample",
-                usage: &["[<package>] [--output <path.app>]"],
-                arguments: &[PACKAGE_PATH],
-                options: &[&[(
-                    "--output <path.app>",
-                    "Write the sample bundle (default build/v0_2_appkit.app)",
-                )]],
-                examples: &[(
-                    "Verify and bundle the AppKit sample package",
-                    "./appkit --output ./AppKitSample.app",
-                )],
-            },
-            Command {
-                name: "verify-async",
-                description: "Exercise the source async runtime and report its outcome",
-                usage: &["[<package>]"],
-                arguments: &[PACKAGE_PATH],
-                options: &[],
-                examples: &[("Run the source async verifier in the current package", ".")],
-            },
-            Command {
-                name: "release",
-                description: "Build and verify artifacts for the historical v0.1 release sample",
-                usage: &["[<package>] [--output <directory>]"],
-                arguments: &[PACKAGE_PATH],
-                options: &[&[(
-                    "--output <directory>",
-                    "Set the artifact directory (default build/release-v0.1)",
-                )]],
-                examples: &[(
-                    "Build release artifacts from the sample package",
-                    "./sample --output ./release-artifacts",
-                )],
-            },
-            Command {
-                name: "run-empty",
-                description: "Smoke-test standalone runtime startup and shutdown",
-                usage: &[""],
-                arguments: &[],
-                options: &[],
-                examples: &[],
             },
             Command {
                 name: "native-quality-sources",
@@ -544,14 +500,6 @@ const MODULE_COMMANDS: &[Command] = &[
             ("Restore pinned dependencies in the current project", ""),
             ("Restore without network access", "--offline"),
         ],
-    },
-    Command {
-        name: "relock",
-        description: "Refresh declaration fingerprints using the installed, pinned sources",
-        usage: &[""],
-        arguments: &[],
-        options: &[],
-        examples: &[],
     },
 ];
 
@@ -613,8 +561,7 @@ fn help_requested(name: &str, arguments: &[String]) -> bool {
             (_, "--") => break,
             (_, "-h" | "--help") => return true,
             // These commands accept dash-prefixed paths in these positions.
-            ("editor", "--stdio")
-            | ("release" | "verify-appkit" | "toolchain-bundle", "--output") => {
+            ("editor", "--stdio") | ("toolchain-bundle", "--output") => {
                 arguments.next();
             }
             _ => {}

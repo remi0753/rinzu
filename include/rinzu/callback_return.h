@@ -88,10 +88,4 @@ static inline rinzu_callback_return_stats_t rinzu_callback_return_buffer_stats(v
   rinzu_callback_return_unlock();
   return stats;
 }
-static inline size_t rinzu_callback_return_process_copy_bytes(void) {
-  rinzu_callback_return_lock();
-  size_t result = rinzu_callback_return_process_copied;
-  rinzu_callback_return_unlock();
-  return result;
-}
 #endif

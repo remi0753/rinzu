@@ -88,7 +88,6 @@ fn source_consumer_proof_binds_checked_ir_object_and_loaded_signature() {
         &artifact.ir,
         "execute",
         Default::default(),
-        None,
         Some(loaded),
     )
     .unwrap();
@@ -317,7 +316,6 @@ async fn main(){let result=await spawn execute();if result!=2220 {panic("invalid
         &artifact.ir,
         "execute",
         Default::default(),
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -460,7 +458,6 @@ fn source_consumer_growth_reports_physical_release_and_copy_costs() {
             &artifact.ir,
             "execute",
             Default::default(),
-            None,
             Some(built.load_source_packages().unwrap()),
         )
         .unwrap();
@@ -617,7 +614,6 @@ fn source_consumer_saved_callback_capability_retains_only_its_full_control() {
         &artifact.ir,
         "execute",
         Default::default(),
-        None,
         Some(loaded),
     )
     .unwrap();

@@ -11,16 +11,24 @@ fn source_sdk_maps_native_status_and_preserves_caught_metadata() {
     let root = std::env::temp_dir().join(format!("rinzu-m1-sdk-errors-{}", std::process::id()));
     fixture::create(&root);
     let sdk = root.join("objects/src/api.rinzu");
-    let mut source = std::fs::read_to_string(&sdk).unwrap();
+    let mut source = format!(
+        "import rinzu.error;\n{}",
+        std::fs::read_to_string(&sdk).unwrap()
+    );
     source.push_str(
         r#"
 fn statusValue(status: Int) -> Int { return nativeStatus(status,"objects status"); }
 fn nullValue() -> Int {
     try { let raw = absent(); return 99; }
-    catch [caught: Error, ...caughtRest] { throw errorWithContext(caught,"objects.absent"); }
+    catch [caught: Error, ...caughtRest] {
+        switch rinzu.error.withContext(caught, "objects.absent") {
+            case Option.Some(updated): { throw updated; }
+            case Option.None: { throw caught; }
+        }
+    }
 }
 fn fallbackLength(value: Bytes(4)) -> CSize fallback 4 {
-    let metadata = errorWithContext(error(1000,"callback"),"native callback");
+    let metadata = rinzu.error.withContext(error(1000,"callback"),"native callback");
     let failed = nativeStatus(-1,"callback status");
     let invalid = CInt8(300);
     return byteLength(value);
@@ -39,28 +47,25 @@ export nullValue;
     );
     std::fs::write(sdk, source).unwrap();
     let app = root.join("app");
-    let manifest = std::fs::read_to_string(app.join("rinzu.toml"))
-        .unwrap()
-        .replace("0.2", "0.5");
-    std::fs::write(app.join("rinzu.toml"), manifest).unwrap();
     std::fs::write(app.join("src/main.rinzu"),checked_entry::source(r#"
 import objects;
+import rinzu.error;
 import rinzu.stdio;
 async fn main() {
     try {let unexpected=objects.nullValue();panic("missingNull");}
     catch [problem:Error,...rest] {
-        rinzu.stdio.writeLine(errorCode(problem));rinzu.stdio.writeLine(errorContext(problem));
+        rinzu.stdio.writeLine(rinzu.error.code(problem));rinzu.stdio.writeLine(rinzu.error.context(problem));
         switch errorSourceStart(problem) {case Option.Some(offset):{rinzu.stdio.writeLine(offset>=0);}case Option.None:{rinzu.stdio.writeLine(false);}}
     }
     rinzu.stdio.writeLine(objects.callbackFallback(42));
     try {let unexpectedStatus=objects.statusValue(objects.measure(5));panic("missingStatus");}
     catch [problemStatus:Error,...statusRest] {
-        rinzu.stdio.writeLine(errorCode(problemStatus));rinzu.stdio.writeLine(errorNativeStatus(problemStatus));rinzu.stdio.writeLine(errorContext(problemStatus));
+        rinzu.stdio.writeLine(rinzu.error.code(problemStatus));rinzu.stdio.writeLine(errorNativeStatus(problemStatus));rinzu.stdio.writeLine(rinzu.error.context(problemStatus));
     }
 }
 "#)).unwrap();
     let expected =
-        b"2\nobjects.absent\ntrue\n42\n100\nOption<Int>.Some(value: 5)\nobjects status\n";
+        b"Option<Int>.Some(value: 2)\nOption<String>.Some(value: \"objects.absent\")\ntrue\n42\nOption<Int>.Some(value: 100)\nOption<Int>.Some(value: 5)\nOption<String>.Some(value: \"objects status\")\n";
     for command in ["check", "run", "build", "verify-aot"] {
         let output = Command::new(frozen_cli::path())
             .arg(command)

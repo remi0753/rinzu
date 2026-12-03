@@ -35,7 +35,6 @@ fn plan(function: &IrFunction, indexed: bool) -> VirtualOptions {
                     op.kind,
                     OperationKind::ManagedCall { .. }
                         | OperationKind::IndirectCall { .. }
-                        | OperationKind::NativeCall { .. }
                         | OperationKind::SourceNativeCall { .. }
                         | OperationKind::PrepareNativeCall { .. }
                         | OperationKind::ReserveSupplant { .. }

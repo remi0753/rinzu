@@ -138,7 +138,6 @@ fn ordinary_file_interface_reuses_scalar_string_bytes_and_callback_glue() {
     let package = ResolvedSdkPackage {
         manifest: context.metadata,
         source: context.artifact.source_interface,
-        native_imports: Vec::new(),
     };
     let output = root.join("generated");
     let built = build(&package, &root, &NativeCliInputs::default(), &output).unwrap();
@@ -190,7 +189,6 @@ fn revised_metadata_uses_manifest_language_const_fields_and_semantic_revisions()
     let package = rinzu_compiler::ResolvedSdkPackage {
         manifest,
         source: Some(source),
-        native_imports: vec![],
     };
     std::fs::create_dir_all(root.join("generated")).unwrap();
     let built = build(
@@ -297,7 +295,6 @@ fn compiled_jit_opaque_reservations_keep_owner_roots_and_release_null_error_ledg
         &artifact.ir,
         "execute",
         options,
-        None,
         Some(loaded),
     )
     .unwrap();
@@ -355,7 +352,6 @@ fn compiled_jit_opaque_reservations_keep_owner_roots_and_release_null_error_ledg
                     &ir,
                     "work",
                     options,
-                    None,
                     Some(packages),
                 )
                 .unwrap()
@@ -379,7 +375,6 @@ fn compiled_jit_opaque_reservations_keep_owner_roots_and_release_null_error_ledg
         &artifact.ir,
         "unhandled",
         options,
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -415,7 +410,6 @@ fn compiled_jit_opaque_reservations_keep_owner_roots_and_release_null_error_ledg
                 cancel_after_polls: Some(limit),
                 ..options
             },
-            None,
             Some(built.load_source_packages().unwrap()),
         )
         .unwrap();
@@ -477,7 +471,6 @@ fn compiled_jit_native_ledger_uses_the_exact_plan_on_main_and_physical_workers()
         &artifact.ir,
         "execute",
         options,
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -522,7 +515,6 @@ fn compiled_jit_native_ledger_uses_the_exact_plan_on_main_and_physical_workers()
                     &ir,
                     "work",
                     options,
-                    None,
                     Some(packages),
                 )
                 .unwrap()
@@ -541,7 +533,6 @@ fn compiled_jit_native_ledger_uses_the_exact_plan_on_main_and_physical_workers()
                 cancel_after_polls: Some(limit),
                 ..options
             },
-            None,
             Some(built.load_source_packages().unwrap()),
         )
         .unwrap();
@@ -755,7 +746,6 @@ fn callback_sites_keep_resolved_private_lengths_targets_and_exact_public_fn_type
         let package = ResolvedSdkPackage {
             manifest,
             source: artifact.source_interface,
-            native_imports: Vec::new(),
         };
         let directory = root.join(format!("generated-{n}"));
         std::fs::create_dir_all(&directory).unwrap();
@@ -921,7 +911,6 @@ fn generated_facade_owns_typed_imports_for_source_archive_and_shared_inputs() {
         let package = ResolvedSdkPackage {
             manifest,
             source: artifact.source_interface,
-            native_imports: Vec::new(),
         };
         let directory = root.join("generated");
         std::fs::create_dir_all(&directory).unwrap();
@@ -978,7 +967,6 @@ fn record_callback_library_only_and_service_only_builds() {
         let package = ResolvedSdkPackage {
             manifest,
             source: artifact.source_interface,
-            native_imports: Vec::new(),
         };
         let directory = root.join("generated");
         std::fs::create_dir_all(&directory).unwrap();
@@ -1005,7 +993,6 @@ fn generic_error_constructor_metadata_survives_source_package_generation() {
         let package = ResolvedSdkPackage {
             manifest,
             source: artifact.source_interface,
-            native_imports: vec![],
         };
         let directory = root.join("generated");
         std::fs::create_dir_all(&directory).unwrap();
@@ -1056,7 +1043,6 @@ fn checkout_location_and_timestamps_do_not_change_source_interface() {
         let package = ResolvedSdkPackage {
             manifest,
             source: artifact.source_interface,
-            native_imports: Vec::new(),
         };
         let directory = root.join("generated");
         std::fs::create_dir_all(&directory).unwrap();
@@ -1108,7 +1094,6 @@ fn selected_library_content_invalidates_digest_and_rpath_resolves_facade_depende
     let package = ResolvedSdkPackage {
         manifest,
         source: artifact.source_interface,
-        native_imports: Vec::new(),
     };
     let mut descriptors = Vec::new();
     let mut final_artifact = None;

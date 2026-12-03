@@ -168,7 +168,6 @@ class SourceClient {
     this.syncTail = Promise.resolve();
     this.diskDirty = false;
     this.disposed = false;
-    this.scoped = undefined;
     this.hoverRequests = new WeakMap();
     this.scopes = new Map();
     this.scopeVersions = new Map();
@@ -261,10 +260,6 @@ class SourceClient {
     this.diskDirty ||= disk;
     if (!this.diagnostics) return;
     this.scopeVersions.clear();
-    if (!this.scoped) {
-      this.diagnostics.clear();
-      return;
-    }
     const changed = filenames.map(canonical);
     const manifests = structural
       ? changed.filter((filename) => path.basename(filename) === "rinzu.toml")
@@ -344,17 +339,13 @@ class SourceClient {
   async checkOpen(active, report) {
     if (this.disposed) return;
     const documents = this.documents();
-    if (this.scoped === undefined && !documents.includes(active))
-      active = documents[0];
     if (active && isSource(active)) {
       const index = documents.indexOf(active);
       if (index > 0) documents.unshift(...documents.splice(index, 1));
     }
     for (const document of documents) {
       if (document.isClosed) continue;
-      if (!this.scoped && document !== active) continue;
-      if (this.scoped && !this.needsCheck(canonical(document.uri.fsPath)))
-        continue;
+      if (!this.needsCheck(canonical(document.uri.fsPath))) continue;
       try {
         await this.check(document);
       } catch (error) {
@@ -529,26 +520,6 @@ class SourceClient {
   acceptDiagnostics(response, document) {
     this.assertFresh(response);
     const result = response.result;
-    if (!Array.isArray(result.diagnosticScopes)) {
-      this.scoped = false;
-      this.scopes.clear();
-      this.documentScopes.clear();
-      this.resolve.clear();
-      this.diagnostics.clear();
-      this.onScopesChanged?.();
-      for (const [file, items] of diagnosticsByFile(
-        result.diagnostics,
-        this.output,
-      )) {
-        this.diagnostics.set(vscode.Uri.file(file), [...items.values()]);
-      }
-      if (result.omittedDiagnostics)
-        this.output.appendLine(
-          `${result.omittedDiagnostics} additional diagnostics omitted`,
-        );
-      return;
-    }
-    this.scoped = true;
     const filename = canonical(document.uri.fsPath);
     if ((this.documentScopes.get(filename)?.version ?? 0) > response.id) return;
     const files = new Set();

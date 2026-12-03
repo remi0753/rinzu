@@ -203,14 +203,6 @@ impl Checker<'_> {
                     }
                 }
             }
-            if context.owner_sync && matches!(*signature.result, Type::Future(_)) {
-                self.diagnostics.push(Diagnostic::error(
-                    DiagnosticCode::InvalidAwait,
-                    range,
-                    "OwnerSync handler cannot call async references",
-                    "use a synchronous reference",
-                ));
-            }
             if signature.supplant {
                 context.facts.requires_owner = true;
                 context.facts.has_cleanup_unsafe = true;
@@ -323,13 +315,6 @@ impl Checker<'_> {
                     self.type_error(value.range, "task control requires a typed Future");
                     return None;
                 }
-            }
-            if context.owner_sync {
-                self.type_error(
-                    range,
-                    "task control requires async Main context, not OwnerSync",
-                );
-                return None;
             }
             context.facts.requires_owner = true;
             self.task_controls.insert(range, kind);
@@ -513,18 +498,7 @@ impl Checker<'_> {
                 ));
                 return None;
             }
-            let native = NativeFunction {
-                parameters: signature.parameters.iter().map(source_abi_type).collect(),
-                result: if signature.is_async {
-                    Type::Future(Box::new(source_abi_type(&signature.result)))
-                } else {
-                    source_abi_type(&signature.result)
-                },
-                call_class: NativeCallClass::NativeSafe,
-                metadata_complete: true,
-                cleanup_safe: !signature.is_async && !signature.is_supplant,
-            };
-            let result = self.check_native_call(&qualified, &native, arguments, range, context);
+            let result = self.check_source_native_call(&signature, arguments, range, context);
             if let Arguments::Positional(values) = arguments {
                 for (argument, parameter) in values.iter().zip(&signature.parameters) {
                     if matches!(parameter, crate::SourceAbiType::Callback { .. }) {
@@ -548,7 +522,6 @@ impl Checker<'_> {
                     }
                 }
             }
-            self.native_calls.remove(&range);
             if signature.is_supplant {
                 context.facts.requires_owner = true;
                 self.supplant_calls.insert(
@@ -564,17 +537,13 @@ impl Checker<'_> {
             } else {
                 self.source_native_calls.insert(range, signature);
             }
-            // Ordinary source native calls execute on the caller thread. They do not
-            // inherit the legacy SDK blanket Worker prohibition.
+            // Synchronous source native calls execute on the caller thread.
             context.facts.has_native = context.facts.native_requirements.iter().any(|name| {
                 self.source_signatures
                     .get(name)
                     .is_none_or(|signature| signature.is_async || signature.is_supplant)
             });
             return result;
-        }
-        if let Some(native) = self.options.native_functions.get(&qualified).cloned() {
-            return self.check_native_call(&qualified, &native, arguments, range, context);
         }
         if self.functions.contains_key(&qualified) {
             let needs_normalization = target.len() > 1;
@@ -683,11 +652,7 @@ impl Checker<'_> {
             } else {
                 A::String
             }
-        } else if let Type::Native {
-            name,
-            call_only: false,
-        } = actual
-        {
+        } else if let Type::Native { name } = actual {
             A::Opaque(name)
         } else {
             self.type_error(
@@ -696,12 +661,6 @@ impl Checker<'_> {
             );
             return None;
         };
-        if context.owner_sync {
-            self.type_error(
-                range,
-                "async library functions cannot be called from OwnerSync",
-            );
-        }
         if context.in_finally && !context.in_task_cleanup {
             self.invalid_finally(range, "this async library call is not CleanupSafe");
         }
@@ -735,31 +694,15 @@ impl Checker<'_> {
         Some(ty)
     }
 
-    fn check_native_call(
+    fn check_source_native_call(
         &mut self,
-        name: &str,
-        native: &NativeFunction,
+        signature: &crate::SourceNativeSignature,
         arguments: &Arguments,
         range: SourceRange,
         context: &mut FunctionContext<'_>,
     ) -> Option<Type> {
-        if !native.metadata_complete {
-            self.diagnostics.push(Diagnostic::error(
-                DiagnosticCode::UnsupportedSafeFfi,
-                range,
-                format!("safe binding `{name}` has incomplete metadata"),
-                "complete call class, thread, blocking, callback, lifetime, and exception metadata",
-            ));
-            return None;
-        }
-        if native.call_class == NativeCallClass::OwnerThreadSync && !context.owner_sync {
-            self.diagnostics.push(Diagnostic::error(
-                DiagnosticCode::UnsupportedSafeFfi,
-                range,
-                format!("native call `{name}` requires an OwnerSync context"),
-                "invoke it from the generated owner-thread callback context",
-            ));
-        }
+        let name = &signature.name;
+        let cleanup_safe = !signature.is_async && !signature.is_supplant;
         let Arguments::Positional(arguments) = arguments else {
             self.diagnostics.push(Diagnostic::error(
                 DiagnosticCode::TypeMismatch,
@@ -769,34 +712,33 @@ impl Checker<'_> {
             ));
             return None;
         };
-        if native.parameters.len() != arguments.len() {
+        if signature.parameters.len() != arguments.len() {
             self.diagnostics.push(Diagnostic::error(
                 DiagnosticCode::TypeMismatch,
                 range,
                 format!(
                     "native function `{name}` expects {} arguments but received {}",
-                    native.parameters.len(),
+                    signature.parameters.len(),
                     arguments.len()
                 ),
                 "pass exactly one argument for each generated parameter",
             ));
         }
-        for (argument, parameter) in arguments.iter().zip(&native.parameters) {
-            if let Type::StaticHandler(signature) = parameter {
-                self.check_static_handler_reference(argument, signature);
-            } else {
-                self.expect_native_callback_argument(argument, parameter, context);
-            }
+        for (argument, parameter) in arguments.iter().zip(&signature.parameters) {
+            self.expect_native_callback_argument(argument, &source_abi_type(parameter), context);
         }
-        if context.in_finally && !context.in_task_cleanup && !native.cleanup_safe {
+        if context.in_finally && !context.in_task_cleanup && !cleanup_safe {
             self.invalid_finally(range, "this native call is not CleanupSafe");
         }
-        context.facts.has_native = true;
-        context.facts.has_cleanup_unsafe |= !native.cleanup_safe;
+        context.facts.has_cleanup_unsafe |= !cleanup_safe;
         context.facts.may_fail = true;
-        context.facts.native_requirements.insert(name.to_owned());
-        self.native_calls.insert(range, native.call_class);
-        Some(native.result.clone())
+        context.facts.native_requirements.insert(name.clone());
+        let result = source_abi_type(&signature.result);
+        Some(if signature.is_async {
+            Type::Future(Box::new(result))
+        } else {
+            result
+        })
     }
 
     fn expect_native_callback_argument(
@@ -853,68 +795,6 @@ impl Checker<'_> {
         } else {
             self.expect_expression(argument, parameter, context);
         }
-    }
-
-    fn check_static_handler_reference(
-        &mut self,
-        expression: &Expression,
-        expected: &StaticHandlerType,
-    ) {
-        let ExpressionKind::Name(path) = &expression.kind else {
-            self.diagnostics.push(Diagnostic::error(
-                DiagnosticCode::InvalidHandlerReference,
-                expression.range,
-                "generated callback parameter requires a top-level function name",
-                "pass a capture-free top-level function directly at this call site",
-            ));
-            return;
-        };
-        if path.len() != 1 {
-            self.diagnostics.push(Diagnostic::error(
-                DiagnosticCode::InvalidHandlerReference,
-                expression.range,
-                "callback handler must resolve to one imported or local top-level function",
-                "pass the function name directly without storing it in another value",
-            ));
-            return;
-        }
-        let name = &path[0];
-        if matches!(self.declarations.get(name), Some(Declaration::Function(function)) if function.fallback.is_some())
-        {
-            self.diagnostics.push(Diagnostic::error(
-                DiagnosticCode::UnsupportedSafeFfi,
-                expression.range,
-                "callback fallback requires the source v2 callback ABI",
-                "use a source native callback declaration",
-            ));
-            return;
-        }
-        let Some(actual) = self.functions.get(name) else {
-            self.diagnostics.push(Diagnostic::error(
-                DiagnosticCode::InvalidHandlerReference,
-                expression.range,
-                format!("`{name}` is not a top-level function"),
-                "declare a capture-free top-level function with the required signature",
-            ));
-            return;
-        };
-        let signature_matches = actual.parameters == expected.parameters
-            && actual.result == *expected.result
-            && actual.is_async == expected.is_async;
-        let owner_matches = !expected.owner_sync || self.options.owner_sync_handlers.contains(name);
-        if !signature_matches || !owner_matches {
-            self.diagnostics.push(Diagnostic::error(
-                DiagnosticCode::InvalidHandlerReference,
-                expression.range,
-                format!("handler `{name}` does not match the generated callback contract"),
-                "match the generated parameter/result/async signature and callback class",
-            ));
-            return;
-        }
-        self.expression_types.insert(
-            expression.range,
-            Type::StaticHandler(Box::new(expected.clone())),
-        );
     }
 
     pub(super) fn check_function_call(
@@ -1010,26 +890,6 @@ impl Checker<'_> {
             }
             Some(signature.result)
         } else {
-            if context.owner_sync && signature.is_async {
-                self.diagnostics.push(Diagnostic::error(
-                    DiagnosticCode::InvalidAwait,
-                    range,
-                    format!("OwnerSync handler cannot call async function `{name}`"),
-                    "call only synchronous functions from OwnerSync",
-                ));
-            }
-            if signature
-                .parameters
-                .iter()
-                .any(|ty| self.contains_call_only_type(ty, &mut HashSet::new()))
-            {
-                self.diagnostics.push(Diagnostic::error(
-                    DiagnosticCode::CallOnlyEscape,
-                    range,
-                    "CallOnly value cannot be passed to a managed function",
-                    "pass it only to an approved synchronous native call",
-                ));
-            }
             context.facts.calls.insert(name.clone());
             if context.in_finally && !context.in_task_cleanup {
                 context.facts.cleanup_calls.insert(name.clone(), range);

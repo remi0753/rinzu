@@ -7,7 +7,7 @@ use super::{
     CheckedSdk, Loader, ParsedModule, ResolvedSdkPackage, SdkPackageObserver, check_loaded,
     load_manifest_snapshot, merge_packages, normalize_package_manifest, package_diagnostic,
 };
-use crate::compatibility::{LANGUAGE, RELEASE, version_parts};
+use crate::compatibility::RELEASE;
 use crate::official_sdk::{self, OfficialSdk};
 use crate::standard_library::{self, sha256};
 use crate::{
@@ -234,8 +234,6 @@ impl<'a> CheckGraph<'a> {
         }
         let mut packages = Vec::new();
         for (name, (range, extra)) in selected {
-            let minimum = extra.map_or(LANGUAGE, |sdk| &sdk.language);
-            self.check_language(owner, &name, minimum, range)?;
             if published && extra.is_some_and(|sdk| !sdk.archive_compatible) {
                 return Err(archive_error(range, &name));
             }
@@ -277,31 +275,6 @@ impl<'a> CheckGraph<'a> {
             )?;
         }
         Ok(packages)
-    }
-
-    fn check_language(
-        &self,
-        owner: PackageId,
-        sdk: &str,
-        minimum: &str,
-        range: SourceRange,
-    ) -> Result<(), Vec<Diagnostic>> {
-        let required = version_parts::<2>(minimum);
-        for id in [owner, ResolvedGraph::ROOT] {
-            let requested = &self.manifest(id).language;
-            if version_parts::<2>(requested) < required {
-                return Err(vec![Diagnostic::error(
-                    DiagnosticCode::InvalidModulePath,
-                    range,
-                    format!(
-                        "toolchain package `{sdk}` requires language {minimum} (requested {requested}; {})",
-                        self.graph.dependency_path(id),
-                    ),
-                    "set the package's language to a supported level that meets the SDK requirement",
-                )]);
-            }
-        }
-        Ok(())
     }
 
     fn resolve(

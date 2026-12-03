@@ -22,16 +22,11 @@ fn stage(root: &Path) {
         std::fs::create_dir_all(root.join(dir)).unwrap();
     }
     std::fs::write(root.join("app/rinzu.toml"),"[package]\nname=\"handoff_app\"\nlanguage=\"0.5\"\n[dependencies]\nhandoff={path=\"../handoff\"}\n").unwrap();
-    std::fs::write(root.join("handoff/rinzu.toml"),"[package]\nname=\"handoff\"\nlanguage=\"0.5\"\nkind=\"sdk\"\nentry=\"src/api.rinzu\"\n[native]\nsources=[\"api.c\"]\nheaders=[\"observer.h\",\"api.h\",\"completion.h\"]\n").unwrap();
+    std::fs::write(root.join("handoff/rinzu.toml"),"[package]\nname=\"handoff\"\nlanguage=\"0.5\"\nkind=\"sdk\"\nentry=\"src/api.rinzu\"\n[native]\nsources=[\"api.c\"]\nheaders=[\"observer.h\",\"api.h\"]\n").unwrap();
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/handoff_sdk");
     for file in ["api.c", "api.h", "observer.h"] {
         std::fs::copy(from.join(file), root.join("handoff").join(file)).unwrap();
     }
-    std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include/rinzu/native_completion.h"),
-        root.join("handoff/completion.h"),
-    )
-    .unwrap();
     std::fs::copy(from.join("api.rinzu"), root.join("handoff/src/api.rinzu")).unwrap();
     std::fs::copy(from.join("main.rinzu"), root.join("app/src/main.rinzu")).unwrap();
 }

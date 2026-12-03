@@ -435,8 +435,9 @@ fn source_async_services_are_driven_by_source_declarations() {
     let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/programs/async-services");
     let output = Command::new(frozen_cli::path())
-        .arg("verify-async")
+        .arg("run")
         .arg(package)
+        .arg("--trace")
         .output()
         .unwrap();
     assert!(
@@ -445,8 +446,8 @@ fn source_async_services_are_driven_by_source_declarations() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8(output.stderr).unwrap();
-    assert!(stdout.contains("last-awaited=40"));
-    assert!(stdout.contains("resources=baseline"));
+    assert!(stdout.contains("file-read-size"), "{stdout}");
+    assert!(stdout.contains("exit status: 0"), "{stdout}");
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -668,21 +669,6 @@ async fn main() {
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
-fn empty_standalone_runs_on_v1_target() {
-    let output = Command::new(frozen_cli::path())
-        .arg("run-empty")
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    assert!(
-        String::from_utf8(output.stdout)
-            .unwrap()
-            .contains("empty standalone completed")
-    );
-}
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-#[test]
 fn run_executes_package_and_prints_normalized_trace() {
     let package =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../compiler/tests/fixtures/package");
@@ -760,43 +746,6 @@ fn dev_once_uses_the_incremental_watch_path_and_runs_the_package() {
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("ran package_fixture with baseline JIT")
     );
-}
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-#[test]
-#[ignore = "historical v0.1 release sample"]
-fn release_sample_saves_a_reproducible_aot_artifact_and_runtime_evidence() {
-    let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/programs/async-spawn");
-    let directory = std::env::temp_dir().join(format!("rinzu-release-test-{}", std::process::id()));
-    let output = Command::new(frozen_cli::path())
-        .arg("release")
-        .arg(&package)
-        .arg("--output")
-        .arg(&directory)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let executable = directory.join("v0_1_async_spawn");
-    let execution = Command::new(&executable).output().unwrap();
-    assert!(execution.status.success());
-    assert!(
-        std::str::from_utf8(&execution.stderr)
-            .unwrap()
-            .to_owned()
-            .contains("RINZU_TRACE=")
-    );
-    let manifest = std::fs::read_to_string(directory.join("release-manifest.json")).unwrap();
-    assert!(manifest.contains("\"reproducible\": true"));
-    assert!(manifest.contains("\"installerIncluded\": false"));
-    let evidence = std::fs::read_to_string(directory.join("runtime-evidence.json")).unwrap();
-    assert!(evidence.contains("\"asyncFileBytes\": 20"));
-    assert!(evidence.contains("\"cpuSpawnScore\": 40"));
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
@@ -940,12 +889,12 @@ fn exact_public_constants_and_private_bytes_sizes_recheck_cached_consumers() {
     )
     .unwrap();
     std::fs::write(root.join("app/src/main.rinzu"),r#"
-import api; import rinzu.core;
+import api; import rinzu.bytes;
 fn copy(value: Bytes(api.width)) -> Bytes(api.width) { return api.echo(value); }
 fn number() -> CSize { return api.maximum; }
 async fn main() {
     let waiting=spawn copy(b"A\xff"); let high=await spawn number(); let received=await waiting;
-    try { if rinzu.core.byteLength(received) != CSize(api.width) || high != 18446744073709551615 { panic("bad_constant"); } } catch errors { panic("failed"); }
+    try { if rinzu.bytes.byteLength(received) != CSize(api.width) || high != 18446744073709551615 { panic("bad_constant"); } } catch errors { panic("failed"); }
 }
 "#).unwrap();
     let sdk = |public: usize, private: usize, scalar: &str, maximum: &str| {

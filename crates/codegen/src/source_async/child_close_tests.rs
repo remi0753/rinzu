@@ -255,12 +255,10 @@ async fn main() { let first = spawn echo(7); let second = spawn echo(8); }
     let admission = SpawnAdmissionController::new();
     let mut task = SourceTask {
         module: Arc::clone(&module),
-        native_async: BTreeMap::new(),
         frame: Frame::new(&module, entry, &module.functions[entry], Vec::new())
             .with_owner(&owner_values),
         shared: Arc::clone(&shared),
         owner_thread: std::thread::current().id(),
-        native_packages: None,
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         source_native: Rc::new(NativeEngine::new(source_bindings).unwrap()),
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -279,8 +277,6 @@ async fn main() { let first = spawn echo(7); let second = spawn echo(8); }
         completion: None,
         closing: None,
         closing_child: None,
-        closing_group: None,
-        task_groups: Vec::new(),
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         readiness: None,
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -407,7 +403,7 @@ fn pending_file_callees_resume_with_values_and_immutable_io_failures() {
         FileId(69),
         "pending-file.rinzu",
         r#"
-async fn read(path: String) -> Int { return await sdk.io.readSize(path); }
+async fn read(path: String) -> Int { return await readResourceSize(path); }
 async fn main() {
     try all {
     let future = read("data.txt");
@@ -420,18 +416,7 @@ async fn main() {
 }
 "#,
     );
-    let mut compiler = rinzu_compiler::CompilerOptions::default();
-    compiler.native_functions.insert(
-        "sdk.io.readSize".into(),
-        rinzu_compiler::NativeFunction {
-            parameters: vec![rinzu_compiler::Type::String],
-            result: rinzu_compiler::Type::Future(Box::new(rinzu_compiler::Type::Int)),
-            call_class: rinzu_compiler::NativeCallClass::NativeSafe,
-            metadata_complete: true,
-            cleanup_safe: false,
-        },
-    );
-    let artifact = crate::test_library::compile_library_with_options(&source, &compiler).unwrap();
+    let artifact = crate::test_library::compile_library(&source).unwrap();
     let root = std::env::temp_dir().join(format!(
         "rinzu-pending-file-{}-{:?}",
         std::process::id(),
@@ -444,10 +429,6 @@ async fn main() {
         "main",
         SourceAsyncOptions {
             package_root: root.clone(),
-            native_async: BTreeMap::from([(
-                "sdk.io.readSize".into(),
-                NativeAsyncOperation::FileReadSize { path_argument: 0 },
-            )]),
             ..SourceAsyncOptions::default()
         },
     )

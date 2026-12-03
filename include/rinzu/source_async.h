@@ -493,11 +493,9 @@ static inline rinzu_async_future_t *rinzu_async_new(rinzu_async_runtime_t *runti
   future->scope = runtime->scope;
   if (future->scope) {
     future->parent_task = future->scope->task_identity;
-    uint64_t *counter = future->scope->admission_counter ? future->scope->admission_counter
-                                                         : &future->scope->admissions;
-    if (*counter == UINT64_MAX)
+    if (future->scope->admissions == UINT64_MAX)
       rinzu_failure_fatal();
-    future->ordinal = (*counter)++;
+    future->ordinal = future->scope->admissions++;
   }
   if (future->scope && rinzu_child_admit_with_lease(future->scope, future->identity,
                                                     runtime->callback_admission != 0))

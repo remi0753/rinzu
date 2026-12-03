@@ -29,18 +29,13 @@ fn closed_wrapper(f: &IrFunction) -> bool {
                                 | O::StartSupplant { .. }
                                 | O::SettleSupplant { .. }
                                 | O::IndirectCall { .. }
-                                | O::NativeCall { .. }
                                 | O::AsyncStart
                                 | O::Await { .. }
                                 | O::Spawn { .. }
-                                | O::EnterTaskScope { .. }
-                                | O::JoinTaskScope { .. }
-                                | O::TaskScopeOutcome { .. }
                                 | O::EnterErrorGroup { .. }
                                 | O::FinishErrorGroup { .. }
                                 | O::ErrorGroupOutcome { .. }
                                 | O::RecordTaskError { .. }
-                                | O::TakeTaskErrors { .. }
                                 | O::TaskControl { .. }
                         )
                 })

@@ -441,9 +441,7 @@ static void rinzu_aot_async_resume(RinzuContext *caller, RinzuAsyncTask *task) {
     rinzu_async_waiter_receive(&task->readiness);
   rinzu_owner_note_turn(rinzu_context_transitions(&task->context));
   rinzu_child_scope_t *scope = state->runtime.scope;
-  RinzuTaskScope *group = task->context.task_scopes;
-  state->runtime.scope =
-      group ? (group->cleaning ? &group->cleanup : &group->body) : &task->children;
+  state->runtime.scope = &task->children;
   rinzu_continuation_t *continuation =
       caller->task ? &caller->task->continuation : &state->root_continuation;
   rinzu_activity_t *activity = rinzu_owner_activity_prepare(
@@ -683,10 +681,10 @@ int64_t rinzu_baseline_async_service(void *raw, int64_t service, int64_t argumen
     state->started_native_completions++;
     return (int64_t)rinzu_async_handle(future);
   }
-  if (service == 1 && rinzu_app_v5.file_read)
-    return rinzu_app_v5.file_read(raw, argument);
-  if (service == 2 && rinzu_app_v5.timer)
-    return rinzu_app_v5.timer(raw, argument);
+  if (service == 1 && rinzu_app_v6.file_read)
+    return rinzu_app_v6.file_read(raw, argument);
+  if (service == 2 && rinzu_app_v6.timer)
+    return rinzu_app_v6.timer(raw, argument);
   (void)raw;
   (void)argument;
   (void)service;
@@ -1156,7 +1154,7 @@ static void rinzu_aot_async_close_scope(RinzuContext *context, rinzu_child_scope
         rinzu_failure_fatal();
       rinzu_failure_fail(&context->pending, cause, source);
     }
-    if (scope->outcome.primary && rinzu_child_cancels_on_failure(scope, &scope->outcome)) {
+    if (scope->outcome.primary) {
       for (rinzu_child_t *child = scope->children; child; child = child->next) {
         if (child->completed)
           continue;
@@ -1213,141 +1211,6 @@ void rinzu_baseline_check_local(void *raw, int64_t bound) {
   RinzuContext *context = raw;
   if (!bound)
     rinzu_failure_fail(&context->pending, 14, context->source);
-}
-void rinzu_baseline_record_task_error(void *raw, int64_t identity) {
-  RinzuContext *context = raw;
-  RinzuTaskScope *group = context->task_scopes;
-  if (!group || group->identity != (uint64_t)identity || group->cleaning ||
-      group->depth != context->roots.depth || !group->body.collect_all)
-    rinzu_failure_fatal();
-  if (rinzu_child_record_error(&group->body,
-                               context->failure_origin ? context->failure_origin - 1 : 0,
-                               !!context->failure_origin, &context->pending.current))
-    rinzu_failure_fatal();
-  rinzu_failure_release(context->pending.current);
-  context->pending.current = (rinzu_failure_t){0};
-  context->failure_origin = 0;
-}
-int64_t rinzu_baseline_take_task_errors(void *raw, int64_t identity, int64_t type) {
-  RinzuContext *context = raw;
-  RinzuTaskScope *group = context->task_scopes;
-  if (!group || group->identity != (uint64_t)identity || !group->cleaning ||
-      group->depth != context->roots.depth || !group->body.finished || type < 0)
-    rinzu_failure_fatal();
-  rinzu_cleanup_frame_t *frame = context->pending.suspended;
-  while (frame && (!frame->scoped || frame->activation != group->depth ||
-                   frame->region != group->cleanup_region))
-    frame = frame->previous;
-  if (!frame)
-    rinzu_failure_fatal();
-  rinzu_failure_state_t check = {.current = frame->incoming};
-  int fatal = check.current.primary && !rinzu_failure_recoverable(&check);
-  size_t count = 0;
-  if (!fatal)
-    for (rinzu_child_error_t *error = group->body.errors; error; error = error->next) {
-      if (count == SIZE_MAX)
-        rinzu_failure_fatal();
-      ++count;
-      for (rinzu_diagnostic_node_t *node = error->failure.head; node; node = node->next) {
-        if (count == SIZE_MAX)
-          rinzu_failure_fatal();
-        ++count;
-      }
-    }
-  if (count > SIZE_MAX / sizeof(rinzu_managed_slot_t))
-    rinzu_failure_fatal();
-  rinzu_managed_slot_t *slots = rinzu_failure_allocate(count * sizeof(*slots));
-  size_t index = 0;
-  rinzu_managed_data_t *data = rinzu_context_data(context);
-  if (!fatal) {
-    for (rinzu_child_error_t *error = group->body.errors; error; error = error->next) {
-      if (context->pending.observed_count == INT64_MAX)
-        rinzu_failure_fatal();
-      rinzu_observed_error_t *observed = rinzu_failure_allocate(sizeof(*observed));
-      observed->identity = ++context->pending.observed_count;
-      observed->failure = rinzu_failure_copy(&error->failure);
-      observed->next = context->pending.observed;
-      context->pending.observed = observed;
-      rinzu_aot_async_observe(context, &error->failure);
-      size_t before = data->objects;
-      slots[index++] = (rinzu_managed_slot_t){
-          rinzu_managed_failure_handle(data, error->failure.primary, error->failure.primary_source,
-                                       error->failure.primary_error),
-          1};
-      for (rinzu_diagnostic_node_t *node = error->failure.head; node; node = node->next)
-        slots[index++] = (rinzu_managed_slot_t){
-            rinzu_managed_failure_handle(data, node->cause, node->source, node->error), 1};
-      rinzu_failure_forget_managed(&observed->failure);
-      context->allocations += data->objects - before;
-    }
-    rinzu_failure_release(frame->incoming);
-    frame->incoming = (rinzu_failure_t){0};
-  }
-  uint64_t result = 0;
-  if (rinzu_managed_composite(data, (size_t)type, -1, slots, count, &result))
-    rinzu_failure_fatal();
-  free(slots);
-  context->allocations += 1;
-  return (int64_t)result;
-}
-void rinzu_baseline_task_scope(void *raw, int64_t identity, int64_t phase) {
-  RinzuContext *context = raw;
-  RinzuAsyncState *state = rinzu_aot_async_state(context);
-  if (phase == 0 || phase == 3) {
-    RinzuTaskScope *group = rinzu_failure_allocate(sizeof(*group));
-    group->identity = (uint64_t)identity;
-    group->depth = context->roots.depth;
-    group->parent = state->runtime.scope;
-    group->allow_cancel = !context->pending.depth && !context->cancel_masked;
-    group->previous = context->task_scopes;
-    rinzu_child_init(&group->body);
-    rinzu_child_init(&group->cleanup);
-    rinzu_child_scope_t *owner = context->task ? &context->task->children : &state->children;
-    group->body.task_identity = group->cleanup.task_identity = owner->task_identity;
-    group->body.admission_counter = group->cleanup.admission_counter = &owner->admissions;
-    group->body.collect_all = group->cleanup.collect_all = phase == 3;
-    context->task_scopes = group;
-    state->runtime.scope = &group->body;
-    return;
-  }
-  RinzuTaskScope *group = context->task_scopes;
-  if (!group || group->identity != (uint64_t)identity || group->depth != context->roots.depth ||
-      group->cleaning != (phase == 2) || (phase != 1 && phase != 2) ||
-      !context->pending.suspended || context->pending.current.primary)
-    rinzu_failure_fatal();
-  rinzu_cleanup_frame_t *frame = context->pending.suspended;
-  context->pending.current = frame->incoming;
-  frame->incoming = (rinzu_failure_t){0};
-  rinzu_child_scope_t *children = phase == 1 ? &group->body : &group->cleanup;
-  rinzu_aot_async_close_scope(context, children, phase == 1 && group->allow_cancel);
-  frame->incoming = context->pending.current;
-  context->pending.current = (rinzu_failure_t){0};
-  if (phase == 2) {
-    rinzu_cleanup_frame_t *outer = frame->previous;
-    while (outer && (!outer->scoped || outer->activation != group->depth ||
-                     outer->region != group->cleanup_region))
-      outer = outer->previous;
-    if (outer) {
-      rinzu_failure_state_t combined = {0};
-      combined.current = outer->incoming;
-      rinzu_failure_begin(&combined);
-      combined.current = frame->incoming;
-      frame->incoming = (rinzu_failure_t){0};
-      rinzu_failure_end(&combined);
-      outer->incoming = combined.current;
-    }
-  }
-  if (phase == 1) {
-    group->cleanup_region = frame->region;
-    group->cleaning = 1;
-    state->runtime.scope = &group->cleanup;
-    return;
-  }
-  state->runtime.scope = group->parent;
-  context->task_scopes = group->previous;
-  rinzu_child_dispose(&group->body);
-  rinzu_child_dispose(&group->cleanup);
-  free(group);
 }
 RINZU_PROGRAM_API void rinzu_aot_async_close(RinzuContext *context) {
   RinzuAsyncState *state = rinzu_aot_async_state(context);

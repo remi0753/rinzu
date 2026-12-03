@@ -11,9 +11,9 @@ use crate::package_tests::TestInput;
 use crate::sema::validate_public_signatures;
 use crate::{
     ArchiveReceipt, CompilerOptions, DependencySource, Diagnostic, DiagnosticCode, FileId,
-    FrontendArtifact, FrontendProgress, Manifest, ModulesLock, NativeImport, NativeManifest,
-    PackageId, PackageKind, PackageLocation, PackageProvider, PackageSource, PackageTestCase,
-    ResolvedGraph, ResolvedPackage, SourceCache, SourceRange, SourceSnapshot, Type, find_manifest,
+    FrontendArtifact, FrontendProgress, Manifest, ModulesLock, NativeManifest, PackageId,
+    PackageKind, PackageLocation, PackageProvider, PackageSource, PackageTestCase, ResolvedGraph,
+    ResolvedPackage, SourceCache, SourceRange, SourceSnapshot, Type, find_manifest,
     resolve_package_graph, verify_module,
 };
 
@@ -56,11 +56,7 @@ impl CheckedPackage {
         frontend_key: Option<String>,
     ) -> Self {
         Self::Sdk(Box::new(CheckedSdk {
-            package: ResolvedSdkPackage {
-                manifest,
-                native_imports: Vec::new(),
-                source,
-            },
+            package: ResolvedSdkPackage { manifest, source },
             dependencies,
             frontend_key,
         }))
@@ -77,7 +73,6 @@ pub trait SdkFrontendCache: Send {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedSdkPackage {
     pub manifest: Manifest,
-    pub native_imports: Vec<NativeImport>,
     pub source: Option<Arc<SourceSdkInterface>>,
 }
 
@@ -395,7 +390,7 @@ fn check_request<'a>(
             .with_path(&manifest_path),
         ]);
     }
-    let graph = resolve_locked_graph(manifest, sources, false, target)?;
+    let graph = resolve_locked_graph(manifest, sources, target)?;
     crate::compatibility::validate_graph(&graph)?;
     let (manifest, mut artifact, cases) =
         CheckGraph::new(graph, target).check(sources, tests, for_publication, observe)?;
@@ -909,25 +904,6 @@ fn check_loaded(
         None
     };
     append_sdk_declarations(&mut syntax, &mut package_options, &sdk_packages);
-    if package_options.native_functions.values().any(|function| {
-        function.parameters.iter().any(
-            |parameter| matches!(parameter, Type::StaticHandler(handler) if handler.owner_sync),
-        )
-    }) {
-        package_options
-            .owner_sync_handlers
-            .extend(
-                syntax
-                    .declarations
-                    .iter()
-                    .filter_map(|declaration| match declaration {
-                        Declaration::Function(function) if function.name != "main" => {
-                            Some(function.name.clone())
-                        }
-                        _ => None,
-                    }),
-            );
-    }
     let options = CompilerOptions {
         editor_file: sources.editor_file(),
         ..package_options
@@ -1018,7 +994,6 @@ fn check_loaded(
     if let Some(source) = original_sdk {
         sdk_packages.push(ResolvedSdkPackage {
             manifest: manifest.clone(),
-            native_imports: Vec::new(),
             source: Some(source),
         });
     }
@@ -1341,8 +1316,7 @@ fn reachable_function_names(module: &crate::IrModule, mut pending: Vec<String>) 
             match &operation.kind {
                 OperationKind::ManagedCall { target, .. }
                 | OperationKind::Spawn { target, .. }
-                | OperationKind::FunctionReference { target }
-                | OperationKind::StaticHandlerReference { target } => pending.push(target.clone()),
+                | OperationKind::FunctionReference { target } => pending.push(target.clone()),
                 OperationKind::IndirectCall { targets, .. } => {
                     pending.extend(targets.iter().cloned())
                 }
@@ -1427,7 +1401,6 @@ struct SnapshotPackages<'s, 'cache> {
     project: PathBuf,
     lock: Option<ModulesLock>,
     archive_roots: HashMap<String, PathBuf>,
-    refresh: bool,
     target: Target,
 }
 
@@ -1435,61 +1408,27 @@ pub fn resolve_installed_graph(
     manifest: Manifest,
     sources: &mut SourceSnapshot<'_>,
 ) -> Result<ResolvedGraph, Vec<Diagnostic>> {
-    resolve_locked_graph(
-        manifest,
-        sources,
-        false,
-        crate::standard_library::host_target(),
-    )
-}
-
-/// Recompute declaration fingerprints with the same sources and dependency edges.
-pub fn refresh_modules_lock(
-    manifest: Manifest,
-    sources: &mut SourceSnapshot<'_>,
-) -> Result<ModulesLock, Vec<Diagnostic>> {
-    let graph = resolve_locked_graph(
-        manifest,
-        sources,
-        true,
-        crate::standard_library::host_target(),
-    )?;
-    crate::compatibility::validate_graph(&graph)?;
-    Ok(ModulesLock::from_graph(
-        &graph,
-        &graph.package(ResolvedGraph::ROOT).manifest,
-    ))
+    resolve_locked_graph(manifest, sources, crate::standard_library::host_target())
 }
 
 fn resolve_locked_graph(
     manifest: Manifest,
     sources: &mut SourceSnapshot<'_>,
-    refresh: bool,
     target: Target,
 ) -> Result<ResolvedGraph, Vec<Diagnostic>> {
     let project = manifest.root.clone();
     let lock_path = project.join(MODULES_LOCK);
-    let lock = if refresh {
-        Some(read_modules_lock(&lock_path, sources)?)
-    } else {
-        None
-    };
     let mut provider = SnapshotPackages {
         sources,
         project,
-        lock,
+        lock: None,
         archive_roots: HashMap::new(),
-        refresh,
         target,
     };
     let graph = resolve_package_graph(manifest, &mut provider)?;
     if let Some(lock) = provider.lock {
         let actual = ModulesLock::from_graph(&graph, &graph.package(ResolvedGraph::ROOT).manifest);
-        if !(if refresh {
-            lock.same_resolution(&actual)
-        } else {
-            lock == actual
-        }) {
+        if lock != actual {
             return Err(provider_error(
                 "modules lock does not match the resolved dependency graph",
                 &lock_path,
@@ -1535,9 +1474,7 @@ impl PackageProvider for SnapshotPackages<'_, '_> {
         {
             self.lock = Some(read_modules_lock(&lock_path, self.sources)?);
         }
-        if let Some(lock) = &self.lock
-            && !self.refresh
-        {
+        if let Some(lock) = &self.lock {
             lock.verify_manifest(id, &owner.manifest)
                 .map_err(|error| provider_error(error, &lock_path))?;
         }

@@ -5,14 +5,13 @@ use rinzu_runtime::data::{DataError, ManagedData, ManagedHandle};
 use rinzu_runtime::failure::{
     Diagnostic, ErrorKind as E, Failure, FailureCause as C, SourcePosition,
 };
-use rinzu_runtime::heap::{CollectionKind, DomainHeap, FinalizerPolicy, HeapValue};
+use rinzu_runtime::heap::{CollectionKind, DomainHeap, HeapValue};
 
 #[test]
 fn strings_preserve_utf8_nul_and_padding_across_moving_collections() {
     let mut heap = DomainHeap::new(123);
     let mut data = ManagedData::new(123);
-    heap.allocate(0, &[HeapValue::Integer(99)], FinalizerPolicy::None)
-        .unwrap();
+    heap.allocate(0, &[HeapValue::Integer(99)]).unwrap();
     let inputs = ["", "a", "12345678", "123456789", "日本語🙂\0tail"];
     let handles: Vec<_> = inputs
         .iter()

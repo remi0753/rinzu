@@ -495,8 +495,7 @@ pub(super) fn emit<M: Module>(
         module,
         strings: HashMap::new(),
     };
-    let uses_file_read = native.is_some_and(|native| !native.file_read_keys.is_empty())
-        || uses_async_service(ir, rinzu_compiler::RuntimeFunction::ReadResourceSize);
+    let uses_file_read = uses_async_service(ir, rinzu_compiler::RuntimeFunction::ReadResourceSize);
     let uses_timer = uses_async_service(ir, rinzu_compiler::RuntimeFunction::Sleep);
     let supplant =
         if native.is_some_and(|native| native.calls.iter().any(|call| call.supplant.is_some())) {

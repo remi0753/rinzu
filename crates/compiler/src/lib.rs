@@ -1,7 +1,7 @@
 //! Rinzu 0.5 frontend.
 
-/// Grammar and meaning used by parse/check, independently of a legacy manifest version.
-pub const LANGUAGE_SEMANTICS_REVISION: &str = "rinzu-language-0.5-r85";
+/// Grammar and semantics used by the current frontend.
+pub const LANGUAGE_SEMANTICS_REVISION: &str = "rinzu-language-0.5-r86";
 
 pub mod ast;
 mod ast_walk;
@@ -60,7 +60,6 @@ pub mod official_sdk;
 mod package;
 #[cfg(feature = "host")]
 mod package_graph;
-mod package_metadata;
 #[cfg(feature = "host")]
 mod package_templates;
 #[cfg(feature = "host")]
@@ -128,16 +127,13 @@ pub use native_interface::{
 pub use package::{
     ResolvedSdkPackage, ResolvedSourceImport, ResolvedSourceModule, SdkFrontendCache,
     SourceNativeInterface, SourceSdkInterface, load_manifest_with_sources, load_resolved_manifest,
-    refresh_modules_lock, resolve_installed_graph,
+    resolve_installed_graph,
 };
 #[cfg(feature = "host")]
 pub use package_graph::{
     PackageId, PackageLocation, PackageProvider, PackageSource, ResolvedGraph, ResolvedPackage,
     resolve_package_graph,
 };
-pub use package_metadata::fnv1a64;
-#[cfg(feature = "host")]
-pub use package_metadata::{NativeImport, canonical_import_key};
 #[cfg(feature = "host")]
 pub use package_templates::SourceTemplateSchema;
 #[cfg(feature = "host")]
@@ -147,9 +143,8 @@ pub use package_tests::{
 };
 pub use scalar::AbiScalar;
 pub use sema::{
-    CheckedFunction, CheckedModule, CompilerOptions, ExternalType, FunctionFacts,
-    FunctionReferenceType, NativeCallClass, NativeFunction, SourceTypeSchema, StaticHandlerType,
-    SupplantCall, Type, check_module, check_module_with_options,
+    CheckedFunction, CheckedModule, CompilerOptions, FunctionFacts, FunctionReferenceType,
+    SourceTypeSchema, SupplantCall, Type, check_module, check_module_with_options,
 };
 pub use source::{FileId, SourceFile, SourceRange, Utf16Position};
 pub use source_locations::SourceCoordinates;
@@ -232,4 +227,12 @@ pub fn check_package_with_sources(
     sources: &mut SourceSnapshot<'_>,
 ) -> Result<(Manifest, FrontendArtifact), Vec<Diagnostic>> {
     package::check_with_sources(start, sources)
+}
+
+/// Hash source identities and input receipts using the FNV-1a 64-bit algorithm.
+#[must_use]
+pub fn fnv1a64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
+    })
 }

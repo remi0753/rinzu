@@ -328,9 +328,8 @@ test("rejects late snapshots and late requests for the same scope", (t) => {
   assert.equal(visible.size, 0);
 });
 
-test("re-resolves a loose file when a manifest is created and keeps legacy responses working", (t) => {
-  const { client, visible, output, file, open, response, scope, diagnostic } =
-    fixture(t);
+test("re-resolves a loose file when a manifest is created", (t) => {
+  const { client, visible, file, open, response, scope, diagnostic } = fixture(t);
   const app = open("app/main.rinzu");
   const item = diagnostic("app/main.rinzu", "loose");
   client.acceptDiagnostics(
@@ -345,13 +344,6 @@ test("re-resolves a loose file when a manifest is created and keeps legacy respo
   );
   assert.equal(visible.size, 0);
   assert.equal(client.scopes.size, 1);
-  const legacy = response(undefined, [item], [app.uri.fsPath]);
-  legacy.result.omittedDiagnostics = 2;
-  client.acceptDiagnostics(legacy, app);
-  assert.equal(visible.get(app.uri.fsPath)[0].message, "loose");
-  assert.deepEqual(output, ["2 additional diagnostics omitted"]);
-  client.invalidate(false, [app.uri.fsPath]);
-  assert.equal(visible.size, 0);
 });
 
 test("a new candidate rechecks unresolved imports while preserving other packages", (t) => {

@@ -14,7 +14,6 @@ use std::thread::ThreadId;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use rinzu_abi::{ABI_VERSION, NativeInvocationContextV1};
 use rinzu_compiler::{
     BinaryOperator, BlockId, ConstantValue, IrFunction, IrModule, OperationKind, Terminator,
     UnaryOperator, ValueId,
@@ -47,7 +46,6 @@ use data::{OwnerFrame, OwnerValues};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use native::{NativeBindings, NativeEngine};
 
-use crate::LoadedNativePackages;
 use crate::source_failure::{FailureRoutes, ManagedFailure};
 use rinzu_runtime::failure::{Diagnostic, ErrorKind, Failure, FailureCause, SourcePosition};
 
@@ -66,11 +64,6 @@ pub fn configure_foreign_return_probe(count: usize) {
     FOREIGN_RETURN_PROBE.with(|probe| probe.set(Some(count)));
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum NativeAsyncOperation {
-    FileReadSize { path_argument: usize },
-}
-
 #[derive(Debug)]
 pub struct SourceAsyncOptions {
     pub arguments: Vec<Vec<u8>>,
@@ -79,7 +72,6 @@ pub struct SourceAsyncOptions {
     /// Conformance mode: force moving GC at every typed root publication.
     pub gc_stress: bool,
     pub package_root: PathBuf,
-    pub native_async: BTreeMap<String, NativeAsyncOperation>,
     /// Physical completion wait interval. Expiry polls again; it does not end
     /// a running native helper or release its roots/admission.
     pub completion_timeout: Duration,
@@ -92,7 +84,6 @@ pub struct SourceAsyncOptions {
     pub record_transport_evidence: bool,
     /// Private conformance profile. Ordinary runs grow with available memory.
     pub main_task_limit: Option<usize>,
-    pub native_packages: Option<LoadedNativePackages>,
     pub source_packages: Option<crate::source_package::LoadedSourcePackages>,
 }
 
@@ -104,7 +95,6 @@ impl Default for SourceAsyncOptions {
             capture_error_trace: false,
             gc_stress: false,
             package_root: PathBuf::from("."),
-            native_async: BTreeMap::new(),
             completion_timeout: Duration::from_secs(2),
             cancel_first_spawn: false,
             cancel_after_polls: None,
@@ -113,45 +103,8 @@ impl Default for SourceAsyncOptions {
             shutdown_worker_after_polls: None,
             record_transport_evidence: false,
             main_task_limit: None,
-            native_packages: None,
             source_packages: None,
         }
-    }
-}
-
-impl SourceAsyncOptions {
-    pub fn from_sdk_packages(
-        package_root: impl Into<PathBuf>,
-        packages: &[rinzu_compiler::ResolvedSdkPackage],
-    ) -> Result<Self> {
-        let mut native_async = BTreeMap::new();
-        for package in packages {
-            for import in &package.native_imports {
-                let Some(service) = import.runtime_service.as_deref() else {
-                    continue;
-                };
-                let operation = match service {
-                    "reactor.file-read-size" => {
-                        NativeAsyncOperation::FileReadSize { path_argument: 0 }
-                    }
-                    _ => bail!(
-                        "SDK export {} requires unsupported runtime service {service}",
-                        import.export_name
-                    ),
-                };
-                if native_async
-                    .insert(import.export_name.clone(), operation)
-                    .is_some()
-                {
-                    bail!("duplicate runtime service export {}", import.export_name);
-                }
-            }
-        }
-        Ok(Self {
-            package_root: package_root.into(),
-            native_async,
-            ..Self::default()
-        })
     }
 }
 
@@ -360,7 +313,6 @@ enum Value {
     Scalar(ScalarValue),
     String(String),
     Bytes(Vec<u8>),
-    Handler(String),
     FunctionReference(String),
     Error(Failure),
     Future(u64),
@@ -502,10 +454,8 @@ struct SharedState {
     main_task_limit: Option<usize>,
     future_admissions: Vec<FutureAdmission>,
     admission_ordinals: HashMap<u64, u64>,
-    group_owners: HashMap<u64, u64>,
     accounting: rinzu_runtime::resource_accounting::FutureRecords,
     next_future: u64,
-    next_task_group: u64,
     pending: HashMap<u64, PendingRequest>,
     operations: HashMap<u64, &'static str>,
     completed: HashMap<u64, std::result::Result<Value, Failure>>,
@@ -541,40 +491,20 @@ impl SharedState {
         self.last_awaited = Some(value);
     }
 
-    fn task_group(&mut self, owner: u64, all: bool) -> Result<u64> {
-        let identity = (1_u64 << 63)
-            .checked_add(self.next_task_group)
-            .ok_or_else(|| anyhow!("task group identity exhausted"))?;
-        self.next_task_group = self
-            .next_task_group
-            .checked_add(1)
-            .ok_or_else(|| anyhow!("task group identity exhausted"))?;
-        self.scopes.insert(
-            identity,
-            if all {
-                ChildScope::all()
-            } else {
-                ChildScope::new()
-            },
-        );
-        self.group_owners.insert(identity, owner);
-        Ok(identity)
-    }
     fn scope(&mut self, identity: u64) -> &mut ChildScope {
         self.scopes.entry(identity).or_default()
     }
 
     fn admit_with_lease(&mut self, scope: u64, callback: bool) -> Result<u64> {
         let future = self.next_future;
-        let parent_scope = self.group_owners.get(&scope).copied().unwrap_or(scope);
-        let next = self.admission_ordinals.entry(parent_scope).or_default();
+        let next = self.admission_ordinals.entry(scope).or_default();
         let ordinal = *next;
         *next = next
             .checked_add(1)
             .ok_or_else(|| anyhow!("admission ordinal exhausted"))?;
         self.future_admissions.push(FutureAdmission {
             future,
-            parent_scope,
+            parent_scope: scope,
             ordinal,
         });
         if callback {
@@ -589,6 +519,7 @@ impl SharedState {
         Ok(future)
     }
 
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
     fn future(&mut self, scope: u64, request: PendingRequest) -> Result<Value> {
         self.future_with_lease(scope, request, false)
     }
@@ -897,11 +828,9 @@ impl Frame {
 
 struct SourceTask {
     module: Arc<IrModule>,
-    native_async: BTreeMap<String, NativeAsyncOperation>,
     frame: Frame,
     shared: Arc<Mutex<SharedState>>,
     owner_thread: ThreadId,
-    native_packages: Option<Rc<LoadedNativePackages>>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     source_native: Rc<NativeEngine>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -914,21 +843,10 @@ struct SourceTask {
     completion: Option<u64>,
     closing: Option<std::result::Result<Value, Failure>>,
     closing_child: Option<u64>,
-    closing_group: Option<bool>,
-    task_groups: Vec<TaskGroup>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     readiness: Option<(u64, rinzu_runtime::ready_work::ReadyReceipt)>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     wait_dependency: Option<rinzu_runtime::native_diagnostics::WaitDependency>,
-}
-
-#[derive(Debug)]
-struct TaskGroup {
-    source: rinzu_compiler::SourceRange,
-    body: u64,
-    cleanup: u64,
-    cleaning: bool,
-    allow_cancel: bool,
 }
 
 // Immutable capsule context: no borrowed SourceTask or active frame crosses
@@ -936,11 +854,9 @@ struct TaskGroup {
 #[derive(Clone)]
 struct MainTaskContext {
     module: Arc<IrModule>,
-    native_async: BTreeMap<String, NativeAsyncOperation>,
     owner: Rc<RefCell<OwnerValues>>,
     shared: Arc<Mutex<SharedState>>,
     owner_thread: ThreadId,
-    native_packages: Option<Rc<LoadedNativePackages>>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     source_native: Rc<NativeEngine>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -1357,53 +1273,12 @@ impl MainTaskContext {
 }
 
 impl SourceTask {
-    fn child_scope(&self) -> u64 {
-        self.task_groups.last().map_or(self.scope, |group| {
-            if group.cleaning {
-                group.cleanup
-            } else {
-                group.body
-            }
-        })
-    }
-    fn join_scope(&self) -> u64 {
-        if self.closing_group.is_some() {
-            self.child_scope()
-        } else {
-            self.scope
-        }
-    }
-    fn begin_group_join(
-        &mut self,
-        source: rinzu_compiler::SourceRange,
-        cleanup: bool,
-    ) -> Result<TaskAction> {
-        let group = self
-            .task_groups
-            .last()
-            .ok_or_else(|| anyhow!("task scope join without enter"))?;
-        ensure!(
-            group.source == source && group.cleaning == cleanup,
-            "task scope join order mismatch"
-        );
-        let incoming = self.frame.failure.cleanup_incoming();
-        self.shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .scope(self.child_scope())
-            .begin_close(incoming.clone())?;
-        self.closing = Some(incoming.map_or(Ok(Value::Unit), Err));
-        self.closing_group = Some(cleanup);
-        self.resume_close(TaskEvent::Start)
-    }
     fn main_context(&self) -> MainTaskContext {
         MainTaskContext {
             module: Arc::clone(&self.module),
-            native_async: self.native_async.clone(),
             owner: Rc::clone(&self.frame.data_roots.as_ref().expect("Main Owner").owner),
             shared: Arc::clone(&self.shared),
             owner_thread: self.owner_thread,
-            native_packages: self.native_packages.clone(),
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             source_native: Rc::clone(&self.source_native),
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -1412,7 +1287,7 @@ impl SourceTask {
             continuations: self.continuations.clone(),
             operations: self.operations.clone(),
             scope: self.scope,
-            child_scope: self.child_scope(),
+            child_scope: self.scope,
             cleanup: self.frame.failure.in_cleanup(),
             callback_admission: false,
         }
@@ -1464,16 +1339,13 @@ impl SourceTask {
             self.cancellation.shutdown_requested.set(true);
             self.cancellation.requested.set(true);
         }
-        let scope = self.join_scope();
+        let scope = self.scope;
         if (matches!(
             event,
             TaskEvent::CancelRequested | TaskEvent::ShutdownRequested { .. }
         ) || self.cancellation.requested.get())
             && self.closing.as_ref().is_some_and(Result::is_ok)
             && !self.cancellation.masked
-            && self.closing_group.is_none_or(|cleanup| {
-                !cleanup && self.task_groups.last().is_some_and(|g| g.allow_cancel)
-            })
         {
             let cause = if matches!(event, TaskEvent::ShutdownRequested { .. })
                 || self.cancellation.shutdown_requested.get()
@@ -1482,15 +1354,7 @@ impl SourceTask {
             } else {
                 FailureCause::Cancelled
             };
-            let range = if self.completion.is_none() {
-                self.task_groups
-                    .last()
-                    .map_or(self.module.functions[self.frame.function].range, |g| {
-                        g.source
-                    })
-            } else {
-                self.module.functions[self.frame.function].range
-            };
+            let range = self.module.functions[self.frame.function].range;
             let source = self.frame.failure.diagnostic(cause, range).source;
             let mut shared = self
                 .shared
@@ -1527,13 +1391,7 @@ impl SourceTask {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .scope(scope)
             .pending()?;
-        if outcome.as_ref().err().is_some_and(|failure| {
-            self.shared
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .scope(scope)
-                .cancels_on_failure(failure)
-        }) {
+        if outcome.is_err() {
             let shutdown = outcome
                 .as_ref()
                 .err()
@@ -1598,29 +1456,6 @@ impl SourceTask {
             });
         }
         let failure = shared.scope(scope).finish_close()?;
-        if let Some(cleanup) = self.closing_group.take() {
-            self.frame
-                .failure
-                .settle_task_join(self.task_groups.last().unwrap().source, failure)?;
-            if cleanup {
-                let group = self.task_groups.pop().unwrap();
-                for parent in shared.future_scopes.values_mut() {
-                    if *parent == Some(group.body) || *parent == Some(group.cleanup) {
-                        *parent = None;
-                    }
-                }
-                shared.scopes.remove(&group.body);
-                shared.scopes.remove(&group.cleanup);
-                shared.group_owners.remove(&group.body);
-                shared.group_owners.remove(&group.cleanup);
-            } else {
-                self.task_groups.last_mut().unwrap().cleaning = true;
-            }
-            self.closing = None;
-            self.closing_child = None;
-            drop(shared);
-            return self.resume_inner(TaskEvent::Start);
-        }
         let result = match failure {
             Some(failure) => Err(failure),
             None => outcome,
@@ -2315,77 +2150,12 @@ impl SourceTask {
                 )?;
                 return Ok(Step::none());
             }
-            OperationKind::TakeTaskErrors { scope } => {
-                let body = self.task_groups.last().unwrap().body;
-                let errors = self
-                    .shared
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .scope(body)
-                    .errors();
-                if self
-                    .frame
-                    .failure
-                    .cleanup_incoming()
-                    .is_some_and(|f| !f.recoverable())
-                {
-                    self.frame
-                        .data_roots
-                        .as_ref()
-                        .unwrap()
-                        .owner
-                        .borrow_mut()
-                        .error_list(&[], false)?
-                } else {
-                    self.frame.failure.settle_task_join(*scope, None)?;
-                    self.shared
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .caught_errors
-                        .extend(errors.clone());
-                    self.frame
-                        .data_roots
-                        .as_ref()
-                        .unwrap()
-                        .owner
-                        .borrow_mut()
-                        .error_list(&errors, false)?
-                }
-            }
-            OperationKind::EnterTaskScope { scope, all, .. } => {
-                let (body, cleanup) = {
-                    let mut shared = self
-                        .shared
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    (
-                        shared.task_group(self.scope, *all)?,
-                        shared.task_group(self.scope, *all)?,
-                    )
-                };
-                self.task_groups.push(TaskGroup {
-                    source: *scope,
-                    body,
-                    cleanup,
-                    cleaning: false,
-                    allow_cancel: !self.frame.failure.in_cleanup() && !self.cancellation.masked,
-                });
-                return Ok(Step::none());
-            }
-            OperationKind::ErrorGroupOutcome { cleanup, .. }
-            | OperationKind::TaskScopeOutcome { cleanup, .. } => {
-                if let Some(failure) = self.frame.failure.finish_task_scope(*cleanup)? {
+            OperationKind::ErrorGroupOutcome { cleanup, .. } => {
+                if let Some(failure) = self.frame.failure.finish_error_group_cleanup(*cleanup)? {
                     return Err(ManagedFailure(failure).into());
                 }
                 return Ok(Step::none());
             }
-            OperationKind::JoinTaskScope { scope, cleanup } => {
-                return Ok(Step {
-                    value: None,
-                    action: Some(self.begin_group_join(*scope, *cleanup)?),
-                });
-            }
-            OperationKind::StaticHandlerReference { target } => Value::Handler(target.clone()),
             OperationKind::StoreLocal { name, value } => {
                 let value = self.value(*value)?.clone();
                 self.frame.locals.insert(name.clone(), value);
@@ -2450,7 +2220,7 @@ impl SourceTask {
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .spawn(
-                        self.child_scope(),
+                        self.scope,
                         target.clone(),
                         prepared,
                         self.frame
@@ -2460,101 +2230,6 @@ impl SourceTask {
                         false,
                     )?;
                 self.start_child(future)?
-            }
-            OperationKind::NativeCall {
-                target, arguments, ..
-            } => {
-                let arguments = self
-                    .arguments(arguments)?
-                    .iter()
-                    .map(|value| self.frame.export(value))
-                    .collect::<Result<Vec<_>>>()?;
-                if let Some(binding) = self.native_async.get(target) {
-                    let request = match binding {
-                        NativeAsyncOperation::FileReadSize { path_argument } => {
-                            let Some(Value::String(path)) = arguments.get(*path_argument) else {
-                                bail!("{target} path argument is not a String")
-                            };
-                            PendingRequest::FileReadSize {
-                                path: path.clone(),
-                                source: self
-                                    .frame
-                                    .failure
-                                    .diagnostic(FailureCause::Error(ErrorKind::Io), operation.range)
-                                    .source,
-                            }
-                        }
-                    };
-                    let future = self
-                        .shared
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .future(self.child_scope(), request)?;
-                    self.start_child(future)?
-                } else {
-                    let packages = self.native_packages.as_ref().ok_or_else(|| {
-                        anyhow!("native package binding is unavailable for {target}")
-                    })?;
-                    let import_key = packages.import_key(target).ok_or_else(|| {
-                        anyhow!("native package export is unavailable for {target}")
-                    })?;
-                    let arguments = arguments
-                        .iter()
-                        .map(|value| native_scalar(&self.module, value))
-                        .collect::<Result<Vec<_>>>()?;
-                    let mut callback = SourceCallbackContext {
-                        scope: self.scope,
-                        module: Arc::clone(&self.module),
-                        shared: Arc::clone(&self.shared),
-                        owner: Rc::clone(
-                            &self
-                                .frame
-                                .data_roots
-                                .as_ref()
-                                .ok_or_else(|| {
-                                    anyhow!("native callback requires its caller Owner")
-                                })?
-                                .owner,
-                        ),
-                        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                        source_native: Rc::clone(&self.source_native),
-                    };
-                    let invocation = NativeInvocationContextV1 {
-                        struct_size: size_of::<NativeInvocationContextV1>() as u32,
-                        abi_version: ABI_VERSION,
-                        runtime_context: std::ptr::from_mut(&mut callback).cast(),
-                        invoke_handler: Some(invoke_source_handler),
-                    };
-                    self.shared
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .events
-                        .push(SourceAsyncEvent::NativeEntered {
-                            scope: self.scope,
-                            export: target.clone(),
-                        });
-                    let result = packages.invoke(import_key, &invocation, &arguments)?;
-                    self.shared
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .events
-                        .push(SourceAsyncEvent::NativeLeft {
-                            scope: self.scope,
-                            export: target.clone(),
-                        });
-                    let ty = &operation.result.as_ref().unwrap().ty;
-                    if *ty == rinzu_compiler::Type::Unit {
-                        Value::Unit
-                    } else {
-                        let kind = crate::scalar_backend::kind(
-                            ty.scalar()
-                                .ok_or_else(|| anyhow!("native v1 result is not scalar"))?,
-                        );
-                        Value::Scalar(ScalarValue::from_bits(kind, result as u64).map_err(
-                            |error| anyhow!("invalid native v1 scalar result: {error:?}"),
-                        )?)
-                    }
-                }
             }
             OperationKind::Await { future, .. } => {
                 let Value::Future(future) = self.value(*future)? else {
@@ -2620,83 +2295,6 @@ impl Step {
             value: None,
             action: Some(action),
         }
-    }
-}
-
-struct SourceCallbackContext {
-    scope: u64,
-    module: Arc<IrModule>,
-    shared: Arc<Mutex<SharedState>>,
-    owner: Rc<RefCell<OwnerValues>>,
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    source_native: Rc<NativeEngine>,
-}
-
-unsafe extern "C" fn invoke_source_handler(context: *mut core::ffi::c_void, handler: u64) -> i64 {
-    if context.is_null() {
-        return 0;
-    }
-    let Ok(handler) = usize::try_from(handler) else {
-        return 0;
-    };
-    // SAFETY: a synchronous native package call receives a pointer to the live
-    // SourceCallbackContext stack value and cannot retain it past return.
-    let context = unsafe { &*(context.cast::<SourceCallbackContext>()) };
-    let Some(function) = context.module.functions.get(handler) else {
-        return 0;
-    };
-    context
-        .shared
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .events
-        .push(SourceAsyncEvent::CallbackEntered {
-            scope: context.scope,
-            handler: function.name.clone(),
-        });
-    let mut observed = Vec::new();
-    let result = evaluate_sync_observed(
-        &context.module,
-        &function.name,
-        Vec::new(),
-        Some(OwnerEvaluation {
-            domain: None,
-            callback: false,
-            owner: &context.owner,
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            source_native: &context.source_native,
-        }),
-        &mut observed,
-    )
-    .and_then(|value| value.as_i64())
-    .unwrap_or(0);
-    context
-        .shared
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .caught_errors
-        .extend(observed);
-    context
-        .shared
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .events
-        .push(SourceAsyncEvent::CallbackLeft {
-            scope: context.scope,
-            handler: function.name.clone(),
-        });
-    result
-}
-
-fn native_scalar(module: &IrModule, value: &Value) -> Result<i64> {
-    match value {
-        Value::Unit => Ok(0),
-        Value::Scalar(value) if matches!(value.kind(), ScalarKind::I64 | ScalarKind::Bool) => {
-            Ok(value.bits() as i64)
-        }
-        Value::Handler(name) => i64::try_from(function_index(module, name)?)
-            .context("static handler index does not fit native scalar"),
-        value => bail!("native v1 scalar ABI does not support {value:?}"),
     }
 }
 
@@ -2843,7 +2441,6 @@ fn run_source_async_report_admitted(
     let root_cancellation = Rc::clone(&cancellation.requested);
     let task = SourceTask {
         module: Arc::clone(&module),
-        native_async: options.native_async,
         frame: Frame::new(
             &module,
             entry_index,
@@ -2853,7 +2450,6 @@ fn run_source_async_report_admitted(
         .with_owner(&owner_values),
         shared: Arc::clone(&shared),
         owner_thread,
-        native_packages: options.native_packages.map(Rc::new),
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         source_native,
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -2866,8 +2462,6 @@ fn run_source_async_report_admitted(
         completion: None,
         closing: None,
         closing_child: None,
-        closing_group: None,
-        task_groups: Vec::new(),
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         readiness: None,
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -3098,6 +2692,7 @@ fn failure_message(failure: &Failure) -> String {
     message
 }
 
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 fn evaluate_sync_observed(
     module: &IrModule,
     name: &str,
@@ -3182,12 +2777,10 @@ fn evaluate_main_call(
     };
     let task = SourceTask {
         module: Arc::clone(&main.task.module),
-        native_async: main.task.native_async.clone(),
         frame: Frame::new(module, index, &module.functions[index], arguments)
             .with_owner(&main.task.owner),
         shared: Arc::clone(&main.task.shared),
         owner_thread: main.task.owner_thread,
-        native_packages: main.task.native_packages.clone(),
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         source_native: Rc::clone(&main.task.source_native),
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -3204,8 +2797,6 @@ fn evaluate_main_call(
         completion: Some(future),
         closing: None,
         closing_child: None,
-        closing_group: None,
-        task_groups: Vec::new(),
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         readiness: None,
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -3507,7 +3098,7 @@ fn evaluate_sync_context(
                         Value::Unit
                     }
                     OperationKind::ErrorGroupOutcome { cleanup, .. } => {
-                        if let Some(failure) = frame.failure.finish_task_scope(*cleanup)? {
+                        if let Some(failure) = frame.failure.finish_error_group_cleanup(*cleanup)? {
                             return Err(ManagedFailure(failure).into());
                         }
                         Value::Unit
@@ -3599,12 +3190,6 @@ fn evaluate_sync_context(
                     | OperationKind::EnterTry { .. }
                     | OperationKind::LeaveTry { .. }
                     | OperationKind::GcSafepoint { .. } => return Ok(Value::Unit),
-                    OperationKind::TakeTaskErrors { .. }
-                    | OperationKind::EnterTaskScope { .. }
-                    | OperationKind::JoinTaskScope { .. }
-                    | OperationKind::TaskScopeOutcome { .. } => {
-                        bail!("task scopes require Main async continuation execution");
-                    }
                     OperationKind::TaskControl { kind, future } => {
                         let main =
                             main.ok_or_else(|| anyhow!("task control outside Main async"))?;
@@ -3739,9 +3324,6 @@ fn evaluate_sync_context(
                             )?
                         }
                     }
-                    OperationKind::StaticHandlerReference { target } => {
-                        Value::Handler(target.clone())
-                    }
                     OperationKind::Spawn {
                         target, arguments, ..
                     } if main.is_some() => {
@@ -3779,43 +3361,6 @@ fn evaluate_sync_context(
                             )?;
                         main.start_child(future)?
                     }
-                    OperationKind::NativeCall {
-                        target, arguments, ..
-                    } if main.is_some() => {
-                        let main = main.unwrap().task;
-                        let binding = main.native_async.get(target).ok_or_else(|| anyhow!("synchronous native call {target} requires the physical call backend"))?;
-                        let request = match binding {
-                            NativeAsyncOperation::FileReadSize { path_argument } => {
-                                let value = arguments
-                                    .get(*path_argument)
-                                    .and_then(|value| frame.values.get(value));
-                                let value = value.map(|value| frame.export(value)).transpose()?;
-                                let Some(Value::String(path)) = value else {
-                                    bail!("{target} path argument is not a String");
-                                };
-                                PendingRequest::FileReadSize {
-                                    path: path.clone(),
-                                    source: frame
-                                        .failure
-                                        .diagnostic(
-                                            FailureCause::Error(ErrorKind::Io),
-                                            operation.range,
-                                        )
-                                        .source,
-                                }
-                            }
-                        };
-                        let future = main
-                            .shared
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .future_with_lease(
-                                main.child_scope,
-                                request,
-                                main.callback_admission,
-                            )?;
-                        main.start_child(future)?
-                    }
                     OperationKind::Await {
                         future, consume, ..
                     } if main.is_some() => {
@@ -3849,7 +3394,6 @@ fn evaluate_sync_context(
                     }
                     OperationKind::Await { .. }
                     | OperationKind::Spawn { .. }
-                    | OperationKind::NativeCall { .. }
                     | OperationKind::StoreField { .. }
                     | OperationKind::Field { .. }
                     | OperationKind::UpdateRecordField { .. }

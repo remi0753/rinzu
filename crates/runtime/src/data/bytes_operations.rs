@@ -526,9 +526,7 @@ mod scan_tests {
             .unwrap()
             .map(HeapValue::Integer)
             .collect::<Vec<_>>();
-        let reference = heap
-            .allocate(BYTES_TYPE, &fields, FinalizerPolicy::None)
-            .unwrap();
+        let reference = heap.allocate(BYTES_TYPE, &fields).unwrap();
         let handle = data
             .root(heap, reference, DataKind::Bytes(bytes.len() as u64))
             .unwrap();

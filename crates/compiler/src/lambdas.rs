@@ -215,8 +215,7 @@ fn statement(
                 block(b, bound, visit);
             }
         }
-        StatementKind::TryFinally { body, cleanup }
-        | StatementKind::TaskScope { body, cleanup } => {
+        StatementKind::TryFinally { body, cleanup } => {
             block(body, bound, visit);
             block(cleanup, bound, visit);
         }

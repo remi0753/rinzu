@@ -5,6 +5,11 @@ mod fixture {
 
 #[test]
 fn sqlite_classes_and_context_callbacks_preserve_fallbacks_and_owner_lifetimes() {
+    if crate::ran_process_counter_test_in_child(
+        "source_sqlite_tests::sqlite_classes_and_context_callbacks_preserve_fallbacks_and_owner_lifetimes",
+    ) {
+        return;
+    }
     let root = std::env::temp_dir().join(format!(
         "rinzu-sqlite-native-observer-{}",
         std::process::id()
@@ -24,7 +29,6 @@ fn sqlite_classes_and_context_callbacks_preserve_fallbacks_and_owner_lifetimes()
             collect_every_allocation: true,
             ..Default::default()
         },
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -74,7 +78,6 @@ fn sqlite_native_record_results_write_back_success_and_business_errors_on_owners
             collect_every_allocation: true,
             ..Default::default()
         },
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();

@@ -57,43 +57,6 @@ typedef void(RINZU_CALL *rinzu_host_deactivate_callback_t)(void *context, void *
                                                            uint64_t generation);
 typedef void(RINZU_CALL *rinzu_host_work_callback_t)(void *context);
 
-#define RINZU_NATIVE_PACKAGE_ENTRY_V1 "rinzu_native_package_v1"
-
-typedef struct rinzu_native_import_v1 {
-  uint64_t import_key;
-  const char *canonical_key;
-  const char *signature;
-  uintptr_t address;
-} rinzu_native_import_v1_t;
-
-typedef int64_t (*rinzu_native_invoke_handler_v1_t)(void *runtime_context, uint64_t handler);
-
-typedef struct rinzu_native_invocation_context_v1 {
-  uint32_t struct_size;
-  uint32_t abi_version;
-  void *runtime_context;
-  rinzu_native_invoke_handler_v1_t invoke_handler;
-} rinzu_native_invocation_context_v1_t;
-
-typedef rinzu_status_t (*rinzu_native_function_v1_t)(
-    const rinzu_native_invocation_context_v1_t *invocation, const int64_t *arguments,
-    size_t argument_count, int64_t *out_result);
-
-typedef struct rinzu_native_package_descriptor_v1 {
-  uint32_t struct_size;
-  uint32_t abi_version;
-  const char *package_name;
-  const uint8_t *metadata_digest;
-  uint32_t metadata_digest_size;
-  uint32_t reserved;
-  size_t import_count;
-  const rinzu_native_import_v1_t *imports;
-} rinzu_native_package_descriptor_v1_t;
-
-typedef const rinzu_native_package_descriptor_v1_t *(RINZU_CALL *rinzu_native_package_entry_v1_t)(
-    void);
-
-/* Separate source-package ABI. Never reinterpret the v1 descriptor. */
 #define RINZU_SOURCE_PACKAGE_ENTRY_V2 "rinzu_source_package_v2"
 #define RINZU_SOURCE_PACKAGE_MAJOR UINT16_C(2)
 #define RINZU_SOURCE_PACKAGE_MINOR UINT16_C(6)
@@ -154,13 +117,7 @@ typedef struct rinzu_abi_descriptor {
   uint32_t status_size;
   uint32_t host_loop_profile_v1_size;
   uint32_t host_loop_profile_v1_align;
-  uint32_t native_import_v1_size;
-  uint32_t native_import_v1_align;
-  uint32_t native_package_descriptor_v1_size;
-  uint32_t native_package_descriptor_v1_align;
-  uint32_t native_invocation_context_v1_size;
-  uint32_t native_invocation_context_v1_align;
-  uint32_t reserved;
+  uint32_t reserved[7];
 } rinzu_abi_descriptor_t;
 
 typedef struct rinzu_runtime rinzu_runtime_t;

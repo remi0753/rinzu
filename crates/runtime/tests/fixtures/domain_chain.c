@@ -96,11 +96,13 @@ static void publish_following(chain_domain_t *owner, int cancel) {
 
 static void settle(chain_domain_t *owner, unsigned g, int cancelled) {
   rinzu_async_future_t *future = owner->future[g];
+  rinzu_native_completion_v3_t *storage = owner->storage[g];
+  assert(future && storage);
   assert(rinzu_async_try_collect(future));
   assert(future->settled && (future->failure.primary != 0) == cancelled);
   if (!cancelled)
     assert(future->result_slot == (g == 2 ? 0 : value(domain, g)));
-  const rinzu_native_completion_t *carrier = &owner->storage[g]->completion.base;
+  const rinzu_native_completion_t *carrier = &storage->completion.base;
   trace("generation_status", 100 + g, atomic_load(&carrier->cancelled) != 0,
         rinzu_native_completion_is_done(carrier));
   trace("close_admission", 100 + g, 0, 0);

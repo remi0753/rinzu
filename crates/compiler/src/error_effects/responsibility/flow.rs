@@ -373,9 +373,6 @@ impl Engine<'_> {
             StatementKind::TryFinally { body, cleanup } => {
                 self.try_block(body, &[], Some(cleanup), state, false)
             }
-            StatementKind::TaskScope { body, cleanup } => {
-                self.try_block(body, &[], Some(cleanup), state, true)
-            }
         }
     }
     fn return_statement(

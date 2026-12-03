@@ -310,7 +310,7 @@ pub enum RunStatus {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ShutdownPhase {
+enum ShutdownPhase {
     Requested,
     Unwinding,
     InitiatorSettled,
@@ -319,12 +319,12 @@ pub enum ShutdownPhase {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ShutdownUnwind {
-    pub exit_code: i32,
-    pub initiator: TaskId,
-    pub phase: ShutdownPhase,
-    pub initiator_outcome: Option<TaskOutcome>,
-    pub later_exit_requests: usize,
+struct ShutdownUnwind {
+    exit_code: i32,
+    initiator: TaskId,
+    phase: ShutdownPhase,
+    initiator_outcome: Option<TaskOutcome>,
+    later_exit_requests: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -426,7 +426,7 @@ struct OperationRecord {
     cleanup_safe: bool,
 }
 
-/// The v0.1 standalone owner pump. All methods that execute `ManagedTask`
+/// The standalone Owner pump. All methods that execute `ManagedTask`
 /// code enforce the `Runtime` owner-thread activation guard.
 pub struct StandaloneRuntime {
     core: Arc<Runtime>,
@@ -532,11 +532,6 @@ impl StandaloneRuntime {
         Ok(())
     }
 
-    pub fn clear_native_blocker(&mut self, task: TaskId, source: &str) {
-        self.native_blockers
-            .retain(|blocker| blocker.task != task || blocker.source != source);
-    }
-
     pub fn pump_turn(&mut self) -> Result<TurnReport, StandaloneError> {
         if self.main_task.is_none() {
             return Err(StandaloneError::NoMain);
@@ -616,11 +611,6 @@ impl StandaloneRuntime {
     #[must_use]
     pub fn main_task(&self) -> Option<TaskId> {
         self.main_task
-    }
-
-    #[must_use]
-    pub fn shutdown_unwind(&self) -> Option<&ShutdownUnwind> {
-        self.shutdown.as_ref()
     }
 
     #[must_use]

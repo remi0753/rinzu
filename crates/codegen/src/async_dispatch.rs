@@ -94,9 +94,7 @@ pub(crate) fn transfer_kind(ty: &Type) -> Result<u32> {
         | Type::Bytes
         | Type::FixedBytes(_)
         | Type::Named(_)
-        | Type::Native {
-            call_only: false, ..
-        }
+        | Type::Native { .. }
         | Type::List(_)
         | Type::Map(_, _)
         | Type::Error => Ok(12),

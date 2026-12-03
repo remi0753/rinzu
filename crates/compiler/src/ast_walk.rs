@@ -232,8 +232,7 @@ pub(crate) fn statement(s: &mut Statement, v: &mut impl Visitor) {
                 block(b, v);
             }
         }
-        StatementKind::TryFinally { body, cleanup }
-        | StatementKind::TaskScope { body, cleanup } => {
+        StatementKind::TryFinally { body, cleanup } => {
             block(body, v);
             block(cleanup, v);
         }

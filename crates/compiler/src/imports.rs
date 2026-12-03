@@ -245,12 +245,6 @@ impl RewriteContext<'_> {
             {
                 return Some((self.symbol_identity(module, &qualified), path.len()));
             }
-            if module == "rinzu.core"
-                && symbol_index + 1 == path.len()
-                && let Some(id) = crate::core::legacy_core_member(&qualified)
-            {
-                return Some((id, path.len()));
-            }
             let symbol = &path[symbol_index];
             if self
                 .names
@@ -623,8 +617,7 @@ fn rewrite_statement(
                 rewrite_block(cleanup, context, locals);
             }
         }
-        StatementKind::TryFinally { body, cleanup }
-        | StatementKind::TaskScope { body, cleanup } => {
+        StatementKind::TryFinally { body, cleanup } => {
             rewrite_block(body, context, locals);
             rewrite_block(cleanup, context, locals);
         }

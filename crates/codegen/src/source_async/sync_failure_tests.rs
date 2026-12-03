@@ -3,46 +3,6 @@ use crate::test_library::compile_library as compile_source;
 use rinzu_compiler::{FileId, SourceFile};
 
 #[test]
-fn legacy_native_callback_keeps_its_callers_owner_for_list_catches() {
-    let module = Arc::new(
-        compile_source(&SourceFile::new(
-            FileId(179),
-            "callback-errors.rinzu",
-            r#"import rinzu.list;
-
-        error A{} error B{}
-        fn handler()->Int {
-            try {try {throw A(message:"a");} finally {throw B(message:"b");}}
-            catch errors {return 40+rinzu.list.length(errors);}
-            return 0;
-        }
-        async fn main(){}
-    "#,
-        ))
-        .unwrap()
-        .ir,
-    );
-    let owner = OwnerValues::new(&module).unwrap();
-    let mut callback = SourceCallbackContext {
-        scope: 0,
-        module: Arc::clone(&module),
-        shared: Arc::new(Mutex::new(SharedState::default())),
-        owner: Rc::clone(&owner),
-        source_native: Rc::new(NativeEngine::new(Arc::new(NativeBindings::default())).unwrap()),
-    };
-    let handler = function_index(&module, "handler").unwrap() as u64;
-    // SAFETY: the synchronous invocation uses this live stack context and
-    // cannot retain it after return; its Owner and module remain alive.
-    let result =
-        unsafe { invoke_source_handler(std::ptr::from_mut(&mut callback).cast(), handler) };
-    assert_eq!(result, 42);
-    let observed = &callback.shared.lock().unwrap().caught_errors;
-    assert_eq!(observed.len(), 1);
-    assert_eq!(observed[0].cleanup.len(), 1);
-    assert_eq!(owner.borrow_mut().finish().unwrap().objects, 0);
-}
-
-#[test]
 fn typed_sync_failure_routes_match_jit_calls_catches_and_nested_cleanup() {
     for body in [
         "try { let bad = fail(); } catch [error: Error, ...errorRest] { if error.message != \"numeric conversion is out of range or loses required integer precision\" { panic(\"wrong_message\"); } }",

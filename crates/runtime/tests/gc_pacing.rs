@@ -2,19 +2,16 @@
 mod native;
 
 use rinzu_runtime::gc::MIN_ALLOCATION_BUDGET;
-use rinzu_runtime::heap::{CollectionKind, DomainHeap, FinalizerPolicy, HeapValue};
+use rinzu_runtime::heap::{CollectionKind, DomainHeap, HeapValue};
 
 #[test]
 fn allocation_pressure_waits_for_roots_and_a_collection_resets_the_budget() {
     let mut heap = DomainHeap::new(101);
-    let parent = heap
-        .allocate(1, &[HeapValue::Integer(42)], FinalizerPolicy::None)
-        .unwrap();
+    let parent = heap.allocate(1, &[HeapValue::Integer(42)]).unwrap();
     let root = heap.create_root(Some(parent)).unwrap();
     assert!(!heap.collection_due());
     while heap.allocated_bytes() < MIN_ALLOCATION_BUDGET {
-        heap.allocate(1, &[HeapValue::Integer(0)], FinalizerPolicy::None)
-            .unwrap();
+        heap.allocate(1, &[HeapValue::Integer(0)]).unwrap();
     }
     assert!(heap.collection_due());
     // Crossing the threshold did not itself move the unregistered local.

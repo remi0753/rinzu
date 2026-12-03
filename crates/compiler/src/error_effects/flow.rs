@@ -693,8 +693,7 @@ impl<'a> Analyzer<'a> {
                     env,
                 )
             }
-            StatementKind::TryFinally { body, cleanup }
-            | StatementKind::TaskScope { body, cleanup } => {
+            StatementKind::TryFinally { body, cleanup } => {
                 let outer = self.all;
                 self.all = false;
                 let flow = self.block(body, env);

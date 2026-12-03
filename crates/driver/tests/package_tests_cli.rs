@@ -103,15 +103,12 @@ impl Fixture {
             .unwrap();
         let report: Option<Value> = serde_json::from_slice(&output.stdout).ok();
         let failures = report.as_ref().map(|report| {
-            report["entries"]
-                .as_array()
-                .or_else(|| report["cases"].as_array())
-                .map(|cases| {
-                    cases
-                        .iter()
-                        .map(|case| (&case["identity"], &case["status"], &case["worker"]["error"]))
-                        .collect::<Vec<_>>()
-                })
+            report["entries"].as_array().map(|cases| {
+                cases
+                    .iter()
+                    .map(|case| (&case["identity"], &case["status"], &case["worker"]["error"]))
+                    .collect::<Vec<_>>()
+            })
         });
         assert_eq!(
             output.status.success(),
@@ -419,8 +416,9 @@ fn executable_doc_examples_are_explicit_and_diagnostics_use_original_document() 
     std::fs::write(fixture.0.join("README.md"), document).unwrap();
     let report = fixture.report(&["--doc", "README.md"], true);
     assert_eq!(report["summary"]["passed"], 1);
-    assert_eq!(stdout(&report["cases"][0]), b"doc\n");
-    assert_eq!(report["cases"][0]["location"]["line"], 7);
+    assert_eq!(report["version"], 2);
+    assert_eq!(stdout(&report["entries"][0]), b"doc\n");
+    assert_eq!(report["entries"][0]["location"]["line"], 7);
     fixture.file("tests/sample.test.rinzu", "fn main() {}");
     let combined = fixture.report_at("tests", &["--doc", "README.md"], true);
     assert_eq!(combined["version"], 2);
@@ -592,7 +590,7 @@ fn source_sdk_document_imports_its_own_public_api() {
     );
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["summary"]["passed"], 1);
-    assert_eq!(report["cases"][0]["settlement"], "confirmed");
+    assert_eq!(report["entries"][0]["settlement"], "confirmed");
 }
 
 #[test]

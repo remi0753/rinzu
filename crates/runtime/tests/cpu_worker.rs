@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
 use std::time::Duration;
 
-use rinzu_runtime::heap::{FinalizerPolicy, HeapValue};
+use rinzu_runtime::heap::HeapValue;
 use rinzu_runtime::scheduler::{Resolution, ResolveResult, TaskOutcome};
 use rinzu_runtime::standalone::{
     ManagedTask, RunStatus, StandaloneOptions, StandaloneRuntime, TaskAction, TaskEvent,
@@ -66,7 +66,7 @@ fn cpu_pool_uses_runtime_owned_workers_and_one_shot_domains() {
         .spawn(first_ticket, |domain| {
             let object = domain
                 .heap_mut()
-                .allocate(1, &[HeapValue::Integer(20)], FinalizerPolicy::None)
+                .allocate(1, &[HeapValue::Integer(20)])
                 .map_err(|error| error.to_string())?;
             let value = domain
                 .heap_mut()

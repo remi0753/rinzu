@@ -174,28 +174,6 @@ fn worker_transfer_async_and_borrow_rules_are_the_ordinary_function_rules() {
 }
 
 #[test]
-fn bound_method_cannot_capture_a_borrowed_field() {
-    use rinzu_compiler::{CompilerOptions, ExternalType, compile_source_with_options};
-    let options = CompilerOptions {
-        external_types: [("View".into(), ExternalType { call_only: true })]
-            .into_iter()
-            .collect(),
-        owner_sync_handlers: ["Envelope.read".into(), "handler".into()]
-            .into_iter()
-            .collect(),
-        ..Default::default()
-    };
-    let text = "class Envelope {const view:View\n    fn read(self:Envelope,value:Int)->Int {return value;}\n}  fn handler(envelope:Envelope){let f=fn(argument0:Int)->Int {return Envelope.read(envelope, argument0);};} fn main(){}";
-    let errors = compile_source_with_options(&source(text), &options).unwrap_err();
-    assert!(
-        errors.iter().any(
-            |e| e.message.contains("capture `envelope`") && e.message.contains("envelope.view")
-        ),
-        "{errors:#?}"
-    );
-}
-
-#[test]
 fn receiver_sugar_has_the_same_effect_calls_and_allocations_as_free_functions() {
     use std::collections::BTreeMap;
     let free = "class Editor {value:Int} fn create()->Editor{return Editor(value:40);} fn add(editor:Editor,n:Int)->Int{editor.value=editor.value+n;return editor.value;} fn read(editor:Editor)->Int{return editor.value;} fn main(){let editor=create();let changed=add(editor,2);let readValue=read(editor);let field=editor.value;}";

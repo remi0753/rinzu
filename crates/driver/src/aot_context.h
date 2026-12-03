@@ -10,7 +10,6 @@ typedef struct RinzuContext {
   struct rinzu_async_future *worker;
   struct RinzuNativeCall *native_calls;
   struct RinzuReturnRoot *return_roots;
-  struct RinzuTaskScope *task_scopes;
   rinzu_userdata_registry_t userdata;
   rinzu_userdata_registry_t *shared_userdata;
   rinzu_failure_state_t pending;

@@ -1,3 +1,4 @@
+// Independent bytewise reference for the HTTP SDK decoder.
 import rinzu.bytes as bytesApi;
 import rinzu.string as textApi;
 
@@ -56,26 +57,15 @@ fn hex(value: Int) -> Int {
     throw invalid("invalid URL escape");
 }
 
-fn escapeMembers(plus: Bool) -> ByteArray {
-    if plus {
-        return bytesApi.from(b"%+");
-    }
-    return bytesApi.from(b"%");
-}
-
 fn decode(value: String, plus: Bool, path: Bool) -> String {
     if find(value, "%", 0) < 0 && (!plus || find(value, "+", 0) < 0) {
         return value;
     }
     let input = textApi.encodeUtf8(value);
-    let length = bytesApi.length(input);
     var output = bytesApi.from(b"");
-    var members = output;
-    var membersReady = false;
-    var ordinary = 0;
     var index = 0;
     var run = 0;
-    while index < length {
+    while index < bytesApi.length(input) {
         let current = byte(input, index);
         if current == 37 || (plus && current == 43) {
             switch bytesApi.slice(input, run, index) {
@@ -96,32 +86,10 @@ fn decode(value: String, plus: Bool, path: Bool) -> String {
             }
             output = bytesApi.concat(output, bytesApi.from([CUInt8(decoded)]));
             run = index + 1;
-            ordinary = 0;
-        }
-        else {
-            ordinary = ordinary + 1;
-            // Keep dense escapes and short runs on the cheap byte path. A
-            // longer unchanged run can be skipped by one native search.
-            if ordinary >= 8 && length - index > 8 {
-                if !membersReady {
-                    members = escapeMembers(plus);
-                    membersReady = true;
-                }
-                switch bytesApi.findAny(input, members, index + 1) {
-                    case Option.Some(next): {
-                        index = next;
-                    }
-                    case Option.None: {
-                        index = length;
-                    }
-                }
-                ordinary = 0;
-                continue;
-            }
         }
         index = index + 1;
     }
-    switch bytesApi.slice(input, run, length) {
+    switch bytesApi.slice(input, run, bytesApi.length(input)) {
         case Option.Some(part): {
             output = bytesApi.concat(output, part);
         }

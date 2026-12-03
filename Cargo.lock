@@ -639,8 +639,6 @@ name = "rinzu-conformance"
 version = "0.6.0"
 dependencies = [
  "anyhow",
- "libc",
- "rinzu-codegen",
  "rinzu-runtime",
  "rinzu-trace",
  "serde_json",

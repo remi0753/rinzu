@@ -1,6 +1,6 @@
 # Core API reference
 
-The compiler supplies the modules below. Import the module to use its qualified name or give it an alias with `as`. Imports do not introduce unqualified members. Existing unqualified names and their qualified `rinzu.core` spellings remain available during migration.
+The compiler supplies the modules below. Import a module to use its qualified name or give it an alias with `as`. The unqualified spellings listed below are available without imports.
 
 | Module           | Public functions                                                                                                                                                                                         |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -13,7 +13,7 @@ The compiler supplies the modules below. Import the module to use its qualified 
 | `rinzu.shutdown` | `request`, alongside the existing SDK exports                                                                                                                                                            |
 | `rinzu.core`     | `panic`                                                                                                                                                                                                  |
 
-Use `rinzu.io.readSize` for packaged resource size and `rinzu.process.setExitStatus` for process exit status. The migration table below lists the compatibility spellings.
+Use `rinzu.io.readSize` for packaged resource size and `rinzu.process.setExitStatus` for process exit status.
 
 List and Map operations are documented in the [collection API reference](collections.md).
 
@@ -69,17 +69,13 @@ In `rinzu.number`, `bitAnd/Or/Xor/Not`, `shiftLeft/Right`, `wrappingAdd/Sub/Mul`
 
 ## Compatibility names
 
-The old source names still resolve during migration. Use the module on the right in new imports. When migrating `errorCode`, `errorContext`, `errorWithContext`, or `errorWithCause`, handle the optional result at the call site.
+The unqualified spellings below also resolve. Use the module on the right in new imports.
 
 | Old name               | Canonical API                 |
 | ---------------------- | ----------------------------- |
 | `panic`                | `rinzu.core.panic`            |
 | `error`                | `rinzu.error.create`          |
 | `errorMessage`         | `rinzu.error.message`         |
-| `errorCode`            | `rinzu.error.code`            |
-| `errorContext`         | `rinzu.error.context`         |
-| `errorWithContext`     | `rinzu.error.withContext`     |
-| `errorWithCause`       | `rinzu.error.withCause`       |
 | `errorCause`           | `rinzu.error.cause`           |
 | `errorCleanup`         | `rinzu.error.cleanup`         |
 | `errorSourceFile`      | `rinzu.error.sourceFileId`    |

@@ -81,7 +81,6 @@ fn compiled_record_calls_share_buffers_write_back_status_and_preserve_argument_r
             collect_every_allocation: true,
             ..Default::default()
         },
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -118,7 +117,6 @@ fn compiled_record_callbacks_catch_busy_and_discard_unentered_resources() {
             collect_every_allocation: true,
             ..Default::default()
         },
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -185,7 +183,6 @@ fn compiled_sdk_record_callbacks_preserve_private_capture_metadata_and_busy_erro
             collect_every_allocation: true,
             ..Default::default()
         },
-        None,
         Some(loaded),
     )
     .unwrap();
@@ -479,7 +476,6 @@ fn validated_record_descriptor_binds_exact_fields_to_the_shared_owner_schema() {
         &artifact.ir,
         "execute",
         BaselineOptions::default(),
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -641,8 +637,7 @@ fn compiled_record_calls_keep_native_copies_and_owner_roots_on_main_and_threads(
         ..Default::default()
     };
     let execute = |module: &rinzu_compiler::IrModule, packages| {
-        run_baseline_jit_with_package_bindings(module, "execute", options, None, Some(packages))
-            .unwrap()
+        run_baseline_jit_with_package_bindings(module, "execute", options, Some(packages)).unwrap()
     };
     let verify = |run: &rinzu_codegen::BaselineRun| {
         assert_eq!(run.result, Ok(2), "{run:?}");
@@ -689,14 +684,8 @@ fn compiled_record_calls_keep_native_copies_and_owner_roots_on_main_and_threads(
             std::thread::spawn(move || {
                 let packages =
                     rinzu_codegen::source_package::LoadedSourcePackages::load(&artifacts).unwrap();
-                run_baseline_jit_with_package_bindings(
-                    &module,
-                    "execute",
-                    options,
-                    None,
-                    Some(packages),
-                )
-                .unwrap()
+                run_baseline_jit_with_package_bindings(&module, "execute", options, Some(packages))
+                    .unwrap()
             })
         })
         .collect::<Vec<_>>();
@@ -714,7 +703,6 @@ fn compiled_record_calls_keep_native_copies_and_owner_roots_on_main_and_threads(
             &artifact.ir,
             entry,
             options,
-            None,
             Some(built.load_source_packages().unwrap()),
         )
         .unwrap();
@@ -731,7 +719,6 @@ fn compiled_record_calls_keep_native_copies_and_owner_roots_on_main_and_threads(
                 cancel_after_polls: Some(limit),
                 ..options
             },
-            None,
             Some(built.load_source_packages().unwrap()),
         )
         .unwrap();

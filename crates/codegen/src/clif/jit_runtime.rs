@@ -1,8 +1,6 @@
 //! Managed execution state and runtime entry points for the baseline JIT.
 use super::*;
-use crate::LoadedNativePackages;
 use core::ffi::c_void;
-use rinzu_abi::{ABI_VERSION, NativeInvocationContextV1};
 use rinzu_runtime::code::{CodeFrame, CodeVersion, CodeVersionId, CodeVersionState};
 use rinzu_runtime::data::{DataError, ManagedData, ManagedHandle, ManagedRoots, ManagedSlot};
 use rinzu_runtime::dispatch::VersionedDispatchCell;
@@ -18,7 +16,6 @@ pub(crate) fn run(
     module_ir: &IrModule,
     entry: &str,
     options: BaselineOptions,
-    native_packages: Option<LoadedNativePackages>,
     source_packages: Option<crate::source_package::LoadedSourcePackages>,
     arguments: Vec<Vec<u8>>,
     on_ready: Option<&mut dyn FnMut()>,
@@ -125,7 +122,6 @@ pub(crate) fn run(
         "rinzu_baseline_retain_return",
         baseline_retain_return as *const u8,
     );
-    jit_builder.symbol(NATIVE_INVOKE_SYMBOL, baseline_native_invoke as *const u8);
     for (name, address) in [
         ("prepare", native::prepare as *const u8),
         ("address", native::address as *const u8),
@@ -143,11 +139,6 @@ pub(crate) fn run(
     let mut module = JITModule::new(jit_builder);
     let runtime_functions = declare_runtime_functions(&mut module, module_ir, false, false, false)?;
     let functions = declare_managed_functions(&mut module, module_ir, Linkage::Local)?;
-    let native_imports = native_packages
-        .as_ref()
-        .map(LoadedNativePackages::export_bindings)
-        .unwrap_or_default();
-
     let mut compile = CompileEvidence {
         stack_map_count: 0,
         stack_map_entry_count: 0,
@@ -161,7 +152,6 @@ pub(crate) fn run(
             function_index,
             &functions,
             &runtime_functions,
-            &native_imports,
             false,
             &mut compile,
             None,
@@ -195,7 +185,6 @@ pub(crate) fn run(
     let mut runtime = BaselineRuntime::new(
         function_names,
         options,
-        native_packages,
         runtime_functions.data_schema.clone(),
         arguments,
     );
@@ -402,7 +391,6 @@ struct BaselineRuntime {
     managed_frames: Vec<CodeFrame>,
     trace_frames: Vec<rinzu_runtime::error_trace::TraceGuard>,
     host_trace: Option<rinzu_trace::TraceDocument>,
-    native_packages: Option<LoadedNativePackages>,
     source_native: NativeLedger,
     userdata: rinzu_runtime::data::NativeUserDataRegistry,
 }
@@ -411,7 +399,6 @@ impl BaselineRuntime {
     fn new(
         function_names: Vec<String>,
         options: BaselineOptions,
-        native_packages: Option<LoadedNativePackages>,
         data_schema: crate::data_schema::DataSchema,
         arguments: Vec<Vec<u8>>,
     ) -> Self {
@@ -470,7 +457,6 @@ impl BaselineRuntime {
             managed_frames: Vec::new(),
             trace_frames: Vec::new(),
             host_trace: None,
-            native_packages,
             source_native: NativeLedger::default(),
             userdata,
         }
@@ -1596,73 +1582,6 @@ extern "C" fn baseline_checked_arithmetic(
             runtime.fail(BaselineFailure::Arithmetic);
             0
         })
-    })
-}
-
-unsafe extern "C" fn invoke_native_handler(context: *mut c_void, handler: u64) -> i64 {
-    let Ok(handler) = usize::try_from(handler) else {
-        with_runtime(context.cast(), (), |runtime| {
-            runtime.fail(BaselineFailure::Unsupported);
-        });
-        return 0;
-    };
-    // SAFETY: the package call is synchronous and the validated JIT runtime,
-    // dispatch table, and code mapping remain live until it returns.
-    match unsafe { invoke_callback_trampoline(context.cast(), handler) } {
-        Ok(value) => value,
-        Err(_) => {
-            with_runtime(context.cast(), (), |runtime| {
-                runtime.fail(BaselineFailure::Unsupported);
-            });
-            0
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-extern "C" fn baseline_native_invoke(
-    context: *mut BaselineRuntime,
-    import_key: i64,
-    argument_count: i64,
-    argument_0: i64,
-    argument_1: i64,
-    argument_2: i64,
-    argument_3: i64,
-    argument_4: i64,
-    argument_5: i64,
-    argument_6: i64,
-    argument_7: i64,
-) -> i64 {
-    with_runtime(context, 0, |runtime| {
-        let Ok(argument_count) = usize::try_from(argument_count) else {
-            runtime.fail(BaselineFailure::Unsupported);
-            return 0;
-        };
-        if argument_count > 8 {
-            runtime.fail(BaselineFailure::Unsupported);
-            return 0;
-        }
-        let arguments = [
-            argument_0, argument_1, argument_2, argument_3, argument_4, argument_5, argument_6,
-            argument_7,
-        ];
-        let invocation = NativeInvocationContextV1 {
-            struct_size: size_of::<NativeInvocationContextV1>() as u32,
-            abi_version: ABI_VERSION,
-            runtime_context: context.cast(),
-            invoke_handler: Some(invoke_native_handler),
-        };
-        let Some(packages) = runtime.native_packages.as_ref() else {
-            runtime.fail(BaselineFailure::Unsupported);
-            return 0;
-        };
-        match packages.invoke(import_key as u64, &invocation, &arguments[..argument_count]) {
-            Ok(result) => result,
-            Err(_) => {
-                runtime.fail(BaselineFailure::Unsupported);
-                0
-            }
-        }
     })
 }
 

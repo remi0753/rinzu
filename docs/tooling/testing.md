@@ -105,7 +105,7 @@ Timeout and failure reporting do not make arbitrary native calls interruptible. 
 
 ## Read test results
 
-Use `--format json` for the `rinzu.test-report` schema. A file-test invocation uses version 2. Its `entries` array contains the selected files and any explicit document blocks. Each file entry has its own `cases` array. `summary` counts files and document blocks, while `caseSummary` counts named cases that started. Document-only invocations use version 1 with the document blocks in the top-level `cases` array.
+Use `--format json` for version 2 of the `rinzu.test-report` schema. Its `entries` array contains the selected files and any explicit document blocks. Each file entry has its own `cases` array. `summary` counts files and document blocks, while `caseSummary` counts named cases that started.
 
 File and documentation tests return 0 for a successful listing or run, and 1 for a failed run or when nothing matches. An interrupted run uses the signal-based exit code.
 

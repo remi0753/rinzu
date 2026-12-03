@@ -405,14 +405,6 @@ impl Checker<'_> {
                         "Error payload cannot contain Future, directly or through another value",
                     );
                 }
-                if self.contains_call_only_type(&ty, &mut HashSet::new()) {
-                    self.diagnostics.push(Diagnostic::error(
-                        DiagnosticCode::CallOnlyEscape,
-                        payload.range,
-                        "Error payload cannot retain a borrowed or call-only value",
-                        "store an owned value whose lifetime is valid for the Error",
-                    ));
-                }
                 if payload.optional {
                     self.ensure_option(&ty, payload.range, &error.name)
                 } else {

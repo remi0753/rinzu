@@ -13,10 +13,6 @@ fn explicit_native_null_to_option_preserves_jit_aot_result_semantics() {
     let root = std::env::temp_dir().join(format!("rinzu-m1-native-results-{}", std::process::id()));
     fixture::create(&root);
     let app = root.join("app");
-    let manifest = std::fs::read_to_string(app.join("rinzu.toml"))
-        .unwrap()
-        .replace("0.2", "0.5");
-    std::fs::write(app.join("rinzu.toml"), manifest).unwrap();
     for entry in ["fn main()", "async fn main()"] {
         // The fixture's objects.failure() deterministically produces only NULL.
         // General SDK wrappers should classify Error codes (M1.06), rather than

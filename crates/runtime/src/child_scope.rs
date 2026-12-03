@@ -2,7 +2,7 @@
 //! Lexical scope exit does not alter this ledger. Close seals admission and
 //! waits for all children, including children whose Future binding was dropped.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::thread::{self, ThreadId};
 
 use crate::failure::{Diagnostic, ErrorKind, Failure, FailureCause, SourcePosition};
@@ -16,7 +16,6 @@ pub enum ChildScopeError {
     AlreadyCompleted,
     PendingChildren,
     NotClosing,
-    NonRecoverable,
 }
 impl std::fmt::Display for ChildScopeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -39,9 +38,6 @@ pub struct ChildScope {
     closing: bool,
     finished: bool,
     outcome: Option<Failure>,
-    collect_all: bool,
-    errors: Vec<Failure>,
-    origins: BTreeSet<u64>,
 }
 
 impl Default for ChildScope {
@@ -58,44 +54,7 @@ impl ChildScope {
             closing: false,
             finished: false,
             outcome: None,
-            collect_all: false,
-            errors: Vec::new(),
-            origins: BTreeSet::new(),
         }
-    }
-    pub fn all() -> Self {
-        Self {
-            collect_all: true,
-            ..Self::new()
-        }
-    }
-    pub fn cancels_on_failure(&self, failure: &Failure) -> bool {
-        !self.collect_all || !failure.recoverable()
-    }
-    /// A child origin is stable across repeated await and the physical join.
-    /// Statements without a child origin are independent failures even at one source span.
-    pub fn record_error(
-        &mut self,
-        origin: Option<u64>,
-        failure: Failure,
-    ) -> Result<(), ChildScopeError> {
-        self.owner()?;
-        if self.finished || !self.collect_all {
-            return Err(ChildScopeError::Closed);
-        }
-        if !failure.recoverable() {
-            return Err(ChildScopeError::NonRecoverable);
-        }
-        if let Some(origin) = origin
-            && !self.origins.insert(origin)
-        {
-            return Ok(());
-        }
-        self.errors.push(failure);
-        Ok(())
-    }
-    pub fn errors(&self) -> Vec<Failure> {
-        self.errors.clone()
     }
     fn owner(&self) -> Result<(), ChildScopeError> {
         if thread::current().id() == self.owner {
@@ -304,9 +263,6 @@ impl ChildScope {
         {
             return Err(ChildScopeError::PendingChildren);
         }
-        if self.collect_all {
-            return self.finish_all();
-        }
         let parent_failed = self.outcome.is_some();
         for child in self.children.values() {
             if child.observed {
@@ -355,49 +311,6 @@ impl ChildScope {
             }
         }
         self.children.clear();
-        self.finished = true;
-        Ok(self.outcome.clone())
-    }
-    fn finish_all(&mut self) -> Result<Option<Failure>, ChildScopeError> {
-        if self.outcome.as_ref().is_some_and(Failure::recoverable) {
-            let failure = self.outcome.take().unwrap();
-            self.record_error(None, failure)?;
-        }
-        for (identity, child) in std::mem::take(&mut self.children) {
-            if child.observed {
-                continue;
-            }
-            let Some(mut failure) = child.completion.unwrap() else {
-                continue;
-            };
-            let expected_control = (child.expected_control
-                && failure.primary.cause == FailureCause::Cancelled)
-                || self.outcome.as_ref().is_some_and(|outcome| {
-                    failure.primary.cause == FailureCause::Cancelled
-                        || (outcome.primary.cause == FailureCause::Shutdown
-                            && failure.primary.cause == FailureCause::Shutdown)
-                });
-            if expected_control {
-                if failure.cleanup.is_empty() {
-                    continue;
-                }
-                failure = failure.without_primary().unwrap();
-            }
-            if failure.recoverable() {
-                self.record_error(Some(identity), failure)?;
-            } else if let Some(outcome) = &mut self.outcome {
-                outcome.append_cleanup(failure);
-            } else {
-                self.outcome = Some(failure);
-            }
-        }
-        for failure in &self.errors {
-            if let Some(outcome) = &mut self.outcome {
-                outcome.append_cleanup(failure.clone());
-            } else {
-                self.outcome = Some(failure.clone());
-            }
-        }
         self.finished = true;
         Ok(self.outcome.clone())
     }
@@ -564,5 +477,32 @@ mod tests {
             [FailureCause::Error(ErrorKind::Conversion).into()]
         );
         assert!(!result.recoverable());
+    }
+
+    #[test]
+    fn shutdown_keeps_cleanup_failure_without_repeating_child_shutdown() {
+        for cleanup in [false, true] {
+            let mut scope = ChildScope::new();
+            scope.admit(1).unwrap();
+            scope
+                .begin_close(Some(Failure::new(FailureCause::Shutdown)))
+                .unwrap();
+            let mut child = Failure::new(FailureCause::Shutdown);
+            if cleanup {
+                child
+                    .cleanup
+                    .push(FailureCause::Error(ErrorKind::Conversion).into());
+            }
+            scope.complete(1, Some(child)).unwrap();
+            let outcome = scope.finish_close().unwrap().unwrap();
+            assert_eq!(outcome.primary.cause, FailureCause::Shutdown);
+            assert_eq!(outcome.cleanup.len(), usize::from(cleanup));
+            assert!(
+                outcome
+                    .cleanup
+                    .iter()
+                    .all(|e| e.cause != FailureCause::Shutdown)
+            );
+        }
     }
 }

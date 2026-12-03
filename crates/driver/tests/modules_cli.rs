@@ -120,66 +120,24 @@ fn rejected(output: Output, expected: &str) {
 fn incompatible_archive_preserves_the_manifest_and_lock() {
     let fixture = Fixture::new();
     let manifest = fixture.path("app/rinzu.toml");
-    let mut original = fs::read_to_string(&manifest).unwrap();
-    original = original.replace("0.5", "0.4");
-    fs::write(&manifest, &original).unwrap();
+    let original = fs::read_to_string(&manifest).unwrap();
     let archive_path = fixture.path("values.tar.gz");
-    archive(&archive_path, "values", SDK, SOURCE);
+    archive(&archive_path, "values", &SDK.replace("0.5", "0.4"), SOURCE);
     rejected(
         fixture.cli(&["modules", "add", "values", "../values.tar.gz"]),
-        "project language 0.4 is below required language 0.5 (app -> values",
+        "unsupported language version `0.4`",
     );
     assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
     assert!(!fixture.path("app/rinzu.modules.lock").exists());
 
     let required = format!("{SDK}\n[requires]\ntoolchain = \"99.0.0\"\n");
     archive(&archive_path, "values", &required, SOURCE);
-    original = original.replace("0.4", "0.5");
-    fs::write(&manifest, &original).unwrap();
     rejected(
         fixture.cli(&["modules", "add", "values", "../values.tar.gz"]),
         "Rinzu 99.0.0 or later is required (app -> values)",
     );
     assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
     assert!(!fixture.path("app/rinzu.modules.lock").exists());
-}
-
-#[test]
-fn relock_updates_language_without_reselecting_an_archive() {
-    let fixture = Fixture::new();
-    archive(
-        &fixture.path("values.tar.gz"),
-        "values",
-        &SDK.replace("0.5", "0.4"),
-        SOURCE,
-    );
-    success(fixture.cli(&["modules", "add", "values", "../values.tar.gz"]));
-    let lock = fixture.path("app/rinzu.modules.lock");
-    let before: serde_json::Value = serde_json::from_slice(&fs::read(&lock).unwrap()).unwrap();
-    let manifest = fixture.path("app/rinzu.toml");
-    let lower = fs::read_to_string(&manifest).unwrap().replace("0.5", "0.4");
-    fs::write(&manifest, &lower).unwrap();
-    fs::remove_file(fixture.path("values.tar.gz")).unwrap();
-    rejected(
-        fixture.cli(&["modules", "sync", "--offline"]),
-        "does not match",
-    );
-    success(fixture.cli(&["modules", "relock"]));
-    let after: serde_json::Value = serde_json::from_slice(&fs::read(&lock).unwrap()).unwrap();
-    assert_ne!(
-        before["packages"][0]["declarations_sha256"],
-        after["packages"][0]["declarations_sha256"]
-    );
-    assert_eq!(before["packages"][1], after["packages"][1]);
-    success(fixture.cli(&["modules", "sync", "--offline"]));
-    success(fixture.cli(&["check", "."]));
-
-    fs::write(&manifest, lower.replace("values.tar.gz", "other.tar.gz")).unwrap();
-    rejected(fixture.cli(&["modules", "relock"]), "does not match");
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&fs::read(lock).unwrap()).unwrap(),
-        after
-    );
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

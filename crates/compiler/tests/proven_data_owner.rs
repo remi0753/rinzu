@@ -225,7 +225,7 @@ fn native_and_transitive_native_calls_keep_the_next_checkpoint_checked() {
             if matches!(&o.kind,O::ManagedCall{target,..}if target=="nativeChild")
                 || matches!(
                     o.kind,
-                    O::ReleaseNativeCall { .. } | O::NativeCall { .. } | O::SourceNativeCall { .. }
+                    O::ReleaseNativeCall { .. } | O::SourceNativeCall { .. }
                 )
             {
                 for (j, next) in b.operations.iter().enumerate().skip(i + 1) {

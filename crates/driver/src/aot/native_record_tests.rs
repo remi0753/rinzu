@@ -80,7 +80,6 @@ fn warm_native_record_storage_is_reused_in_jit_source_async_compiled_async_and_c
             collect_every_allocation: true,
             ..Default::default()
         },
-        None,
         Some(load()),
     )
     .unwrap();
@@ -199,6 +198,11 @@ fn sdk_supplant_callbacks_retain_private_class_capture_metadata_across_backends(
 
 #[test]
 fn sqlite_class_observers_and_cancellation_match_c_aot_and_sanitizers() {
+    if crate::ran_process_counter_test_in_child(
+        "aot::native_record_tests::sqlite_class_observers_and_cancellation_match_c_aot_and_sanitizers",
+    ) {
+        return;
+    }
     use rinzu_runtime::failure::FailureCause;
     let root =
         std::env::temp_dir().join(format!("rinzu-aot-sqlite-observer-{}", std::process::id()));
@@ -270,7 +274,6 @@ fn exact_header_record_and_callback_types_preserve_aliases_across_backends() {
             collect_every_allocation: true,
             ..Default::default()
         },
-        None,
         Some(load()),
     )
     .unwrap();

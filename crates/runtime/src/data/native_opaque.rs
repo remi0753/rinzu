@@ -44,7 +44,6 @@ impl ManagedData {
             heap.allocate(
                 OPAQUE_TYPE,
                 &[HeapValue::Integer(ty as i64), HeapValue::Integer(0)],
-                FinalizerPolicy::None,
             )
             .map_err(DataError::from),
         )?;

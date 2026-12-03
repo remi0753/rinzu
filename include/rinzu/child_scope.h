@@ -19,31 +19,18 @@ typedef struct rinzu_child {
   rinzu_failure_t failure;
   struct rinzu_child *next, *previous, *index_next;
 } rinzu_child_t;
-typedef struct rinzu_child_error {
-  uint64_t origin;
-  int has_origin;
-  rinzu_failure_t failure;
-  struct rinzu_child_error *next;
-} rinzu_child_error_t;
 typedef struct {
   pthread_t owner;
   uint64_t task_identity, admissions;
-  uint64_t *admission_counter;
   rinzu_child_t *children, *children_tail;
   rinzu_child_t **child_index;
   size_t child_count, child_capacity;
   int closing, finished;
   rinzu_failure_t outcome;
-  int collect_all;
-  rinzu_child_error_t *errors, *errors_tail;
 } rinzu_child_scope_t;
 static inline void rinzu_child_init(rinzu_child_scope_t *scope) {
   *scope = (rinzu_child_scope_t){0};
   scope->owner = pthread_self();
-}
-static inline void rinzu_child_init_all(rinzu_child_scope_t *scope) {
-  rinzu_child_init(scope);
-  scope->collect_all = 1;
 }
 static inline void rinzu_child_owner(const rinzu_child_scope_t *scope) {
   if (!rinzu_thread_equal(scope->owner, pthread_self()))
@@ -283,84 +270,6 @@ static inline void rinzu_child_append_traced_error(rinzu_failure_t *outcome, int
   rinzu_child_append_error(outcome, cause, source, error);
   outcome->tail->trace = rinzu_error_trace_copy(trace);
 }
-static inline int rinzu_child_cancels_on_failure(const rinzu_child_scope_t *scope,
-                                                 const rinzu_failure_t *failure) {
-  rinzu_failure_state_t state = {.current = *failure};
-  return !scope->collect_all || !rinzu_failure_recoverable(&state);
-}
-static inline int rinzu_child_record_error(rinzu_child_scope_t *scope, uint64_t origin,
-                                           int has_origin, const rinzu_failure_t *failure) {
-  rinzu_child_owner(scope);
-  if (scope->finished || !scope->collect_all)
-    return RINZU_CHILD_CLOSED;
-  rinzu_failure_state_t state = {.current = *failure};
-  if (!rinzu_failure_recoverable(&state))
-    rinzu_failure_fatal();
-  for (rinzu_child_error_t *error = scope->errors; error; error = error->next)
-    if (has_origin && error->has_origin && error->origin == origin)
-      return RINZU_CHILD_OK;
-  rinzu_child_error_t *error = rinzu_failure_allocate(sizeof(*error));
-  error->origin = origin;
-  error->has_origin = has_origin;
-  error->failure = rinzu_failure_copy(failure);
-  if (scope->errors_tail)
-    scope->errors_tail->next = error;
-  else
-    scope->errors = error;
-  scope->errors_tail = error;
-  return RINZU_CHILD_OK;
-}
-static inline void rinzu_child_merge(rinzu_failure_t *outcome, const rinzu_failure_t *failure) {
-  if (!outcome->primary) {
-    *outcome = rinzu_failure_copy(failure);
-    return;
-  }
-  rinzu_child_append_traced_error(outcome, failure->primary, failure->primary_source,
-                                  failure->primary_error, failure->primary_trace);
-  for (rinzu_diagnostic_node_t *node = failure->head; node; node = node->next)
-    rinzu_child_append_traced_error(outcome, node->cause, node->source, node->error, node->trace);
-}
-static inline int rinzu_child_finish_all(rinzu_child_scope_t *scope) {
-  if (scope->outcome.primary && !rinzu_child_cancels_on_failure(scope, &scope->outcome)) {
-    if (rinzu_child_record_error(scope, 0, 0, &scope->outcome))
-      rinzu_failure_fatal();
-    rinzu_failure_release(scope->outcome);
-    scope->outcome = (rinzu_failure_t){0};
-  }
-  while (scope->children) {
-    rinzu_child_t *child = scope->children;
-    scope->children = child->next;
-    rinzu_failure_t failure = child->failure;
-    if (!child->observed &&
-        ((child->expected_control && failure.primary == 2) ||
-         (scope->outcome.primary &&
-          (failure.primary == 2 || (scope->outcome.primary == 4 && failure.primary == 4))))) {
-      if (failure.head) {
-        failure.primary = failure.head->cause;
-        failure.primary_source = failure.head->source;
-        failure.primary_error = failure.head->error;
-        failure.primary_trace = failure.head->trace;
-        failure.head = failure.head->next;
-      } else
-        failure.primary = 0;
-    }
-    if (!child->observed && failure.primary) {
-      if (!rinzu_child_cancels_on_failure(scope, &failure)) {
-        if (rinzu_child_record_error(scope, child->identity, 1, &failure))
-          rinzu_failure_fatal();
-      } else
-        rinzu_child_merge(&scope->outcome, &failure);
-    }
-    rinzu_failure_release(child->failure);
-    free(child);
-  }
-  for (rinzu_child_error_t *error = scope->errors; error; error = error->next)
-    rinzu_child_merge(&scope->outcome, &error->failure);
-  scope->children_tail = NULL;
-  rinzu_child_index_dispose(scope);
-  scope->finished = 1;
-  return RINZU_CHILD_OK;
-}
 static inline int rinzu_child_interrupt_close(rinzu_child_scope_t *scope,
                                               rinzu_source_position_t source, int64_t cause) {
   rinzu_child_owner(scope);
@@ -393,8 +302,6 @@ static inline int rinzu_child_finish_close(rinzu_child_scope_t *scope) {
   for (rinzu_child_t *child = scope->children; child; child = child->next)
     if (!child->completed)
       return RINZU_CHILD_PENDING;
-  if (scope->collect_all)
-    return rinzu_child_finish_all(scope);
   int parent_failed = !!scope->outcome.primary;
   while (scope->children) {
     rinzu_child_t *child = scope->children;
@@ -444,12 +351,6 @@ static inline void rinzu_child_dispose(rinzu_child_scope_t *scope) {
       scope->child_index || scope->child_capacity)
     rinzu_failure_fatal();
   rinzu_failure_release(scope->outcome);
-  while (scope->errors) {
-    rinzu_child_error_t *error = scope->errors;
-    scope->errors = error->next;
-    rinzu_failure_release(error->failure);
-    free(error);
-  }
   *scope = (rinzu_child_scope_t){0};
 }
 #endif

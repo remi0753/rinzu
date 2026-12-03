@@ -1,8 +1,7 @@
 use crate::{AbiScalar, FunctionReferenceType, Type, ast::Module};
 use std::collections::HashSet;
 
-/// Public module members resolve to the same intrinsic identities as the
-/// compatibility spellings. Only these names are offered by completion.
+/// Public module members and their checked intrinsic identities.
 pub(crate) const PUBLIC_MODULES: &[(&str, &[(&str, &str)])] = &[
     ("rinzu.core", &[("panic", "panic")]),
     (
@@ -111,14 +110,6 @@ const SPECIAL_FUNCTIONS: &[&str] = &[
     "setProcessExitStatus",
 ];
 
-pub(crate) fn legacy_core_member(name: &str) -> Option<String> {
-    (SPECIAL_FUNCTIONS.contains(&name)
-        || crate::DataOperation::ALL
-            .into_iter()
-            .any(|op| op.name() == name && !name.starts_with('$')))
-    .then(|| format!("rinzu.core::{name}"))
-}
-
 pub(crate) fn function_name(path: &[String]) -> Option<&str> {
     let [name] = path else { return None };
     let name = name.strip_prefix("rinzu.core::").unwrap_or(name);
@@ -218,10 +209,7 @@ pub(crate) fn data_signature(op: crate::DataOperation, input: &Type) -> Option<(
         (BytesTrim, Type::Bytes) => (vec![Type::Bytes, Type::Bytes], Type::Bytes),
         (BytesLowerAscii, Type::Bytes) => (vec![Type::Bytes], Type::Bytes),
         (ErrorCreate, Type::Int) => (vec![Type::Int, Type::String], Type::Error),
-        (ErrorCode, Type::Error) => (vec![Type::Error], Type::Int),
-        (ErrorMessage | ErrorContext, Type::Error) => (vec![Type::Error], Type::String),
-        (ErrorWithContext, Type::Error) => (vec![Type::Error, Type::String], Type::Error),
-        (ErrorWithCause, Type::Error) => (vec![Type::Error, Type::Error], Type::Error),
+        (ErrorMessage, Type::Error) => (vec![Type::Error], Type::String),
         (ErrorCodeOption, Type::Error) => (vec![Type::Error], option(&Type::Int)),
         (ErrorContextOption, Type::Error) => (vec![Type::Error], option(&Type::String)),
         (ErrorWithContextOption, Type::Error) => {
@@ -385,14 +373,7 @@ mod tests {
             } else {
                 format!("rinzu.core::{name}")
             };
-            let public = (!name.starts_with('$') || name.starts_with("$error::"))
-                && !matches!(
-                    operation,
-                    DataOperation::ErrorCode
-                        | DataOperation::ErrorContext
-                        | DataOperation::ErrorWithContext
-                        | DataOperation::ErrorWithCause
-                );
+            let public = !name.starts_with('$') || name.starts_with("$error::");
             assert_eq!(ids.contains(id.as_str()), public, "{operation:?}");
         }
         for name in SPECIAL_FUNCTIONS {

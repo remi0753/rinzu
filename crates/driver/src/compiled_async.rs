@@ -10,7 +10,7 @@ use rinzu_codegen::{
     BaselineAotObject, CompiledRuntimeLibrary, PreparedAsyncJit, source_async_jit_plans,
 };
 use rinzu_compiler::{FrontendArtifact, Manifest};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::ffi::{CString, OsString, c_char};
 use std::path::{Path, PathBuf};
 
@@ -168,12 +168,6 @@ fn run_configured(
     let runtime_image = RUNTIME_IMAGE;
     let _timing = rinzu_compiler::timing::span("jit.total");
     crate::jit_progress::phase("Compiling JIT code");
-    let native_bindings = artifact
-        .sdk_packages
-        .iter()
-        .flat_map(|package| &package.native_imports)
-        .map(|import| (import.export_name.clone(), import.import_key))
-        .collect::<HashMap<_, _>>();
     let plans_timing = rinzu_compiler::timing::span("jit.plans");
     let aot = source_async_jit_plans(&artifact.ir, "main").map_err(|error| {
         crate::cli_diagnostics::stage_failure(
@@ -194,7 +188,6 @@ fn run_configured(
                 manifest,
                 artifact,
                 &aot,
-                &native_bindings,
                 &symbols,
                 options.frontend_generation,
             )
@@ -245,7 +238,6 @@ struct PreparedRuntime {
     library: PathBuf,
     sdk_cache: Vec<crate::source_native_package::PendingEarlySdkCache>,
     native: Option<rinzu_codegen::aot_native::NativeAot>,
-    legacy_imports: Vec<rinzu_codegen::NativePackageArtifact>,
 }
 
 const RUNTIME_IMAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/rinzu_jit_runtime"));
@@ -289,21 +281,12 @@ fn prepare_runtime(
         .iter_mut()
         .filter_map(|package| package.pending_early_cache.take())
         .collect();
-    let imports = artifact
-        .sdk_packages
-        .iter()
-        .flat_map(|package| &package.native_imports)
-        .filter(|import| import.runtime_service.is_none())
-        .cloned()
-        .collect::<Vec<_>>();
     let bundle = built.directory.join("source-packages");
     let publication = crate::input::publication_directory(manifest, artifact, &built.directory);
     crate::source_package_bundle::save_to(&built.source_packages, &[&bundle, &publication])?;
     let native = crate::aot_source_native::static_app(
         aot,
         &built.source_packages,
-        &imports,
-        &crate::aot::file_read_imports(artifact)?,
         &bundle,
         crate::app_layout::Layout::Sidecars,
     )?;
@@ -319,7 +302,6 @@ fn prepare_runtime(
         library,
         sdk_cache,
         native,
-        legacy_imports: built.artifacts,
     })
 }
 
@@ -387,16 +369,12 @@ fn runtime_symbol_names(aot: &BaselineAotObject) -> Vec<String> {
         "resolve_dispatch",
         "leave_dispatch",
         "retain_return",
-        "native_invoke",
         "async_spawn",
         "async_await",
         "async_call",
         "async_service",
-        "task_scope",
         "task_error_origin",
         "check_local",
-        "record_task_error",
-        "take_task_errors",
     ] {
         symbols.push(format!("rinzu_baseline_{symbol}"));
     }
@@ -461,38 +439,13 @@ fn run_image(
             names.push("rinzu_aot_supplant_api".into());
         }
     }
-    let mut symbols: BTreeMap<_, _> = names
+    let symbols: BTreeMap<_, _> = names
         .into_iter()
         .map(|symbol| {
             let address = library.symbol(&symbol).map_err(|error| error.to_string())?;
             Ok((symbol, address))
         })
         .collect::<Result<_, String>>()?;
-    let mut imports = Vec::new();
-    for artifact in &runtime.legacy_imports {
-        let image = CompiledRuntimeLibrary::open(&artifact.library).map_err(|error| {
-            format!(
-                "load legacy native SDK {}: {error:#}",
-                artifact.package_name
-            )
-        })?;
-        for import in artifact
-            .imports
-            .iter()
-            .filter(|import| import.runtime_service.is_none())
-        {
-            let address = image
-                .symbol(&import.symbol)
-                .map_err(|error| error.to_string())?;
-            if symbols
-                .insert(import.symbol.clone(), address)
-                .is_some_and(|previous| previous != address)
-            {
-                return Err(format!("duplicate native JIT symbol {}", import.symbol));
-            }
-        }
-        imports.push(image);
-    }
     let code = managed.publish(symbols).map_err(|error| {
         crate::cli_diagnostics::stage_failure(
             None,

@@ -3,12 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc::Receiver};
 use std::thread::ScopedJoinHandle;
 
-use rinzu_codegen::NativePackageArtifact;
 use rinzu_compiler::ResolvedSdkPackage;
 
 pub struct BuiltNativePackages {
     pub directory: PathBuf,
-    pub artifacts: Vec<NativePackageArtifact>,
     pub source_packages: Vec<crate::source_native_package::BuiltSourcePackage>,
     pub dependency_digests: std::collections::BTreeMap<String, String>,
     pub explicit_link_inputs: std::collections::BTreeMap<String, String>,
@@ -197,7 +195,6 @@ pub(crate) struct PreparedDependencies {
 
 pub(crate) fn can_prepare_independently(package: &ResolvedSdkPackage) -> bool {
     package.source.is_some()
-        && package.native_imports.is_empty()
         && package.manifest.dependencies.is_empty()
         && rinzu_compiler::standard_library::dependencies(&package.manifest.name).is_empty()
         && !package.manifest.native.sources.is_empty()
@@ -380,7 +377,6 @@ fn build_artifact_into(
     if let Some(source) = &artifact.source_interface {
         let package = ResolvedSdkPackage {
             manifest: manifest.clone(),
-            native_imports: Vec::new(),
             source: Some(source.clone()),
         };
         let directory = built.directory.join("root-native");
@@ -534,12 +530,11 @@ fn build_into_directory(
     early: Option<&EarlySdk<'_>>,
     toolchain: &Arc<BuildToolchain>,
 ) -> Result<BuiltNativePackages, String> {
-    let artifacts = Vec::new();
     let mut explicit_link_inputs = std::collections::BTreeMap::new();
     let mut dependencies = Vec::new();
     let mut outputs = Vec::new();
     for (index, package) in packages.iter().enumerate() {
-        if package.source.is_none() || !package.native_imports.is_empty() {
+        if package.source.is_none() {
             return Err(format!(
                 "SDK package {} requires checked source declarations",
                 package.manifest.name
@@ -624,7 +619,6 @@ fn build_into_directory(
     }
     Ok(BuiltNativePackages {
         directory: directory.to_owned(),
-        artifacts,
         source_packages,
         dependency_digests,
         explicit_link_inputs,

@@ -71,16 +71,14 @@ impl AsyncJitCompiler {
     pub fn prepare(
         &self,
         ir: &IrModule,
-        native_imports: &HashMap<String, u64>,
         record: bool,
     ) -> Result<(PreparedAsyncJit, Option<AsyncJitImage>)> {
-        self.prepare_with_cache(ir, native_imports, record, None)
+        self.prepare_with_cache(ir, record, None)
     }
 
     pub fn prepare_with_cache(
         &self,
         ir: &IrModule,
-        native_imports: &HashMap<String, u64>,
         record: bool,
         cache: Option<&mut dyn AsyncJitFunctionCache>,
     ) -> Result<(PreparedAsyncJit, Option<AsyncJitImage>)> {
@@ -108,7 +106,6 @@ impl AsyncJitCompiler {
                 index,
                 &functions,
                 &runtime,
-                native_imports,
                 false,
                 &mut prepared.compile,
                 None,

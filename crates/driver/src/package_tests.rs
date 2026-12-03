@@ -255,14 +255,6 @@ impl Entry<'_> {
     }
 }
 
-fn entries_key(report: &Value) -> &'static str {
-    if report["version"] == 2 {
-        "entries"
-    } else {
-        "cases"
-    }
-}
-
 fn print_report(report: &Value, json_output: bool) -> Result<(), String> {
     if json_output {
         println!(
@@ -270,7 +262,7 @@ fn print_report(report: &Value, json_output: bool) -> Result<(), String> {
             serde_json::to_string(report).map_err(|e| e.to_string())?
         );
     } else {
-        if let Some(cases) = report[entries_key(report)].as_array() {
+        if let Some(cases) = report["entries"].as_array() {
             for case in cases {
                 let status = case["status"].as_str().unwrap_or("not-run");
                 let identity = case["identity"].as_str().unwrap_or("?");
@@ -410,12 +402,9 @@ pub(crate) fn run(arguments: impl Iterator<Item = String>) -> Result<(), String>
         parsed.native.normalize(&manifest)?;
         Ok((manifest, cases))
     });
-    let mut report = json!({"schema":"rinzu.test-report","version":if files.is_some() {2} else {1},"mode":if options.list {"list"} else {"run"},"target":rinzu_runtime::current_target(),"semantics":rinzu_compiler::LANGUAGE_SEMANTICS_REVISION,"diagnostics":[],"summary":{"selected":0,"passed":0,"failed":0,"notRun":0}});
-    let entries_key = entries_key(&report);
-    report[entries_key] = json!([]);
-    if files.is_some() {
-        report["caseSummary"] = json!({"selected":0,"passed":0,"failed":0});
-    }
+    let mut report = json!({"schema":"rinzu.test-report","version":2,"mode":if options.list {"list"} else {"run"},"target":rinzu_runtime::current_target(),"semantics":rinzu_compiler::LANGUAGE_SEMANTICS_REVISION,"diagnostics":[],"summary":{"selected":0,"passed":0,"failed":0,"notRun":0}});
+    report["entries"] = json!([]);
+    report["caseSummary"] = json!({"selected":0,"passed":0,"failed":0});
     let (manifest, cases) = match checked {
         Ok(value) => value,
         Err(errors) => {
@@ -523,7 +512,7 @@ pub(crate) fn run(arguments: impl Iterator<Item = String>) -> Result<(), String>
     let passed = rows.iter().filter(|r| r["status"] == "pass").count();
     let not_run = rows.iter().filter(|r| r["status"] == "not-run").count();
     let failed = rows.len() - passed - not_run;
-    if files.is_some() {
+    {
         let mut named_selected = 0;
         let mut named_passed = 0;
         for case in rows
@@ -536,7 +525,7 @@ pub(crate) fn run(arguments: impl Iterator<Item = String>) -> Result<(), String>
         }
         report["caseSummary"] = json!({"selected":named_selected,"passed":named_passed,"failed":named_selected-named_passed});
     }
-    report[entries_key] = json!(rows);
+    report["entries"] = json!(rows);
     report["diagnostics"] = json!(worker_diagnostics);
     report["outputByteBudget"] = json!(REPORT_OUTPUT_LIMIT);
     report["summary"] =

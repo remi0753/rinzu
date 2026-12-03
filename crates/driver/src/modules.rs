@@ -12,9 +12,8 @@ use rinzu_compiler::{
     ArchiveDependency, ArchivePin, DependencySource, Diagnostic, DiagnosticCode, FileId, Manifest,
     ModulesLock, PackageId, PackageKind, PackageLocation, PackageProvider, PackageSource,
     ResolvedGraph, ResolvedPackage, SourceCache, SourceRange, SourceSnapshot, find_manifest,
-    load_manifest, load_manifest_text, load_resolved_manifest, refresh_modules_lock,
-    resolve_installed_graph, resolve_package_graph, set_archive_dependency, valid_archive_locator,
-    valid_package_name,
+    load_manifest, load_manifest_text, load_resolved_manifest, resolve_installed_graph,
+    resolve_package_graph, set_archive_dependency, valid_archive_locator, valid_package_name,
 };
 
 use archive::{Request, Store};
@@ -30,7 +29,7 @@ fn execute(arguments: &[String]) -> Result<()> {
     let command: Vec<_> = arguments.iter().map(String::as_str).collect();
     let offline = match command.as_slice() {
         ["sync", "--offline"] => true,
-        ["sync" | "relock"] | ["add", _, _] => false,
+        ["sync"] | ["add", _, _] => false,
         _ => return Err("invalid modules arguments. See `rinzu modules --help`.".into()),
     };
     let cwd = std::env::current_dir()?.canonicalize()?;
@@ -38,9 +37,6 @@ fn execute(arguments: &[String]) -> Result<()> {
     let project = path.parent().expect("manifest has parent");
     let state = project::snapshot(project)?;
     let root = load_manifest_text(&path, &state.manifest).map_err(manifest_error)?;
-    if command == ["relock"] {
-        return relock(project, &state, root);
-    }
     let lock = state
         .lock
         .as_ref()
@@ -62,27 +58,6 @@ fn execute(arguments: &[String]) -> Result<()> {
             false,
         )
     }
-}
-
-fn relock(project: &Path, state: &State, root: Manifest) -> Result<()> {
-    if state.lock.is_none() {
-        return Err("missing rinzu.modules.lock; add an SDK first".into());
-    }
-    let mut cache = SourceCache::default();
-    let mut sources = SourceSnapshot::new(&mut cache, Default::default());
-    let lock = refresh_modules_lock(root, &mut sources).map_err(diagnostics)?;
-    let mut lock = serde_json::to_string_pretty(&lock)?;
-    lock.push('\n');
-    project::update(
-        project,
-        state,
-        State {
-            manifest: state.manifest.clone(),
-            lock: Some(lock),
-        },
-    )?;
-    println!("refreshed dependency declarations");
-    Ok(())
 }
 
 fn add(

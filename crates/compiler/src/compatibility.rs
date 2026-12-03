@@ -1,9 +1,8 @@
 //! Language and release requirements for a resolved source graph.
 use crate::package::package_diagnostic;
-use crate::{Diagnostic, Manifest, PackageId, PackageSource, ResolvedGraph};
+use crate::{Diagnostic, Manifest, ResolvedGraph};
 
 pub const LANGUAGE: &str = "0.5";
-pub const LANGUAGES: &[&str] = &["0.1", "0.2", "0.3", "0.4", LANGUAGE];
 pub const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
 pub(crate) fn version_parts<const N: usize>(value: &str) -> Option<[u32; N]> {
@@ -33,16 +32,8 @@ pub fn validate_graph(graph: &ResolvedGraph) -> Result<(), Vec<Diagnostic>> {
             "invoke the selected local Rinzu toolchain",
         ));
     }
-    let root_language = supported_language(graph, ResolvedGraph::ROOT)?;
-    let mut minimum_language = None;
     let mut minimum_release = None;
     for (id, package) in graph.packages() {
-        let language = supported_language(graph, id)?;
-        if matches!(package.location.source, PackageSource::Archive(_))
-            && minimum_language.is_none_or(|(previous, _)| language > previous)
-        {
-            minimum_language = Some((language, id));
-        }
         if let Some(required) = &package.manifest.minimum_toolchain {
             let version = version_parts::<3>(required).ok_or_else(|| {
                 diagnostic(
@@ -55,22 +46,6 @@ pub fn validate_graph(graph: &ResolvedGraph) -> Result<(), Vec<Diagnostic>> {
                 minimum_release = Some((version, id));
             }
         }
-    }
-    if let Some((required, id)) = minimum_language
-        && root_language < required
-    {
-        let dependency = &graph.package(id).manifest;
-        return Err(diagnostic(
-            root,
-            format!(
-                "project language {} is below required language {} ({}, declared in {})",
-                root.language,
-                dependency.language,
-                graph.dependency_path(id),
-                dependency.root.join("rinzu.toml").display()
-            ),
-            "set the project's language to a supported level that meets the SDK requirements",
-        ));
     }
     if let Some((required, id)) = minimum_release
         && !release_at_least(required)
@@ -87,27 +62,6 @@ pub fn validate_graph(graph: &ResolvedGraph) -> Result<(), Vec<Diagnostic>> {
         ));
     }
     Ok(())
-}
-
-fn supported_language(graph: &ResolvedGraph, id: PackageId) -> Result<[u32; 2], Vec<Diagnostic>> {
-    let manifest = &graph.package(id).manifest;
-    if let Some(version) = version_parts(&manifest.language)
-        && LANGUAGES.contains(&manifest.language.as_str())
-    {
-        return Ok(version);
-    }
-    Err(diagnostic(
-        manifest,
-        format!(
-            "unsupported language version `{}` ({}; running Rinzu {RELEASE})",
-            manifest.language,
-            graph.dependency_path(id)
-        ),
-        format!(
-            "use a Rinzu toolchain that supports the language; this release supports {}",
-            LANGUAGES.join(", ")
-        ),
-    ))
 }
 
 fn release_at_least(minimum: [u32; 3]) -> bool {

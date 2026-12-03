@@ -22,10 +22,7 @@ pub(crate) fn callback_type(ty: &SourceAbiType) -> Result<Type> {
         SourceAbiType::Scalar(scalar) => Type::from_scalar(*scalar),
         SourceAbiType::String => Type::String,
         SourceAbiType::Bytes(length) => Type::FixedBytes(*length),
-        SourceAbiType::Opaque(name) => Type::Native {
-            name: name.clone(),
-            call_only: false,
-        },
+        SourceAbiType::Opaque(name) => Type::Native { name: name.clone() },
         SourceAbiType::Record(name) | SourceAbiType::UserData(name) => Type::Named(name.clone()),
         _ => anyhow::bail!("invalid managed callback ABI type"),
     })

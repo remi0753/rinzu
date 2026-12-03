@@ -491,7 +491,6 @@ mod evidence_tests {
                     ..Default::default()
                 },
                 None,
-                None,
                 vec![value.as_bytes().to_vec()],
             )
             .unwrap();

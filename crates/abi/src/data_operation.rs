@@ -19,11 +19,9 @@ pub enum DataOperation {
     BytesConcat = 14,
     BytesCopy = 15,
     ErrorCreate = 16,
-    ErrorCode = 17,
+
     ErrorMessage = 18,
-    ErrorContext = 19,
-    ErrorWithContext = 20,
-    ErrorWithCause = 21,
+
     ErrorCause = 22,
     ErrorCleanup = 23,
     ErrorSourceFile = 24,
@@ -104,7 +102,7 @@ pub enum DataOperation {
 }
 
 impl DataOperation {
-    pub const ALL: [Self; 99] = [
+    pub const ALL: [Self; 95] = [
         Self::ListLength,
         Self::ListGet,
         Self::ListAppend,
@@ -122,11 +120,7 @@ impl DataOperation {
         Self::BytesConcat,
         Self::BytesCopy,
         Self::ErrorCreate,
-        Self::ErrorCode,
         Self::ErrorMessage,
-        Self::ErrorContext,
-        Self::ErrorWithContext,
-        Self::ErrorWithCause,
         Self::ErrorCause,
         Self::ErrorCleanup,
         Self::ErrorSourceFile,
@@ -297,14 +291,14 @@ impl DataOperation {
             Self::BytesAllIn => "bytesAllIn",
             Self::BytesTrim => "bytesTrim",
             Self::ErrorCreate => "error",
-            Self::ErrorCode => "errorCode",
+
             Self::ErrorCodeOption => "$error::code",
             Self::ErrorMessage => "errorMessage",
-            Self::ErrorContext => "errorContext",
+
             Self::ErrorContextOption => "$error::context",
-            Self::ErrorWithContext => "errorWithContext",
+
             Self::ErrorWithContextOption => "$error::withContext",
-            Self::ErrorWithCause => "errorWithCause",
+
             Self::ErrorWithCauseOption => "$error::withCause",
             Self::ErrorCause => "errorCause",
             Self::ErrorCleanup => "errorCleanup",
@@ -397,14 +391,14 @@ impl DataOperation {
             Self::BytesLowerAscii => 1,
             Self::BytesContainsAny | Self::BytesAllIn | Self::BytesTrim => 2,
             Self::ErrorCreate => 2,
-            Self::ErrorCode => 1,
+
             Self::ErrorCodeOption => 1,
             Self::ErrorMessage => 1,
-            Self::ErrorContext => 1,
+
             Self::ErrorContextOption => 1,
-            Self::ErrorWithContext => 2,
+
             Self::ErrorWithContextOption => 2,
-            Self::ErrorWithCause => 2,
+
             Self::ErrorWithCauseOption => 2,
             Self::ErrorCause => 1,
             Self::ErrorCleanup => 1,
@@ -504,14 +498,14 @@ impl DataOperation {
             Self::BytesAllIn => "RINZU_DATA_BYTES_ALL_IN",
             Self::BytesTrim => "RINZU_DATA_BYTES_TRIM",
             Self::ErrorCreate => "RINZU_DATA_ERROR_CREATE",
-            Self::ErrorCode => "RINZU_DATA_ERROR_CODE",
+
             Self::ErrorCodeOption => "RINZU_DATA_ERROR_CODE_OPTION",
             Self::ErrorMessage => "RINZU_DATA_ERROR_MESSAGE",
-            Self::ErrorContext => "RINZU_DATA_ERROR_CONTEXT",
+
             Self::ErrorContextOption => "RINZU_DATA_ERROR_CONTEXT_OPTION",
-            Self::ErrorWithContext => "RINZU_DATA_ERROR_WITH_CONTEXT",
+
             Self::ErrorWithContextOption => "RINZU_DATA_ERROR_WITH_CONTEXT_OPTION",
-            Self::ErrorWithCause => "RINZU_DATA_ERROR_WITH_CAUSE",
+
             Self::ErrorWithCauseOption => "RINZU_DATA_ERROR_WITH_CAUSE_OPTION",
             Self::ErrorCause => "RINZU_DATA_ERROR_CAUSE",
             Self::ErrorCleanup => "RINZU_DATA_ERROR_CLEANUP",

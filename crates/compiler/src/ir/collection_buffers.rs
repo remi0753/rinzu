@@ -103,8 +103,7 @@ impl Visitor for Uses<'_> {
             StatementKind::TryErrors { .. }
             | StatementKind::TryAll { .. }
             | StatementKind::TryCatch { .. }
-            | StatementKind::TryFinally { .. }
-            | StatementKind::TaskScope { .. } => self.exits_scope = true,
+            | StatementKind::TryFinally { .. } => self.exits_scope = true,
             _ => {}
         }
     }

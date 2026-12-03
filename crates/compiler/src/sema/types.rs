@@ -22,18 +22,9 @@ pub enum Type {
     List(Box<Type>),
     Map(Box<Type>, Box<Type>),
     Future(Box<Type>),
-    Native { name: String, call_only: bool },
-    StaticHandler(Box<StaticHandlerType>),
+    Native { name: String },
     FunctionReference(Box<FunctionReferenceType>),
     Error,
-}
-
-#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct StaticHandlerType {
-    pub parameters: Vec<Type>,
-    pub result: Box<Type>,
-    pub is_async: bool,
-    pub owner_sync: bool,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -117,10 +108,7 @@ impl Type {
                 | Self::List(_)
                 | Self::Map(_, _)
                 | Self::Future(_)
-                | Self::Native {
-                    call_only: false,
-                    ..
-                }
+                | Self::Native { .. }
         )
     }
 }
@@ -145,7 +133,6 @@ impl fmt::Display for Type {
             Self::Map(key, value) => write!(formatter, "Map<{key}, {value}>"),
             Self::Future(value) => write!(formatter, "Future<{value}>"),
             Self::Native { name, .. } => write!(formatter, "{name}"),
-            Self::StaticHandler(_) => formatter.write_str("generated static handler reference"),
             Self::FunctionReference(signature) => {
                 if signature.supplant {
                     formatter.write_str("supplant ")?;
@@ -177,10 +164,7 @@ pub(crate) fn source_abi_type(abi: &crate::SourceAbiType) -> Type {
         A::String => Type::String,
         A::Bytes(n) => Type::FixedBytes(*n),
         A::ByteArray | A::ByteArrayResult => Type::Bytes,
-        A::Opaque(name) => Type::Native {
-            name: name.clone(),
-            call_only: false,
-        },
+        A::Opaque(name) => Type::Native { name: name.clone() },
         A::Record(name) | A::UserData(name) => Type::Named(name.clone()),
         A::Callback { parameters, result } => {
             Type::FunctionReference(Box::new(FunctionReferenceType {
@@ -198,10 +182,9 @@ pub(super) fn index_native_types(module: &Module) -> HashMap<String, Type> {
     for member in module.native_blocks.iter().flat_map(|block| &block.members) {
         match member {
             NativeMember::Opaque { name, .. } => {
-                types.entry(name.clone()).or_insert_with(|| Type::Native {
-                    name: name.clone(),
-                    call_only: false,
-                });
+                types
+                    .entry(name.clone())
+                    .or_insert_with(|| Type::Native { name: name.clone() });
             }
             NativeMember::Record(record) => {
                 types
@@ -228,11 +211,7 @@ impl Checker<'_> {
         {
             return Some(ty.clone());
         }
-        let external = self.options.external_types.get(qualified.as_ref())?;
-        Some(Type::Native {
-            name: qualified.into_owned(),
-            call_only: external.call_only,
-        })
+        None
     }
 
     pub(super) fn resolve_type(&mut self, type_ref: &TypeRef) -> Option<Type> {
@@ -538,7 +517,6 @@ impl Checker<'_> {
             Type::Never
             | Type::Future(_)
             | Type::Native { .. }
-            | Type::StaticHandler(_)
             | Type::FunctionReference(_)
             | Type::Error => false,
         }
@@ -585,59 +563,7 @@ impl Checker<'_> {
             | Type::Error
             | Type::Future(_)
             | Type::Native { .. }
-            | Type::StaticHandler(_)
             | Type::FunctionReference(_) => false,
-        }
-    }
-
-    pub(super) fn contains_call_only_type(
-        &self,
-        ty: &Type,
-        visiting: &mut HashSet<String>,
-    ) -> bool {
-        match ty {
-            Type::Native { call_only, .. } => *call_only,
-            Type::StaticHandler(_) => false,
-            Type::List(element) | Type::Future(element) => {
-                self.contains_call_only_type(element, visiting)
-            }
-            Type::Map(key, value) => {
-                self.contains_call_only_type(key, visiting)
-                    || self.contains_call_only_type(value, visiting)
-            }
-            Type::Named(name) => {
-                if !visiting.insert(name.clone()) {
-                    return false;
-                }
-                let result = match self.declarations.get(name).cloned() {
-                    Some(Declaration::Error(error)) => {
-                        error.payload.as_ref().is_some_and(|payload| {
-                            self.resolve_type_readonly(&payload.ty)
-                                .is_some_and(|ty| self.contains_call_only_type(&ty, visiting))
-                        })
-                    }
-                    Some(Declaration::Record(record)) => record.fields.iter().any(|field| {
-                        self.resolve_type_readonly(&field.ty)
-                            .is_some_and(|field_type| {
-                                self.contains_call_only_type(&field_type, visiting)
-                            })
-                    }),
-                    Some(Declaration::Enum(enum_decl)) => enum_decl
-                        .variants
-                        .iter()
-                        .flat_map(|variant| &variant.fields)
-                        .any(|field| {
-                            self.resolve_type_readonly(&field.ty)
-                                .is_some_and(|field_type| {
-                                    self.contains_call_only_type(&field_type, visiting)
-                                })
-                        }),
-                    _ => false,
-                };
-                visiting.remove(name);
-                result
-            }
-            _ => false,
         }
     }
 

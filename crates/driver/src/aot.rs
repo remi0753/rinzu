@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -14,8 +13,10 @@ mod link;
 pub(crate) mod native_quality;
 pub(crate) mod runtime_archive;
 
+#[cfg(test)]
+pub(crate) use equivalence::verify_equivalence;
 pub(crate) use equivalence::{
-    EquivalenceReport, verify_checked_input, verify_equivalence, verify_worker_cancel_checked,
+    EquivalenceReport, verify_checked_input, verify_worker_cancel_checked,
 };
 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 pub(crate) use equivalence::{
@@ -36,16 +37,13 @@ pub struct AotBuild {
     pub metadata: PathBuf,
 }
 
+#[cfg(test)]
 pub fn build_package(package: &Path, output: Option<PathBuf>) -> Result<AotBuild, String> {
-    build_package_with_native_inputs(package, output, &rinzu_compiler::NativeCliInputs::default())
-}
-
-pub fn build_package_with_native_inputs(
-    package: &Path,
-    output: Option<PathBuf>,
-    inputs: &rinzu_compiler::NativeCliInputs,
-) -> Result<AotBuild, String> {
-    let context = crate::input::check(package, &crate::input::Options::default(), inputs)?;
+    let context = crate::input::check(
+        package,
+        &crate::input::Options::default(),
+        &rinzu_compiler::NativeCliInputs::default(),
+    )?;
     build_checked_input(&context, output)
 }
 
@@ -92,19 +90,6 @@ fn build_checked_layout(
             target.triple()
         ));
     }
-    let native_bindings = artifact
-        .sdk_packages
-        .iter()
-        .flat_map(|package| &package.native_imports)
-        .map(|import| (import.export_name.clone(), import.import_key))
-        .collect::<HashMap<_, _>>();
-    let native_imports = artifact
-        .sdk_packages
-        .iter()
-        .flat_map(|package| &package.native_imports)
-        .filter(|import| import.runtime_service.is_none())
-        .cloned()
-        .collect::<Vec<_>>();
     let mut native_build = crate::input::build_native(context)?;
     let _native_scratch = crate::verify_capture::TemporaryDirectory(native_build.directory.clone());
     native_build.validate_source_packages()?;
@@ -118,11 +103,6 @@ fn build_checked_layout(
         .source_native_signatures
         .iter()
         .any(|signature| signature.is_supplant);
-    let file_read_keys = if uses_source_async {
-        file_read_imports(artifact)?
-    } else {
-        Vec::new()
-    };
     let executable = std::path::absolute(output.unwrap_or_else(|| context.default_output()))
         .map_err(|error| error.to_string())?;
     let source_bundle = with_suffix(&executable, ".source-packages");
@@ -132,28 +112,14 @@ fn build_checked_layout(
         crate::aot_source_native::static_app(
             program,
             &native_build.source_packages,
-            &native_imports,
-            &file_read_keys,
             &source_bundle,
             layout,
         )
     };
     let aot = if uses_source_async {
-        emit_static_async_native_aot_object_for_target(
-            target,
-            &artifact.ir,
-            "main",
-            &native_bindings,
-            plan_native,
-        )
+        emit_static_async_native_aot_object_for_target(target, &artifact.ir, "main", plan_native)
     } else {
-        emit_static_sync_aot_object_for_target(
-            target,
-            &artifact.ir,
-            "main",
-            &native_bindings,
-            plan_native,
-        )
+        emit_static_sync_aot_object_for_target(target, &artifact.ir, "main", plan_native)
     }
     .map_err(|error| {
         crate::cli_diagnostics::stage_failure(
@@ -189,20 +155,6 @@ fn build_checked_layout(
     let parent = executable
         .parent()
         .ok_or_else(|| "AOT output has no parent directory".to_owned())?;
-    crate::input::protect_outputs(
-        context,
-        &native_build
-            .artifacts
-            .iter()
-            .map(|artifact| {
-                artifact
-                    .library
-                    .file_name()
-                    .map(|name| parent.join(name))
-                    .ok_or_else(|| "native artifact has no filename".to_owned())
-            })
-            .collect::<Result<Vec<_>, _>>()?,
-    )?;
     fs::create_dir_all(parent)
         .map_err(|error| format!("create AOT output directory {}: {error}", parent.display()))?;
     let object = with_suffix(&executable, ".o");
@@ -261,12 +213,9 @@ fn build_checked_layout(
             link::Inputs {
                 object: &object,
                 runtime: &archive,
-                legacy: &native_build.artifacts,
                 async_runtime: uses_source_async,
                 supplant,
-                native_verification: !aot.native_call_plans.is_empty()
-                    || !native_imports.is_empty()
-                    || !file_read_keys.is_empty(),
+                native_verification: !aot.native_call_plans.is_empty(),
             },
             &executable,
         )
@@ -283,7 +232,7 @@ fn build_checked_layout(
         .input_snapshot
         .get_or_insert_with(Default::default)
         .merge(&plan.system_inputs)?;
-    if uses_source_async && (source_file_read(artifact) || !file_read_keys.is_empty()) {
+    if uses_source_async && source_file_read(artifact) {
         let data = manifest.root.join("data");
         let destination = with_suffix(&executable, ".resources").join("data");
         if data.exists() {
@@ -322,21 +271,6 @@ fn build_checked_layout(
         serde_json::to_vec_pretty(&saved).map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())?;
-    for artifact in &native_build.artifacts {
-        let destination = parent.join(
-            artifact
-                .library
-                .file_name()
-                .ok_or_else(|| "native package artifact has no file name".to_owned())?,
-        );
-        fs::copy(&artifact.library, &destination).map_err(|error| {
-            format!(
-                "copy native package {} to {}: {error}",
-                artifact.library.display(),
-                destination.display()
-            )
-        })?;
-    }
     let _ = fs::remove_dir_all(native_build.directory);
     Ok(AotBuild {
         executable,
@@ -360,29 +294,6 @@ pub(crate) fn uses_compiled_async(artifact: &rinzu_compiler::FrontendArtifact) -
     main_uses_source_async(artifact)
         && (Target::host() == Some(Target::X86_64UnknownLinuxGnu)
             || !artifact.ir.source_native_signatures.is_empty())
-}
-
-pub(crate) fn file_read_imports(
-    artifact: &rinzu_compiler::FrontendArtifact,
-) -> Result<Vec<u64>, String> {
-    let mut file_read_keys = Vec::new();
-    for import in artifact
-        .sdk_packages
-        .iter()
-        .flat_map(|package| &package.native_imports)
-    {
-        match import.runtime_service.as_deref() {
-            Some("reactor.file-read-size") => file_read_keys.push(import.import_key),
-            Some(service) => {
-                return Err(format!(
-                    "async runtime service `{service}` is not implemented"
-                ));
-            }
-            None => {}
-        }
-    }
-    file_read_keys.sort_unstable();
-    Ok(file_read_keys)
 }
 
 pub(crate) fn source_file_read(artifact: &rinzu_compiler::FrontendArtifact) -> bool {
@@ -549,8 +460,7 @@ fn write_metadata_with_native_inputs(
             "rinzu_baseline_end_cleanup",
             "rinzu_baseline_resolve_dispatch",
             "rinzu_baseline_leave_dispatch",
-            "rinzu_baseline_retain_return",
-            "rinzu_baseline_native_invoke"
+            "rinzu_baseline_retain_return"
         ]
     });
     if !inputs.wasm.is_empty() {

@@ -1041,8 +1041,7 @@ impl<'a> Expander<'a> {
                     self.block(cleanup, substitution, instance)?;
                 }
             }
-            StatementKind::TryFinally { body, cleanup }
-            | StatementKind::TaskScope { body, cleanup } => {
+            StatementKind::TryFinally { body, cleanup } => {
                 self.block(body, substitution, instance)?;
                 self.block(cleanup, substitution, instance)?;
             }

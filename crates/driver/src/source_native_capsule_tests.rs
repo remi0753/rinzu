@@ -59,7 +59,6 @@ fn source_and_compiled_capsules_mask_cancellation_through_sync_callees_and_final
             cancel_after_polls: Some(80),
             ..Default::default()
         },
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();

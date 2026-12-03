@@ -1,4 +1,4 @@
-//! Versioned, normalizable event trace used by prototype and production tests.
+//! Versioned runtime event traces and semantic comparison.
 
 use core::fmt;
 use std::collections::BTreeMap;

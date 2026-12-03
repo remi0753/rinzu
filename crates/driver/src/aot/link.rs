@@ -2,7 +2,6 @@
 use crate::native_clang::TargetClang;
 use crate::source_receipt::InputSnapshot;
 use rinzu_abi::target::Target;
-use rinzu_codegen::NativePackageArtifact;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Command;
@@ -37,7 +36,6 @@ impl Driver {
 pub(super) struct Inputs<'a> {
     pub object: &'a Path,
     pub runtime: &'a Path,
-    pub legacy: &'a [NativePackageArtifact],
     pub async_runtime: bool,
     pub supplant: bool,
     pub native_verification: bool,
@@ -102,8 +100,6 @@ impl Plan {
 impl Inputs<'_> {
     fn add_objects(&self, command: &mut Command) {
         command.arg(self.object).arg(self.runtime);
-        // CLI native inputs already belong to the verified SDK provider.
-        command.args(self.legacy.iter().map(|artifact| &artifact.library));
     }
 
     fn clang(&self, toolchain: &TargetClang, output: &Path) -> Command {
@@ -118,17 +114,11 @@ impl Inputs<'_> {
                 if self.supplant {
                     command.args(["-framework", "CoreFoundation"]);
                 }
-                if !self.legacy.is_empty() {
-                    command.arg("-Wl,-rpath,@executable_path");
-                }
             }
             Target::X86_64UnknownLinuxGnu => {
                 command.args(["-Wl,--gc-sections", "-lm"]);
                 if self.native_verification {
                     command.args(["-lcrypto", "-ldl"]);
-                }
-                if !self.legacy.is_empty() {
-                    command.arg("-Wl,-rpath,$ORIGIN");
                 }
             }
         }
@@ -194,9 +184,6 @@ impl Inputs<'_> {
         if self.supplant {
             command.args(["-framework", "CoreFoundation"]);
         }
-        if !self.legacy.is_empty() {
-            command.args(["-rpath", "@executable_path"]);
-        }
         command.arg("-lSystem").arg(builtins).arg("-o").arg(output);
         Ok(command)
     }
@@ -255,9 +242,6 @@ impl Inputs<'_> {
             }
         }
         self.add_objects(&mut command);
-        if !self.legacy.is_empty() {
-            command.args(["--enable-new-dtags", "-rpath", "$ORIGIN"]);
-        }
         command.arg("-lm");
         if self.native_verification {
             command.args(["-lcrypto", "-ldl"]);

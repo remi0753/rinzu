@@ -10,7 +10,7 @@ fn error_values_and_causes_remain_usable_in_the_same_domain() {
     let formatted = format_source(&source).unwrap();
     assert_eq!(formatted, format_source(&file(&formatted)).unwrap());
     compile_source(&file(&formatted)).unwrap();
-    compile_source(&file("fn wrap(value: Error)->Error {return errorWithCause(value,error(1000,\"cause\"));} fn main() {}" )).unwrap();
+    compile_source(&file("import rinzu.error; fn wrap(value: Error)->Option<Error> {return rinzu.error.withCause(value,error(1000,\"cause\"));} fn main() {}" )).unwrap();
 }
 #[test]
 fn errors_and_aggregates_containing_errors_cannot_cross_workers() {
@@ -28,7 +28,7 @@ fn errors_reject_equality_and_wrong_metadata_types() {
     for s in [
         "fn main() {let x=error(1000,\"a\")==error(1000,\"a\");}",
         "fn main(){let x=error(\"code\",\"a\");}",
-        "fn main(){let x=errorWithCause(error(1000,\"a\"),1);}",
+        "import rinzu.error; fn main(){let x=rinzu.error.withCause(error(1000,\"a\"),1);}",
     ] {
         assert!(compile_source(&file(s)).is_err(), "{s}");
     }

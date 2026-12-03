@@ -335,7 +335,6 @@ fn fresh(
     let own = if let Some(source) = &artifact.source_interface {
         let package = ResolvedSdkPackage {
             manifest: root.clone(),
-            native_imports: Vec::new(),
             source: Some(source.clone()),
         };
         let directory = built.directory.join("root");
@@ -464,7 +463,7 @@ fn api(descriptor: &SourceDescriptor) -> Result<PackageApi, String> {
 
 fn compare(previous: &PackageApi, current: &PackageApi) -> Result<ApiReport, String> {
     if previous.schema != API_SCHEMA
-        || !matches!(previous.version, 2 | 3 | API_VERSION)
+        || previous.version != API_VERSION
         || current.schema != API_SCHEMA
         || current.version != API_VERSION
     {
@@ -474,9 +473,6 @@ fn compare(previous: &PackageApi, current: &PackageApi) -> Result<ApiReport, Str
         return Err("package API comparison requires the same package identity".into());
     }
     let mut breaking_candidates = Vec::new();
-    if previous.version != API_VERSION {
-        breaking_candidates.push(format!("baseline v{} has incomplete visibility, interface or Error contracts; compatibility is unknown",previous.version));
-    }
     if previous.language != current.language
         || previous.target != current.target
         || previous.semantics != current.semantics
@@ -702,16 +698,10 @@ mod tests {
             compare(&current, &original).unwrap().breaking_candidates,
             ["removed model.value (value)"]
         );
-        let legacy = PackageApi {
-            version: 2,
-            ..serde_json::from_str(&serde_json::to_string(&original).unwrap()).unwrap()
-        };
-        let migration = compare(&legacy, &original).unwrap();
-        assert_eq!(migration.breaking_candidates.len(), 1);
-        assert!(migration.breaking_candidates[0].contains("compatibility is unknown"));
-        assert!(!migration.behavior_equivalence);
-        current.version = 1;
-        assert!(compare(&current, &original).is_err());
+        for version in [1, 2, 3] {
+            current.version = version;
+            assert!(compare(&current, &original).is_err());
+        }
     }
 
     #[test]

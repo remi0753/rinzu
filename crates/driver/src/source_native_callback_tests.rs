@@ -130,7 +130,6 @@ fn main() {let value=execute();if false {let failed=failure();}}
         &artifact.ir,
         "execute",
         options,
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -148,14 +147,8 @@ fn main() {let value=execute();if false {let failed=failure();}}
             std::thread::spawn(move || {
                 let packages =
                     rinzu_codegen::source_package::LoadedSourcePackages::load(&artifacts).unwrap();
-                run_baseline_jit_with_package_bindings(
-                    &module,
-                    "execute",
-                    options,
-                    None,
-                    Some(packages),
-                )
-                .unwrap()
+                run_baseline_jit_with_package_bindings(&module, "execute", options, Some(packages))
+                    .unwrap()
             })
         })
         .collect::<Vec<_>>();
@@ -166,7 +159,6 @@ fn main() {let value=execute();if false {let failed=failure();}}
         &artifact.ir,
         "failure",
         options,
-        None,
         Some(built.load_source_packages().unwrap()),
     )
     .unwrap();
@@ -183,7 +175,6 @@ fn main() {let value=execute();if false {let failed=failure();}}
                 cancel_after_polls: Some(limit),
                 ..options
             },
-            None,
             Some(built.load_source_packages().unwrap()),
         )
         .unwrap();

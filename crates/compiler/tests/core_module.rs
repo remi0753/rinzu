@@ -10,7 +10,7 @@ fn compile(body: &str) -> rinzu_compiler::FrontendArtifact {
 #[test]
 fn length_functions_have_csize_results_and_distinct_typed_operations() {
     let artifact = compile(
-        "import rinzu.core; fn main() { let text: CSize = utf8ByteLength(\"あ\\u{0}\"); let bytes: CSize = rinzu.core.byteLength(b\"x\"); }",
+        "import rinzu.bytes; import rinzu.string; fn main() { let text: CSize = rinzu.string.utf8ByteLength(\"あ\\u{0}\"); let bytes: CSize = rinzu.bytes.byteLength(b\"x\"); }",
     );
     let operations: Vec<_> = artifact
         .ir
@@ -53,9 +53,9 @@ fn length_functions_have_csize_results_and_distinct_typed_operations() {
 }
 
 #[test]
-fn prelude_and_imported_reference_share_identity_and_worker_effects() {
+fn qualified_and_aliased_imports_share_reference_identity_and_worker_effects() {
     let artifact = compile(
-        "import rinzu.core; fn helper() -> CSize { let first = utf8ByteLength; let second = rinzu.core.utf8ByteLength; return first(\"x\") + second(\"y\"); } fn main() { let value = helper(); }",
+        "import rinzu.string; import rinzu.string as text; fn helper() -> CSize { let first = text.utf8ByteLength; let second = rinzu.string.utf8ByteLength; return first(\"x\") + second(\"y\"); } fn main() { let value = helper(); }",
     );
     let targets: Vec<_> = artifact
         .ir
@@ -90,7 +90,7 @@ fn invalid_arguments_missing_import_and_application_storage_are_rejected() {
         "fn main() { let value = utf8ByteLength(1); }",
         "fn main() { let value = byteLength(\"x\"); }",
         "fn main() { let value = utf8ByteLength(); }",
-        "fn main() { let value = rinzu.core.utf8ByteLength(\"x\"); }",
+        "fn main() { let value = rinzu.string.utf8ByteLength(\"x\"); }",
         "import rinzu.core; fn main() { let value = rinzu.core.nativeCopy(1); }",
     ] {
         assert!(

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare URL values/errors against the bytewise model in Source/AOT and GC stress."""
+"""Check the HTTP SDK's URL decoder against a bytewise reference under GC stress."""
 
 import argparse
 import json
@@ -27,14 +27,15 @@ def quoted(value):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--rinzu", type=Path, required=True)
-    p.add_argument("--before", type=Path, required=True)
     p.add_argument("--workdir", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     args = p.parse_args()
     work = args.workdir.resolve()
     work.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(args.before, work / "old_url.rinzu")
-    shutil.copy2(ROOT / "tests/fixtures/http/url.rinzu", work / "new_url.rinzu")
+    shutil.copy2(
+        ROOT / "tests/fixtures/http/url-reference.rinzu", work / "reference.rinzu"
+    )
+    shutil.copy2(ROOT / "sdk/http/src/server/url.rinzu", work / "sdk-url.rinzu")
     cases = [
         "",
         "plain",
@@ -94,20 +95,20 @@ def main():
     calls = "\n    ".join(
         f"checkModes({index}, {quoted(value)});" for index, value in enumerate(cases)
     )
-    program = """import "old_url.rinzu" as before;
-import "new_url.rinzu" as after;
+    program = """import "reference.rinzu" as reference;
+import "sdk-url.rinzu" as sdkUrl;
 import rinzu.stdio;
 fn check(index: Int, value: String, plus: Bool, path: Bool) {
-    var oldValue="";var oldMessage="";var oldFailed=false;
-    try {oldValue=before.decode(value,plus,path);}
-    catch [oldProblem:before.InputError,...oldRest] {oldFailed=true;oldMessage=oldProblem.message;}
-    catch oldOthers {panic("unexpectedOld");}
-    var newValue="";var newMessage="";var newFailed=false;
-    try {newValue=after.decode(value,plus,path);}
-    catch [newProblem:after.InputError,...newRest] {newFailed=true;newMessage=newProblem.message;}
-    catch newOthers {panic("unexpectedNew");}
-    if oldValue!=newValue || oldMessage!=newMessage || oldFailed!=newFailed {
-        rinzu.stdio.writeLine(f"URL-MISMATCH:{index}:{plus}:{path}:{oldMessage}:{newMessage}");
+    var expectedValue="";var expectedMessage="";var expectedFailure=false;
+    try {expectedValue=reference.decode(value,plus,path);}
+    catch [problem:reference.InputError,...rest] {expectedFailure=true;expectedMessage=problem.message;}
+    catch errors {panic("unexpected reference error");}
+    var actualValue="";var actualMessage="";var actualFailure=false;
+    try {actualValue=sdkUrl.decode(value,plus,path);}
+    catch [problem:sdkUrl.InputError,...rest] {actualFailure=true;actualMessage=problem.message;}
+    catch errors {panic("unexpected SDK error");}
+    if expectedValue!=actualValue || expectedMessage!=actualMessage || expectedFailure!=actualFailure {
+        rinzu.stdio.writeLine(f"URL-MISMATCH:{index}:{plus}:{path}:{expectedMessage}:{actualMessage}");
         panic("mismatch");
     }
 }

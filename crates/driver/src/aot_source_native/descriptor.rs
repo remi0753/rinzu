@@ -8,40 +8,31 @@ use rinzu_bindgen::source_package::{
     FunctionKind, SourceDescriptor, decode_key, sha256, validate_source_descriptor,
 };
 use rinzu_codegen::{BaselineAotObject, aot_native::*};
-use rinzu_compiler::{AbiScalar, FallbackConstant, NativeImport, SourceAbiType, Type};
+use rinzu_compiler::{AbiScalar, FallbackConstant, SourceAbiType, Type};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub(crate) fn static_app(
     aot: &BaselineAotObject,
     packages: &[BuiltSourcePackage],
-    imports: &[NativeImport],
-    file_read_keys: &[u64],
     bundle: &Path,
     layout: Layout,
 ) -> Result<Option<NativeAot>, String> {
-    if aot.native_call_plans.is_empty() && imports.is_empty() && file_read_keys.is_empty() {
+    if aot.native_call_plans.is_empty() {
         return Ok(None);
     }
     let descriptors = descriptors(packages)?;
-    let mut native = NativeAot {
+    let bundle = bundle
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("source bundle path is not UTF-8")?;
+    let (calls, targets) = calls_and_targets(aot, &descriptors)?;
+    Ok(Some(NativeAot {
+        calls,
+        targets,
         records: checked_record_layouts(aot, &descriptors)?,
-        imports: imports
-            .iter()
-            .map(|import| (import.import_key, import.symbol.clone()))
-            .collect(),
-        file_read_keys: file_read_keys.to_vec(),
-        ..NativeAot::default()
-    };
-    if !aot.native_call_plans.is_empty() {
-        let bundle = bundle
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or("source bundle path is not UTF-8")?;
-        (native.calls, native.targets) = calls_and_targets(aot, &descriptors)?;
-        native.deployment = deployment(aot, packages, &descriptors, bundle, layout)?;
-    }
-    Ok(Some(native))
+        deployment: deployment(aot, packages, &descriptors, bundle, layout)?,
+    }))
 }
 
 pub(super) fn descriptors(

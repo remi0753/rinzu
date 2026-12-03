@@ -117,7 +117,6 @@ impl ReferenceCheck {
         Self {
             package: ResolvedSdkPackage {
                 manifest: package.manifest.clone(),
-                native_imports: Vec::new(),
                 source: None,
             },
             application_root: application_root.into(),
@@ -454,7 +453,6 @@ impl ReferenceIndex {
                 exports: Default::default(),
                 native: Default::default(),
             },
-            native_imports: Vec::new(),
             source: None,
         };
         Self::prepare(&package, root, inputs, directory, toolchain, false)

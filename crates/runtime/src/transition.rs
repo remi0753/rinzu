@@ -430,13 +430,11 @@ mod tests {
 
     #[test]
     fn admitted_after_return_callbacks_keep_owner_gc_and_nested_native_restoration() {
-        use crate::heap::{CollectionKind, DomainHeap, FinalizerPolicy, HeapValue};
+        use crate::heap::{CollectionKind, DomainHeap, HeapValue};
         let machine = Arc::new(TransitionMachine::new());
         machine.activate_managed().unwrap();
         let mut heap = DomainHeap::new(71);
-        let value = heap
-            .allocate(7, &[HeapValue::Integer(42)], FinalizerPolicy::None)
-            .unwrap();
+        let value = heap.allocate(7, &[HeapValue::Integer(42)]).unwrap();
         let root = heap.create_root(Some(value)).unwrap();
         let native = machine
             .native_scope(RootPublication {
@@ -476,7 +474,7 @@ mod tests {
 
     #[test]
     fn nested_native_frames_restore_generation_and_outer_publication_after_gc() {
-        use crate::heap::{CollectionKind, DomainHeap, FinalizerPolicy, HeapValue};
+        use crate::heap::{CollectionKind, DomainHeap, HeapValue};
         fn recurse(machine: &Arc<TransitionMachine>, heap: &mut DomainHeap, depth: usize) {
             let publication = RootPublication {
                 stack_map_id: depth as u64 + 1,
@@ -508,9 +506,7 @@ mod tests {
             let machine = Arc::new(TransitionMachine::new());
             machine.activate_managed().unwrap();
             let mut heap = DomainHeap::new(41);
-            let object = heap
-                .allocate(7, &[HeapValue::Integer(42)], FinalizerPolicy::None)
-                .unwrap();
+            let object = heap.allocate(7, &[HeapValue::Integer(42)]).unwrap();
             let root = heap.create_root(Some(object)).unwrap();
             recurse(&machine, &mut heap, 0);
             assert_eq!(

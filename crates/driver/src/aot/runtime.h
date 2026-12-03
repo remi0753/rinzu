@@ -69,8 +69,8 @@ void rinzu_report_begin(void);
 int rinzu_report_flush(void);
 
 static inline void rinzu_aot_source_native_startup(void) {
-  if (rinzu_app_v5.native_api)
-    rinzu_app_v5.native_api->startup();
+  if (rinzu_app_v6.native_api)
+    rinzu_app_v6.native_api->startup();
 }
 static inline void rinzu_aot_start_native(void) {
 #ifdef RINZU_PRECOMPILED_JIT
@@ -87,12 +87,12 @@ static inline void rinzu_aot_start_native(void) {
 #endif
 }
 static inline int rinzu_aot_source_native_baseline(void) {
-  return !rinzu_app_v5.native_api || rinzu_app_v5.native_api->baseline();
+  return !rinzu_app_v6.native_api || rinzu_app_v6.native_api->baseline();
 }
 static inline void rinzu_aot_source_native_evidence(void) {
-  if (rinzu_app_v5.native_api)
-    rinzu_app_v5.native_api->evidence();
+  if (rinzu_app_v6.native_api)
+    rinzu_app_v6.native_api->evidence();
 }
 
-#define rinzu_program_slot_references (rinzu_app_v5.slot_references)
+#define rinzu_program_slot_references (rinzu_app_v6.slot_references)
 #endif

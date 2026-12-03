@@ -8,7 +8,7 @@
 
 /* Private 64-bit little-endian object ABI. See codegen/src/clif/app_descriptor.rs.
  * All pointers refer to immutable, linker-relocated app data or code. */
-#define RINZU_AOT_APP_ABI 5
+#define RINZU_AOT_APP_ABI 6
 
 struct RinzuContext;
 struct RinzuAsyncState;
@@ -51,7 +51,6 @@ typedef struct {
   void *(*callback_parent_scope)(struct RinzuContext *);
   void *(*callback_enter_scope)(struct RinzuContext *, void *);
   void (*callback_leave_scope)(struct RinzuContext *, void *);
-  void (*native_event)(void *, int);
 } rinzu_aot_async_api_t;
 
 typedef struct {
@@ -96,9 +95,9 @@ typedef struct {
 
 #ifdef RINZU_PRECOMPILED_JIT
 extern __attribute__((visibility("hidden"))) const rinzu_aot_app_t *rinzu_jit_application;
-#define rinzu_app_v5 (*rinzu_jit_application)
+#define rinzu_app_v6 (*rinzu_jit_application)
 #else
-extern const rinzu_aot_app_t rinzu_app_v5;
+extern const rinzu_aot_app_t rinzu_app_v6;
 #endif
 extern const rinzu_aot_async_api_t rinzu_aot_async_api;
 

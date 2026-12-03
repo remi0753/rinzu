@@ -46,52 +46,6 @@ pub type HostDeactivateCallback =
     unsafe extern "C" fn(context: *mut c_void, ready_token: *mut c_void, generation: u64);
 pub type HostWorkCallback = unsafe extern "C" fn(context: *mut c_void);
 
-pub const NATIVE_PACKAGE_ENTRY_V1: &str = "rinzu_native_package_v1";
-
-pub type NativeInvokeHandlerV1 =
-    unsafe extern "C" fn(runtime_context: *mut c_void, handler: u64) -> i64;
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct NativeInvocationContextV1 {
-    pub struct_size: u32,
-    pub abi_version: u32,
-    pub runtime_context: *mut c_void,
-    pub invoke_handler: Option<NativeInvokeHandlerV1>,
-}
-
-pub type NativeFunctionV1 = unsafe extern "C" fn(
-    invocation: *const NativeInvocationContextV1,
-    arguments: *const i64,
-    argument_count: usize,
-    out_result: *mut i64,
-) -> Status;
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct NativeImportV1 {
-    pub import_key: u64,
-    pub canonical_key: *const c_char,
-    pub signature: *const c_char,
-    pub address: usize,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct NativePackageDescriptorV1 {
-    pub struct_size: u32,
-    pub abi_version: u32,
-    pub package_name: *const c_char,
-    pub metadata_digest: *const u8,
-    pub metadata_digest_size: u32,
-    pub reserved: u32,
-    pub import_count: usize,
-    pub imports: *const NativeImportV1,
-}
-
-pub type NativePackageEntryV1 = unsafe extern "C" fn() -> *const NativePackageDescriptorV1;
-
-/// Source-driven ABI is separate from the legacy uniform invocation ABI.
 pub const SOURCE_PACKAGE_ENTRY_V2: &str = "rinzu_source_package_v2";
 pub const SOURCE_PACKAGE_MAJOR: u16 = 2;
 pub const SOURCE_PACKAGE_MINOR: u16 = 6;
@@ -169,13 +123,7 @@ pub struct AbiDescriptor {
     pub status_size: u32,
     pub host_loop_profile_v1_size: u32,
     pub host_loop_profile_v1_align: u32,
-    pub native_import_v1_size: u32,
-    pub native_import_v1_align: u32,
-    pub native_package_descriptor_v1_size: u32,
-    pub native_package_descriptor_v1_align: u32,
-    pub native_invocation_context_v1_size: u32,
-    pub native_invocation_context_v1_align: u32,
-    pub reserved: u32,
+    pub reserved: [u32; 7],
 }
 
 impl Default for AbiDescriptor {
@@ -190,13 +138,7 @@ impl Default for AbiDescriptor {
             status_size: size_of::<Status>() as u32,
             host_loop_profile_v1_size: size_of::<HostLoopProfileV1>() as u32,
             host_loop_profile_v1_align: align_of::<HostLoopProfileV1>() as u32,
-            native_import_v1_size: size_of::<NativeImportV1>() as u32,
-            native_import_v1_align: align_of::<NativeImportV1>() as u32,
-            native_package_descriptor_v1_size: size_of::<NativePackageDescriptorV1>() as u32,
-            native_package_descriptor_v1_align: align_of::<NativePackageDescriptorV1>() as u32,
-            native_invocation_context_v1_size: size_of::<NativeInvocationContextV1>() as u32,
-            native_invocation_context_v1_align: align_of::<NativeInvocationContextV1>() as u32,
-            reserved: 0,
+            reserved: [0; 7],
         }
     }
 }
@@ -204,13 +146,8 @@ impl Default for AbiDescriptor {
 pub type WakeCallback = unsafe extern "C" fn(context: *mut c_void);
 
 #[must_use]
-pub const fn abi_major(version: u32) -> u32 {
-    version >> 24
-}
-
-#[must_use]
 pub const fn is_compatible(version: u32) -> bool {
-    abi_major(version) == ABI_VERSION_MAJOR
+    version == ABI_VERSION
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -222,10 +159,4 @@ const _: () = {
     assert!(align_of::<AbiDescriptor>() == 4);
     assert!(size_of::<HostLoopProfileV1>() == 56);
     assert!(align_of::<HostLoopProfileV1>() == 8);
-    assert!(size_of::<NativeImportV1>() == 32);
-    assert!(align_of::<NativeImportV1>() == 8);
-    assert!(size_of::<NativePackageDescriptorV1>() == 48);
-    assert!(align_of::<NativePackageDescriptorV1>() == 8);
-    assert!(size_of::<NativeInvocationContextV1>() == 24);
-    assert!(align_of::<NativeInvocationContextV1>() == 8);
 };

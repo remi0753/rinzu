@@ -10,7 +10,6 @@ pub(super) fn define_function<M: Module>(
     function_index: usize,
     functions: &HashMap<String, FunctionInfo>,
     runtime_functions: &RuntimeFunctions,
-    native_imports: &HashMap<String, u64>,
     colocate_runtime_calls: bool,
     evidence: &mut CompileEvidence,
     inspection: Option<&mut Vec<(String, String)>>,
@@ -55,11 +54,8 @@ pub(super) fn define_function<M: Module>(
                 .source_async
                 .as_ref()
                 .map(|runtime| AsyncRuntimeRefs {
-                    take_task_errors: module
-                        .declare_func_in_func(runtime.take_task_errors, &mut context.func),
                     task_error_origin: module
                         .declare_func_in_func(runtime.task_error_origin, &mut context.func),
-                    task_scope: module.declare_func_in_func(runtime.task_scope, &mut context.func),
                     spawn: module.declare_func_in_func(runtime.spawn, &mut context.func),
                     await_value: module
                         .declare_func_in_func(runtime.await_value, &mut context.func),
@@ -211,8 +207,6 @@ pub(super) fn define_function<M: Module>(
                 .declare_func_in_func(runtime_functions.leave_dispatch, &mut context.func),
             retain_return: module
                 .declare_func_in_func(runtime_functions.retain_return, &mut context.func),
-            native_invoke: module
-                .declare_func_in_func(runtime_functions.native_invoke, &mut context.func),
         };
         let mut managed_signatures = HashMap::new();
         for operation in function.blocks.iter().flat_map(|block| &block.operations) {
@@ -236,7 +230,6 @@ pub(super) fn define_function<M: Module>(
             functions,
             &managed_signatures,
             runtime_refs,
-            native_imports,
         )?;
         builder.finalize(target_config);
     }
@@ -319,9 +312,7 @@ pub(super) fn define_function<M: Module>(
 
 #[derive(Clone)]
 struct AsyncRuntimeRefs {
-    take_task_errors: cranelift_codegen::ir::FuncRef,
     task_error_origin: cranelift_codegen::ir::FuncRef,
-    task_scope: cranelift_codegen::ir::FuncRef,
     spawn: cranelift_codegen::ir::FuncRef,
     await_value: cranelift_codegen::ir::FuncRef,
     call: cranelift_codegen::ir::FuncRef,
@@ -398,7 +389,6 @@ struct RuntimeFunctionRefs<'a> {
     resolve_dispatch: cranelift_codegen::ir::FuncRef,
     leave_dispatch: cranelift_codegen::ir::FuncRef,
     retain_return: cranelift_codegen::ir::FuncRef,
-    native_invoke: cranelift_codegen::ir::FuncRef,
     unwind: Option<UnwindRoutes>,
 }
 impl RuntimeFunctionRefs<'_> {
@@ -470,7 +460,6 @@ fn lower_function(
     functions: &HashMap<String, FunctionInfo>,
     managed_signatures: &HashMap<usize, cranelift_codegen::ir::SigRef>,
     mut runtime: RuntimeFunctionRefs<'_>,
-    native_imports: &HashMap<String, u64>,
 ) -> Result<()> {
     if runtime.bytes_slice_payload.is_some() && runtime.direct_source {
         runtime.virtual_options = rinzu_compiler::virtual_options(function);
@@ -665,7 +654,6 @@ fn lower_function(
             functions,
             managed_signatures,
             runtime,
-            native_imports,
             context_value,
             source_region,
             source_traced,
@@ -721,7 +709,6 @@ fn lower_block_operations(
     functions: &HashMap<String, FunctionInfo>,
     managed_signatures: &HashMap<usize, cranelift_codegen::ir::SigRef>,
     runtime: &RuntimeFunctionRefs<'_>,
-    native_imports: &HashMap<String, u64>,
     context_value: Value,
     source_region: Value,
     source_traced: Value,
@@ -882,16 +869,6 @@ fn lower_block_operations(
                 )?;
                 None
             }
-            OperationKind::TakeTaskErrors { scope } => {
-                let async_runtime = runtime.source_async.as_ref().unwrap();
-                let identity = runtime.number(builder, LinkValue::Scope(scope_identity(*scope)));
-                let ty = runtime.type_number(builder, &Type::List(Box::new(Type::Error)))?;
-                let call = builder.ins().call(
-                    async_runtime.take_task_errors,
-                    &[context_value, identity, ty],
-                );
-                Some(builder.inst_results(call)[0])
-            }
             OperationKind::LoadLocal { name } => Some(builder.use_var(locals[name])),
             OperationKind::StoreField {
                 operand,
@@ -1001,10 +978,6 @@ fn lower_block_operations(
                     );
                 }
                 Some(result)
-            }
-            OperationKind::StaticHandlerReference { target } => {
-                let (_, function) = find_function(functions, target)?;
-                Some(runtime.number(builder, LinkValue::Function(i64::try_from(function.index)?)))
             }
             OperationKind::StoreLocal { name, value } => {
                 builder.def_var(locals[name], value_of(values, *value)?);
@@ -1576,44 +1549,6 @@ fn lower_block_operations(
                     );
                 }
                 None
-            }
-            OperationKind::NativeCall {
-                target,
-                arguments,
-                cleanup_chain: operation_cleanup,
-                ..
-            } if native_imports.contains_key(target) => {
-                ensure!(
-                    arguments.len() <= 8,
-                    "native package calls accept at most eight scalar arguments"
-                );
-                let key = native_imports[target];
-                let key = builder
-                    .ins()
-                    .iconst(types::I64, i64::from_ne_bytes(key.to_ne_bytes()));
-                let count = builder
-                    .ins()
-                    .iconst(types::I64, i64::try_from(arguments.len())?);
-                let zero = builder.ins().iconst(types::I64, 0);
-                let mut native_arguments = vec![context_value, key, count];
-                native_arguments.extend(
-                    arguments
-                        .iter()
-                        .map(|argument| value_of(values, *argument))
-                        .collect::<Result<Vec<_>>>()?,
-                );
-                native_arguments.resize(11, zero);
-                let call = builder.ins().call(runtime.native_invoke, &native_arguments);
-                let value = builder.inst_results(call)[0];
-                branch_after_runtime_call(
-                    builder,
-                    runtime,
-                    context_value,
-                    blocks,
-                    function.failure,
-                    operation_cleanup,
-                );
-                Some(value)
             }
             OperationKind::FormatString { parts, error, .. } => {
                 let mut words = Vec::with_capacity(parts.len());
@@ -2263,9 +2198,6 @@ fn lower_block_operations(
                 )?;
                 Some(value)
             }
-            OperationKind::NativeCall { target, .. } => {
-                bail!("native call lowering is unavailable for {target}")
-            }
             OperationKind::Await {
                 future,
                 consume,
@@ -2313,12 +2245,6 @@ fn lower_block_operations(
                 error,
                 cleanup_chain: operation_cleanup,
                 ..
-            }
-            | OperationKind::TaskScopeOutcome {
-                scope,
-                error,
-                cleanup_chain: operation_cleanup,
-                ..
             } => {
                 end_cleanup(builder, runtime, context_value, *scope);
                 branch_after_error_call(
@@ -2338,27 +2264,6 @@ fn lower_block_operations(
                     function.failure,
                     operation_cleanup,
                 );
-                None
-            }
-            OperationKind::EnterTaskScope { scope, .. }
-            | OperationKind::JoinTaskScope { scope, .. } => {
-                let async_runtime = runtime
-                    .source_async
-                    .as_ref()
-                    .ok_or_else(|| anyhow!("task scopes require the async runtime"))?;
-                let identity = runtime.number(builder, LinkValue::Scope(scope_identity(*scope)));
-                let phase = builder.ins().iconst(
-                    types::I64,
-                    match operation.kind {
-                        OperationKind::EnterTaskScope { all: true, .. } => 3,
-                        OperationKind::EnterTaskScope { .. } => 0,
-                        OperationKind::JoinTaskScope { cleanup: false, .. } => 1,
-                        _ => 2,
-                    },
-                );
-                builder
-                    .ins()
-                    .call(async_runtime.task_scope, &[context_value, identity, phase]);
                 None
             }
             OperationKind::AsyncStart

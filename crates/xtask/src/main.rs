@@ -98,23 +98,6 @@ fn run(arguments: Vec<OsString>) -> Result<(), String> {
             })
         }
         "differential" => run_differential(),
-        "resource-profile" => {
-            let output = arguments
-                .get(1)
-                .cloned()
-                .unwrap_or_else(|| "artifacts/architecture/resource-profile.json".into());
-            run_inherited(spec_os(
-                "cargo",
-                [
-                    "run".into(),
-                    "--package".into(),
-                    "rinzu-conformance".into(),
-                    "--".into(),
-                    "resource-profile".into(),
-                    output,
-                ],
-            ))
-        }
         "fuzz-build" => run_fuzz_targets("build", &[]),
         "fuzz" => {
             let seconds = arguments
@@ -156,23 +139,6 @@ fn run(arguments: Vec<OsString>) -> Result<(), String> {
                     "--".into(),
                     "trace".into(),
                     "validate".into(),
-                    path,
-                ],
-            ))
-        }
-        "backend-spike" => {
-            let path = arguments
-                .get(1)
-                .cloned()
-                .unwrap_or_else(|| "artifacts/backend-spike".into());
-            run_inherited(spec_os(
-                "cargo",
-                [
-                    "run".into(),
-                    "--package".into(),
-                    "rinzu-conformance".into(),
-                    "--".into(),
-                    "backend-spike".into(),
                     path,
                 ],
             ))
@@ -338,11 +304,6 @@ fn test_steps() -> impl IntoIterator<Item = (&'static str, Spec)> {
                 "node",
                 ["--test", "tools/vscode-rinzu/diagnostics.test.cjs"],
             ),
-        ),
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        (
-            "trampoline-test",
-            spec("python3", ["tests/integration/test_trampoline.py"]),
         ),
     ]
 }
@@ -600,7 +561,7 @@ fn print_output(output: &Output) {
 }
 
 fn usage() -> String {
-    "usage: cargo xtask <fmt|fmt-write|lint|rinzu-fmt [paths...]|rinzu-fmt-write [paths...]|rinzu-lint [paths...]|c-fmt [paths...]|c-fmt-write [paths...]|c-lint [paths...]|c-db|test|sanitize|memory-sanitize|race-sanitize|model|proofs|host-stress [options]|differential|resource-profile [file]|fuzz-build|fuzz [seconds]|fuzz-replay <artifact> [target]|trace-validate [file]|backend-spike [dir]|ci [--artifacts dir]>".into()
+    "usage: cargo xtask <fmt|fmt-write|lint|rinzu-fmt [paths...]|rinzu-fmt-write [paths...]|rinzu-lint [paths...]|c-fmt [paths...]|c-fmt-write [paths...]|c-lint [paths...]|c-db|test|sanitize|memory-sanitize|race-sanitize|model|proofs|host-stress [options]|differential|fuzz-build|fuzz [seconds]|fuzz-replay <artifact> [target]|trace-validate [file]|ci [--artifacts dir]>".into()
 }
 
 #[cfg(test)]

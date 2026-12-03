@@ -1222,17 +1222,17 @@ fn linking_retains_export_and_callback_graphs_but_checks_unreachable_bodies() {
 }
 
 #[test]
-fn toolchain_core_import_needs_no_dependency_and_cannot_be_replaced() {
+fn toolchain_module_needs_no_dependency_and_cannot_be_replaced() {
     let package = Package::new(
         "application",
         "main",
         &[(
             "main",
-            "import rinzu.core; fn main() { let size = rinzu.core.utf8ByteLength(\"x\"); let alias = utf8ByteLength; let second = alias(\"y\"); }",
+            "import rinzu.string; fn main() { let size = rinzu.string.utf8ByteLength(\"x\"); let sizeOf = rinzu.string.utf8ByteLength; let second = sizeOf(\"y\"); }",
         )],
     );
     check_package(&package.0).unwrap();
-    package.append_manifest("[dependencies]\nrinzu.core = { path = \"../core\" }\n");
+    package.append_manifest("[dependencies]\nrinzu.string = { path = \"../string\" }\n");
     assert!(
         check_package(&package.0)
             .unwrap_err()

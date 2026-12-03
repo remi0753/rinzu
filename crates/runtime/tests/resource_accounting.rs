@@ -2,7 +2,7 @@
 mod native;
 
 use rinzu_runtime::data::{ManagedData, NativeInputError};
-use rinzu_runtime::heap::{CollectionKind, DomainHeap, FinalizerPolicy, HeapValue};
+use rinzu_runtime::heap::{CollectionKind, DomainHeap, HeapValue};
 use rinzu_runtime::resource_accounting::{self as accounting, Kind};
 use rinzu_runtime::resources::{ResourceKind, ResourceLedger, ResourceLimits};
 
@@ -12,9 +12,8 @@ fn known_domain_input_credit_retention_and_unknown_measurements_are_distinct() {
     let before = accounting::counter(Kind::Managed);
     {
         let mut heap = DomainHeap::new(11);
-        let live = heap.allocate(1, &[], FinalizerPolicy::None).unwrap();
-        heap.allocate(1, &[HeapValue::Integer(7)], FinalizerPolicy::None)
-            .unwrap();
+        let live = heap.allocate(1, &[]).unwrap();
+        heap.allocate(1, &[HeapValue::Integer(7)]).unwrap();
         assert_eq!(heap.allocated_bytes(), 64);
         assert_eq!(accounting::counter(Kind::Managed).live - before.live, 64);
         let root = heap.create_root(Some(live)).unwrap();

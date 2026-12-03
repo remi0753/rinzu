@@ -8,6 +8,8 @@ use std::path::Path;
 mod dependencies;
 // Share the actual native regression contexts, including generated entry points
 // and private declarations, rather than assuming every SDK has main.rinzu.
+#[path = "../../../driver/tests/fixtures/cohort_sdk/setup.rs"]
+mod cohort;
 #[path = "../../../driver/tests/fixtures/native_context_records_sdk/setup.rs"]
 mod context_records;
 #[path = "../../../driver/tests/fixtures/native_record_qualifiers_sdk/setup.rs"]
@@ -151,10 +153,13 @@ fn sdk_fixture(root: &Path, path: &Path, text: &str, temporary: &Path) -> Result
     };
     std::fs::write(sdk.join("rinzu.toml"),format!("[package]\nname={dependency:?}\nlanguage=\"0.5\"\nkind=\"sdk\"\nentry=\"src/api.rinzu\"\n[native]\n{header}")).map_err(|error|error.to_string())?;
     std::fs::write(app.join("rinzu.toml"),format!("[package]\nname=\"quality_fixture\"\nlanguage=\"0.5\"\n[dependencies]\n{dependency:?}={{path=\"../sdk\"}}\n")).map_err(|error|error.to_string())?;
+    let managed_graph = path
+        .ends_with("cohort_sdk/managed_graph.rinzu")
+        .then(cohort::managed_graph_source);
     let input = if path.file_name().unwrap() == "api.rinzu" {
         &main
     } else {
-        text
+        managed_graph.as_deref().unwrap_or(text)
     };
     std::fs::write(app.join("src/main.rinzu"), input).map_err(|error| error.to_string())?;
     check_input(&app, &options(), &NativeCliInputs::default())

@@ -1,5 +1,5 @@
 use rinzu_runtime::data::{DataError, ManagedData, ManagedRoots, NativeOpaqueError};
-use rinzu_runtime::heap::{CollectionKind, DomainHeap, FinalizerPolicy, HeapValue};
+use rinzu_runtime::heap::{CollectionKind, DomainHeap, HeapValue};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -47,8 +47,7 @@ fn run(domain: u64) {
     let mut data = ManagedData::new(domain);
     let mut roots = ManagedRoots::default();
     // An unrooted predecessor makes the reserved wrapper actually move.
-    heap.allocate(0, &[HeapValue::Integer(123)], FinalizerPolicy::None)
-        .unwrap();
+    heap.allocate(0, &[HeapValue::Integer(123)]).unwrap();
     let mut reservation = data.reserve_native_opaque(&mut heap, 7).unwrap();
     let unpublished = reservation.root().unwrap();
     assert_eq!(
@@ -111,7 +110,7 @@ fn run(domain: u64) {
     for _ in 0..32 {
         data.retain_roots(&mut heap, roots.live()).unwrap();
         let report = heap.collect(CollectionKind::Full).unwrap();
-        assert!(report.native_finalizers.is_empty());
+        assert_eq!(report.moved_objects, 2);
         assert_eq!(
             data.native_opaque_pointer(&heap, handle, 7).unwrap(),
             address
@@ -124,7 +123,7 @@ fn run(domain: u64) {
     roots.leave_frame().unwrap();
     data.retain_roots(&mut heap, roots.live()).unwrap();
     let report = heap.collect(CollectionKind::Full).unwrap();
-    assert!(report.native_finalizers.is_empty());
+    assert_eq!(report.reclaimed_objects, 2);
     assert_eq!(heap.object_count(), 0);
     assert_eq!(data.root_count(), 0);
 }
@@ -199,12 +198,7 @@ fn opaque_fields_keep_nominal_wrappers_alive_through_parent_and_projection_roots
     assert_eq!(heap.object_count(), 1);
     assert_eq!(data.native_opaque_pointer(&heap, projected, 0).unwrap(), 1);
     data.release_all(&mut heap).unwrap();
-    assert!(
-        heap.collect(CollectionKind::Full)
-            .unwrap()
-            .native_finalizers
-            .is_empty()
-    );
+    heap.collect(CollectionKind::Full).unwrap();
     assert_eq!(heap.object_count(), 0);
 }
 

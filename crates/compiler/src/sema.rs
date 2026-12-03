@@ -12,7 +12,7 @@ pub(crate) use visibility::validate_public_signatures;
 
 pub(crate) use statements::block_always_returns;
 pub(crate) use types::source_abi_type;
-pub use types::{FunctionReferenceType, StaticHandlerType, Type};
+pub use types::{FunctionReferenceType, Type};
 
 use crate::ast::{
     Arguments, BinaryOperator, Block, Declaration, Expression, ExpressionKind, FunctionDecl,
@@ -23,26 +23,6 @@ use crate::{
     AbiScalar, Diagnostic, DiagnosticCode, IntegerConstant, SourceRange, evaluate_module_constants,
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub enum NativeCallClass {
-    NativeSafe,
-    OwnerThreadSync,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExternalType {
-    pub call_only: bool,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NativeFunction {
-    pub parameters: Vec<Type>,
-    pub result: Type,
-    pub call_class: NativeCallClass,
-    pub metadata_complete: bool,
-    pub cleanup_safe: bool,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct CompilerOptions {
     /// Collect editor information only for this file in the final check.
@@ -50,9 +30,6 @@ pub struct CompilerOptions {
     pub editor_file: Option<crate::FileId>,
     pub sdk_files: HashSet<crate::FileId>,
     pub is_library: bool,
-    pub owner_sync_handlers: HashSet<String>,
-    pub external_types: HashMap<String, ExternalType>,
-    pub native_functions: HashMap<String, NativeFunction>,
     /// Exported method identities, including templates before specialization.
     pub exported_methods: HashSet<String>,
 }
@@ -138,7 +115,6 @@ pub struct CheckedModule {
     pub syntax: Module,
     pub functions: Vec<CheckedFunction>,
     pub expression_types: HashMap<SourceRange, Type>,
-    pub native_calls: HashMap<SourceRange, NativeCallClass>,
     pub source_native_calls: HashMap<SourceRange, crate::SourceNativeSignature>,
     pub reference_targets: HashMap<SourceRange, Vec<String>>,
     pub indirect_calls: HashMap<SourceRange, Vec<String>>,
@@ -370,7 +346,7 @@ pub(crate) fn probe_expression_type(
         fallback: None,
         range: expression.range,
     };
-    let mut context = FunctionContext::new(&function, Type::Unit, false);
+    let mut context = FunctionContext::new(&function, Type::Unit);
     for (name, ty) in scope.locals {
         if let Some(ty) = checker.resolve_type(ty) {
             let targets = if let Type::FunctionReference(signature) = &ty {
@@ -643,7 +619,6 @@ struct Checker<'a> {
     functions: Cow<'a, HashMap<String, FunctionSignature>>,
     expression_types: HashMap<SourceRange, Type>,
     direct_facts: HashMap<String, DirectFacts>,
-    native_calls: HashMap<SourceRange, NativeCallClass>,
     source_native_calls: HashMap<SourceRange, crate::SourceNativeSignature>,
     native_record_reads: HashSet<SourceRange>,
     source_signatures: Cow<'a, HashMap<String, crate::SourceNativeSignature>>,
@@ -697,7 +672,6 @@ impl<'a> Checker<'a> {
             functions: Cow::default(),
             expression_types: HashMap::new(),
             direct_facts: HashMap::new(),
-            native_calls: HashMap::new(),
             source_native_calls: HashMap::new(),
             native_record_reads: HashSet::new(),
             source_signatures: Cow::default(),
@@ -916,7 +890,6 @@ impl<'a> Checker<'a> {
             syntax,
             functions,
             expression_types: self.expression_types,
-            native_calls: self.native_calls,
             source_native_calls: self.source_native_calls,
             native_record_reads: self.native_record_reads,
             reference_targets: self.reference_targets,
@@ -1116,59 +1089,6 @@ impl<'a> Checker<'a> {
             );
         }
     }
-    fn capture_failure_path(
-        &self,
-        ty: &Type,
-        path: &str,
-        visiting: &mut HashSet<String>,
-    ) -> String {
-        match ty {
-            Type::Future(_)
-            | Type::Native {
-                call_only: true, ..
-            } => format!("{path} -> {ty}"),
-            Type::List(value) => self.capture_failure_path(value, &format!("{path}[]"), visiting),
-            Type::Map(_, value) => {
-                self.capture_failure_path(value, &format!("{path}.value"), visiting)
-            }
-            Type::Named(name) if visiting.insert(name.clone()) => {
-                let fields = match self.declarations.get(name) {
-                    Some(Declaration::Record(r)) => r
-                        .fields
-                        .iter()
-                        .map(|f| (f.name.clone(), &f.ty))
-                        .collect::<Vec<_>>(),
-                    Some(Declaration::Enum(e)) => e
-                        .variants
-                        .iter()
-                        .flat_map(|v| {
-                            v.fields
-                                .iter()
-                                .map(move |f| (format!("{}.{}", v.name, f.name), &f.ty))
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                for (name, field) in fields {
-                    if let Some(child) = self.resolve_type_readonly(field)
-                        && (self.contains_call_only_type(&child, &mut HashSet::new())
-                            || self.contains_future(&child, &mut HashSet::new()))
-                    {
-                        let result =
-                            self.capture_failure_path(&child, &format!("{path}.{name}"), visiting);
-                        visiting.remove(match ty {
-                            Type::Named(name) => name,
-                            _ => unreachable!(),
-                        });
-                        return result;
-                    }
-                }
-                visiting.remove(name);
-                path.to_owned()
-            }
-            _ => path.to_owned(),
-        }
-    }
     fn contains_future(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
             Type::Future(_) => true,
@@ -1350,11 +1270,7 @@ impl<'a> Checker<'a> {
         let Some(signature) = self.functions.get(&function.name).cloned() else {
             return;
         };
-        let mut context = FunctionContext::new(
-            function,
-            signature.result.clone(),
-            self.options.owner_sync_handlers.contains(&function.name),
-        );
+        let mut context = FunctionContext::new(function, signature.result.clone());
         if let Some(fallback) = &function.fallback {
             if function.is_async {
                 self.diagnostics.push(Diagnostic::error(
@@ -1367,37 +1283,13 @@ impl<'a> Checker<'a> {
                 match crate::fallback::evaluate_fallback(fallback, &signature.result) {
                     Ok(value) => {
                         let mut fallback_context =
-                            FunctionContext::new(function, signature.result.clone(), false);
+                            FunctionContext::new(function, signature.result.clone());
                         self.expect_expression(fallback, &signature.result, &mut fallback_context);
                         self.fallbacks.insert(function.name.clone(), value);
                     }
                     Err(error) => self.diagnostics.push(error),
                 }
             }
-        }
-        if context.owner_sync && function.is_async {
-            self.diagnostics.push(Diagnostic::error(
-                DiagnosticCode::InvalidAwait,
-                function.range,
-                format!("OwnerSync handler `{}` cannot be async", function.name),
-                "make the handler synchronous and hand work to a pre-existing application task",
-            ));
-        }
-        if !context.owner_sync
-            && signature
-                .parameters
-                .iter()
-                .any(|ty| self.contains_call_only_type(ty, &mut HashSet::new()))
-        {
-            self.diagnostics.push(Diagnostic::error(
-                DiagnosticCode::CallOnlyEscape,
-                function.range,
-                format!(
-                    "CallOnly parameter is only valid on an OwnerSync handler such as `{}`",
-                    function.name
-                ),
-                "mark this generated callback entry as OwnerSync in binding metadata",
-            ));
         }
         for (parameter, ty) in function.parameters.iter().zip(&signature.parameters) {
             context
@@ -1540,12 +1432,6 @@ impl<'a> Checker<'a> {
                         .map(|signature| source_abi_type(&signature.result))
                 })
                 .or_else(|| {
-                    self.options
-                        .native_functions
-                        .get(&target.join("."))
-                        .map(|function| function.result.clone())
-                })
-                .or_else(|| {
                     (target.len() == 1)
                         .then(|| AbiScalar::from_name(&target[0]))
                         .flatten()
@@ -1602,19 +1488,8 @@ impl<'a> Checker<'a> {
                     );
                     return None;
                 };
-                for ((name, ty), value) in binding.captures.iter().zip(values) {
+                for ((_, ty), value) in binding.captures.iter().zip(values) {
                     self.expect_expression(value, ty, context);
-                    if self.contains_call_only_type(ty, &mut HashSet::new()) {
-                        self.diagnostics.push(Diagnostic::error(
-                            DiagnosticCode::CallOnlyEscape,
-                            value.range,
-                            format!(
-                                "capture `{name}` cannot escape; field path: {}",
-                                self.capture_failure_path(ty, name, &mut HashSet::new())
-                            ),
-                            "capture an owned value with a valid same-Domain lifetime",
-                        ));
-                    }
                 }
                 self.reference_targets
                     .insert(expression.range, vec![binding.target]);
@@ -1770,10 +1645,7 @@ impl<'a> Checker<'a> {
                 right,
             } => self.check_binary(*operator, left, right, expected, context),
             ExpressionKind::Await(operand) => {
-                if !context.function.is_async
-                    || (context.in_finally && !context.in_task_cleanup)
-                    || context.owner_sync
-                {
+                if !context.function.is_async || (context.in_finally && !context.in_task_cleanup) {
                     self.diagnostics.push(Diagnostic::error(
                         if context.in_finally {
                             DiagnosticCode::InvalidFinally
@@ -1783,8 +1655,6 @@ impl<'a> Checker<'a> {
                         expression.range,
                         if context.in_finally {
                             "`await` is not allowed in `finally`"
-                        } else if context.owner_sync {
-                            "`await` is not allowed in an OwnerSync handler"
                         } else {
                             "`await` is only allowed in an async function"
                         },
@@ -1817,14 +1687,6 @@ impl<'a> Checker<'a> {
             ExpressionKind::Spawn { target, arguments } => {
                 if context.in_finally && !context.in_task_cleanup {
                     self.invalid_finally(expression.range, "`spawn` is not allowed in `finally`");
-                }
-                if context.owner_sync {
-                    self.diagnostics.push(Diagnostic::error(
-                        DiagnosticCode::InvalidSpawn,
-                        expression.range,
-                        "`spawn` is not allowed in an OwnerSync handler",
-                        "start asynchronous work outside the synchronous callback",
-                    ));
                 }
                 context.facts.may_spawn = true;
                 context.facts.may_fail = true;
@@ -2515,18 +2377,6 @@ impl<'a> Checker<'a> {
             if let Some(narrowed) = context.narrowed_errors.get(&name) {
                 local.ty = narrowed.clone();
             }
-            if self.contains_call_only_type(&local.ty, &mut HashSet::new()) {
-                self.diagnostics.push(Diagnostic::error(
-                    DiagnosticCode::CallOnlyEscape,
-                    range,
-                    format!(
-                        "capture `{name}` cannot escape; field path: {}",
-                        self.capture_failure_path(&local.ty, &name, &mut HashSet::new())
-                    ),
-                    "capture an owned value with a valid same-Domain lifetime",
-                ));
-                return None;
-            }
             let capture = format!("$capture{index}");
             names.insert(name.clone(), capture.clone());
             let parameter_range = self.generated_range(range);
@@ -2746,17 +2596,6 @@ impl<'a> Checker<'a> {
             let actual = self.check_expression(&field.value, hint, context)?;
             if let Some(expected) = hint {
                 self.require_same(expected, &actual, field.value.range);
-            }
-            if self.contains_call_only_type(&actual, &mut HashSet::new()) {
-                self.diagnostics.push(Diagnostic::error(
-                    DiagnosticCode::CallOnlyEscape,
-                    field.value.range,
-                    format!(
-                        "borrowed value cannot escape into record field `{}`",
-                        field.name
-                    ),
-                    "store an owned value",
-                ));
             }
             types.push((field.name.clone(), actual));
         }
@@ -3138,14 +2977,13 @@ struct FunctionContext<'a> {
     loop_depth: usize,
     in_finally: bool,
     in_task_cleanup: bool,
-    owner_sync: bool,
     direct_await_operand: Option<SourceRange>,
     scope_stack: Vec<SourceRange>,
     facts: DirectFacts,
 }
 
 impl<'a> FunctionContext<'a> {
-    fn new(function: &'a FunctionDecl, result: Type, owner_sync: bool) -> Self {
+    fn new(function: &'a FunctionDecl, result: Type) -> Self {
         Self {
             all_depth: 0,
             caught_bindings: HashMap::new(),
@@ -3157,7 +2995,6 @@ impl<'a> FunctionContext<'a> {
             loop_depth: 0,
             in_finally: false,
             in_task_cleanup: false,
-            owner_sync,
             direct_await_operand: None,
             scope_stack: Vec::new(),
             facts: DirectFacts::default(),

@@ -2,12 +2,11 @@
 use super::main_uses_source_async;
 use rinzu_abi::target::Target;
 use rinzu_bindgen::source_package::BackendRecord;
-use rinzu_codegen::{
-    BaselineFailure, BaselineOptions, LoadedNativePackages, run_baseline_jit_with_arguments,
-};
+use rinzu_codegen::{BaselineFailure, BaselineOptions, run_baseline_jit_with_arguments};
 use rinzu_trace::TraceDocument;
 use std::collections::BTreeMap;
 use std::fs;
+#[cfg(test)]
 use std::path::Path;
 use std::process::Command;
 
@@ -19,6 +18,7 @@ pub struct EquivalenceReport {
     pub outcome: &'static str,
 }
 
+#[cfg(test)]
 pub fn verify_equivalence(
     package: &Path,
     cancel_after_polls: Option<usize>,
@@ -32,6 +32,7 @@ pub fn verify_equivalence(
     )
 }
 
+#[cfg(test)]
 pub fn verify_equivalence_with_options(
     package: &Path,
     options: BaselineOptions,
@@ -49,9 +50,8 @@ pub(crate) fn verify_checked_input(
     options: BaselineOptions,
     program_arguments: &[std::ffi::OsString],
 ) -> Result<EquivalenceReport, String> {
-    let manifest = &context.metadata;
     let artifact = &context.artifact;
-    if manifest.language != "0.1" && main_uses_source_async(artifact) {
+    if main_uses_source_async(artifact) {
         if options.max_allocations.is_some() {
             return Err(
                 "async JIT/AOT equivalence does not accept terminal-control options".into(),
@@ -63,33 +63,25 @@ pub(crate) fn verify_checked_input(
         capture_stdout: !crate::verify_capture::active(),
         ..options
     };
-    let has_native_artifacts = artifact
-        .sdk_packages
-        .iter()
-        .flat_map(|package| &package.native_imports)
-        .any(|import| import.runtime_service.is_none());
     let has_source_packages = artifact.source_interface.is_some()
         || artifact
             .sdk_packages
             .iter()
             .any(|package| package.source.is_some());
     let arguments = crate::argument_bytes(program_arguments);
-    let jit = if has_native_artifacts || has_source_packages || !artifact.native_inputs.is_empty() {
+    let jit = if has_source_packages || !artifact.native_inputs.is_empty() {
         let built = crate::input::build_native(context)?;
         let _scratch = crate::verify_capture::TemporaryDirectory(built.directory.clone());
-        let loaded = LoadedNativePackages::load(&built.artifacts)
-            .map_err(|error| format!("load JIT native packages: {error:#}"))?;
         run_baseline_jit_with_arguments(
             &artifact.ir,
             "main",
             options,
-            Some(loaded),
             Some(built.load_source_packages()?),
             arguments,
         )
         .map_err(|error| format!("execute JIT equivalence side: {error:#}"))?
     } else {
-        run_baseline_jit_with_arguments(&artifact.ir, "main", options, None, None, arguments)
+        run_baseline_jit_with_arguments(&artifact.ir, "main", options, None, arguments)
             .map_err(|error| format!("execute JIT equivalence side: {error:#}"))?
     };
     let directory = crate::verify_capture::TemporaryDirectory::new("equivalence")?;
@@ -192,10 +184,9 @@ pub(crate) fn verify_worker_cancel_checked(
     after_polls: usize,
     program_arguments: &[std::ffi::OsString],
 ) -> Result<EquivalenceReport, String> {
-    let manifest = &context.metadata;
     let artifact = &context.artifact;
-    if manifest.language == "0.1" || !main_uses_source_async(artifact) {
-        return Err("Worker cancellation equivalence requires a v0.2 source async main".into());
+    if !main_uses_source_async(artifact) {
+        return Err("Worker cancellation equivalence requires an asynchronous program".into());
     }
     verify_async_equivalence(
         context,
@@ -236,40 +227,29 @@ fn verify_source_async_equivalence(
 ) -> Result<EquivalenceReport, String> {
     let manifest = &context.metadata;
     let artifact = &context.artifact;
-    let has_native_artifacts = artifact
-        .sdk_packages
-        .iter()
-        .flat_map(|package| &package.native_imports)
-        .any(|import| import.runtime_service.is_none());
     let has_source_packages = artifact.source_interface.is_some()
         || artifact
             .sdk_packages
             .iter()
             .any(|package| package.source.is_some());
-    let mut options = rinzu_codegen::SourceAsyncOptions::from_sdk_packages(
-        &manifest.root,
-        &artifact.sdk_packages,
-    )
-    .map_err(|error| format!("configure async JIT equivalence side: {error:#}"))?;
-    options.cancel_after_polls = controls.cancel_after_polls;
-    options.shutdown_after_polls = controls.shutdown_after_polls;
-    options.cancel_worker_after_polls = cancel_worker_after_polls;
-    options.record_transport_evidence = true;
-    options.capture_stdout = !crate::verify_capture::active();
-    options.arguments = crate::argument_bytes(program_arguments);
-    let _scratch =
-        if has_native_artifacts || has_source_packages || !artifact.native_inputs.is_empty() {
-            let built = crate::input::build_native(context)?;
-            let scratch = crate::verify_capture::TemporaryDirectory(built.directory.clone());
-            options.native_packages = Some(
-                LoadedNativePackages::load(&built.artifacts)
-                    .map_err(|error| format!("load async JIT native packages: {error:#}"))?,
-            );
-            options.source_packages = Some(built.load_source_packages()?);
-            Some(scratch)
-        } else {
-            None
-        };
+    let mut options = rinzu_codegen::SourceAsyncOptions {
+        package_root: manifest.root.clone(),
+        cancel_after_polls: controls.cancel_after_polls,
+        shutdown_after_polls: controls.shutdown_after_polls,
+        cancel_worker_after_polls,
+        record_transport_evidence: true,
+        capture_stdout: !crate::verify_capture::active(),
+        arguments: crate::argument_bytes(program_arguments),
+        ..Default::default()
+    };
+    let _scratch = if has_source_packages || !artifact.native_inputs.is_empty() {
+        let built = crate::input::build_native(context)?;
+        let scratch = crate::verify_capture::TemporaryDirectory(built.directory.clone());
+        options.source_packages = Some(built.load_source_packages()?);
+        Some(scratch)
+    } else {
+        None
+    };
     let jit = rinzu_codegen::run_source_async_report(&artifact.ir, "main", options)
         .map_err(|error| format!("execute async JIT equivalence side: {error:#}"))?;
     let (output, report, source_files) = execute_async_aot(

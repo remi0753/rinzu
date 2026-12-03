@@ -583,43 +583,4 @@ mod tests {
             .unwrap();
         assert_eq!(result.status.code(), Some(0), "{result:?}");
     }
-
-    #[test]
-    #[ignore = "standalone performance probe; select with --ignored"]
-    fn readonly_allocation_cost_probe() {
-        for count in [1_usize, 64, 4096] {
-            let (mut memory, _) = JitMemory::new_with_audit().unwrap();
-            let mut pointers = Vec::with_capacity(count);
-            let begin = Instant::now();
-            for index in 0..count {
-                let pointer = memory.allocate(16, 8, JITMemoryKind::ReadOnly).unwrap();
-                // SAFETY: this provider just returned 16 writable bytes.
-                unsafe { pointer.write_bytes(index as u8, 16) };
-                pointers.push(pointer);
-            }
-            memory.finalize(BranchProtection::None).unwrap();
-            let allocate_time = begin.elapsed();
-            let mappings = memory.allocations.len();
-            let bytes: usize = memory.allocations.iter().map(|item| item.length).sum();
-            let mut checksum = 0_u64;
-            for (index, pointer) in pointers.iter().copied().enumerate() {
-                assert_eq!((pointer as usize) % 8, 0);
-                // SAFETY: the mapping remains live and is now readonly.
-                let contents = unsafe { std::slice::from_raw_parts(pointer, 16) };
-                assert!(contents.iter().all(|byte| *byte == index as u8));
-                checksum += contents.iter().map(|byte| u64::from(*byte)).sum::<u64>();
-            }
-            let begin = Instant::now();
-            drop(memory);
-            let elapsed = allocate_time + begin.elapsed();
-            println!(
-                "{}",
-                serde_json::json!({
-                    "case": format!("jit-readonly-{count}"), "operations": count,
-                    "nanoseconds": elapsed.as_nanos(), "allocations": mappings,
-                    "allocated_bytes": bytes, "allocation_kind": "vm-mapping", "checksum": checksum,
-                })
-            );
-        }
-    }
 }

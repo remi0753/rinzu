@@ -19,7 +19,6 @@ unsafe extern "C" {
     ) -> *const u8;
     fn rinzu_callback_return_stats() -> ReturnBufferStats;
     fn rinzu_callback_return_node_size() -> usize;
-    fn rinzu_callback_return_copy_bytes() -> usize;
     fn rinzu_callback_scope_prepare() -> u64;
     fn rinzu_callback_scope_enter(id: u64) -> u32;
     fn rinzu_callback_scope_finish(id: u64, mode: u32) -> u32;
@@ -277,14 +276,6 @@ pub fn stats() -> ReturnBufferStats {
     // SAFETY: C takes its initialized process mutex and returns a value snapshot.
     unsafe { rinzu_callback_return_stats() }
 }
-/// Cumulative explicit memcpy prefix in the process factory; promotion performs
-/// no new copy and is counted only by the original scoped factory.
-#[must_use]
-pub fn process_copy_bytes() -> usize {
-    // SAFETY: a locked immutable counter snapshot, without native pointers.
-    unsafe { rinzu_callback_return_copy_bytes() }
-}
-
 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 mod tests {
     use super::*;

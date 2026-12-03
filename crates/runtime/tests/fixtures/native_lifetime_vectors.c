@@ -21,14 +21,19 @@ int main(int argc, char **argv) {
   assert(argc == 2);
   FILE *input = fopen(argv[1], "r");
   assert(input);
+  enum { CASE_COUNT = 4 };
   char line[512];
+  char vectors[CASE_COUNT][sizeof(line)];
   assert(fgets(line, sizeof(line), input));
-  unsigned cases = 0;
-  while (fgets(line, sizeof(line), input)) {
+  for (size_t i = 0; i < CASE_COUNT; ++i)
+    assert(fgets(vectors[i], sizeof(vectors[i]), input));
+  assert(!fgets(line, sizeof(line), input) && !ferror(input));
+  assert(!fclose(input));
+  for (size_t i = 0; i < CASE_COUNT; ++i) {
     char name[96], decision[32];
     unsigned control, collect_first, accepted;
     int64_t payload;
-    assert(sscanf(line, "%95[^,],%u,%u,%u,%31[^,],%" SCNd64, name, &control, &collect_first,
+    assert(sscanf(vectors[i], "%95[^,],%u,%u,%u,%31[^,],%" SCNd64, name, &control, &collect_first,
                   &accepted, decision, &payload) == 6);
     rinzu_async_runtime_t runtime;
     rinzu_async_init(&runtime);
@@ -68,9 +73,7 @@ int main(int argc, char **argv) {
     rinzu_async_release(future);
     rinzu_async_dispose(&runtime);
     printf("%s:ok\n", name);
-    ++cases;
   }
-  assert(!ferror(input) && !fclose(input) && cases == 4);
   for (unsigned i = 0; i < RINZU_RESOURCE_COUNT; ++i)
     assert(!rinzu_resource_counters[i].live);
 }

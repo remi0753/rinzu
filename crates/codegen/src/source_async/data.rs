@@ -248,7 +248,6 @@ impl OwnerValues {
     pub fn native_opaque_pointer(&self, value: &Value, identity: &str) -> Result<u64> {
         let index = self.schema.index(&Type::Native {
             name: identity.to_owned(),
-            call_only: false,
         })?;
         let Value::Managed { ty, handle } = value else {
             bail!("native opaque argument is not in its Owner heap");
@@ -264,7 +263,6 @@ impl OwnerValues {
     ) -> Result<(usize, rinzu_runtime::data::OpaqueReservation)> {
         let ty = self.schema.index(&Type::Native {
             name: identity.to_owned(),
-            call_only: false,
         })?;
         let reservation = checked(self.data.reserve_native_opaque(&mut self.heap, ty))?;
         self.evidence.peak_objects = self.evidence.peak_objects.max(self.heap.object_count());
@@ -429,7 +427,7 @@ impl OwnerValues {
                 ValueType::Error | ValueType::Other => {
                     Value::Error(checked(self.data.error(&self.heap, *handle))?)
                 }
-                _ => bail!("legacy native arguments cannot contain composite values"),
+                _ => bail!("cannot export a composite as a scalar value"),
             },
         )
     }
@@ -1221,9 +1219,7 @@ impl OwnerValues {
                     .map(|(id, ty)| {
                         let index = self.schema.index(ty)?;
                         let slot = match get(*id)? {
-                            Value::Handler(_) | Value::FunctionReference(_) => {
-                                ManagedSlot::Opaque(0)
-                            }
+                            Value::FunctionReference(_) => ManagedSlot::Opaque(0),
                             value => self.slot(index, value)?,
                         };
                         Ok((index, slot))
@@ -1249,7 +1245,7 @@ impl OwnerValues {
             } => {
                 let index = self.schema.index(ty)?;
                 let slot = match get(*operand)? {
-                    Value::Handler(_) | Value::FunctionReference(_) => ManagedSlot::Opaque(0),
+                    Value::FunctionReference(_) => ManagedSlot::Opaque(0),
                     value => self.slot(index, value)?,
                 };
                 let bytes =

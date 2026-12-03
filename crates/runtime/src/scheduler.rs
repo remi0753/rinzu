@@ -507,14 +507,6 @@ impl TaskTable {
             .child_scope)
     }
 
-    pub fn scope_phase(&self, scope: ScopeId) -> Result<ScopePhase, TaskTableError> {
-        Ok(self
-            .scopes
-            .get(&scope)
-            .ok_or(TaskTableError::UnknownScope(scope))?
-            .phase)
-    }
-
     pub fn scope_owner(&self, scope: ScopeId) -> Result<Option<TaskId>, TaskTableError> {
         Ok(self
             .scopes

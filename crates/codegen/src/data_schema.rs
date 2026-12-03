@@ -33,12 +33,6 @@ pub(crate) fn canonical(ty: &Type) -> Type {
             signature.result = Box::new(canonical(&signature.result));
             Type::FunctionReference(Box::new(signature))
         }
-        Type::StaticHandler(signature) => {
-            let mut signature = (**signature).clone();
-            signature.parameters = signature.parameters.iter().map(canonical).collect();
-            signature.result = Box::new(canonical(&signature.result));
-            Type::StaticHandler(Box::new(signature))
-        }
         _ => ty.clone(),
     }
 }
@@ -287,9 +281,7 @@ impl DataSchema {
                         }
                         ValueType::Other => match ty {
                             Type::Error => DisplayType::Error,
-                            Type::FunctionReference(_) | Type::StaticHandler(_) => {
-                                DisplayType::Marker("<function>".into())
-                            }
+                            Type::FunctionReference(_) => DisplayType::Marker("<function>".into()),
                             Type::Native { name, .. } | Type::Named(name) => {
                                 DisplayType::Marker(format!("<{name}>"))
                             }
@@ -345,10 +337,7 @@ impl DataSchema {
                 | Type::List(_)
                 | Type::Map(_, _)
                 | Type::Error
-                | Type::Native {
-                    call_only: false,
-                    ..
-                }
+                | Type::Native { .. }
         )
     }
 

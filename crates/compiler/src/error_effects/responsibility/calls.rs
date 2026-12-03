@@ -1905,11 +1905,10 @@ impl Engine<'_> {
         }
         // Flat native records can change without a callback. Their references
         // participate in alias/mutation analysis just like managed mutable data.
-        let mutating_entry = self.checked.fact_native_calls(&expression.range).is_some()
-            || self
-                .checked
-                .fact_indirect_calls(&expression.range)
-                .is_some()
+        let mutating_entry = self
+            .checked
+            .fact_indirect_calls(&expression.range)
+            .is_some()
             || self
                 .checked
                 .fact_supplant_calls(&expression.range)
@@ -1936,33 +1935,20 @@ impl Engine<'_> {
             if values
                 .iter()
                 .any(|value| self.callback_scope_control(&value.effect()))
-                || argument_values.iter().any(|argument| {
-                    let ExpressionKind::Name(path) = &argument.kind else {
-                        return false;
-                    };
-                    matches!(self.type_at(argument.range), Type::StaticHandler(_))
-                        && self.contracts.get(&path.join(".")).is_some_and(|contract| {
-                            contract
-                                .exits
-                                .iter()
-                                .any(|exit| exit.receiver_scope_control)
-                        })
-                })
             {
                 state.cancel_receivers(None);
                 state.receiver_scope_control = true;
             }
-            if self.checked.fact_native_calls(&expression.range).is_some()
-                || self
-                    .checked
-                    .fact_source_native_calls(&expression.range)
-                    .is_some()
+            if self
+                .checked
+                .fact_source_native_calls(&expression.range)
+                .is_some()
                 || self
                     .checked
                     .fact_supplant_calls(&expression.range)
                     .is_some()
             {
-                self.check_native_entries(expression, &argument_values, values, &mut state);
+                self.check_native_entries(&argument_values, values, &mut state);
                 for (argument, value) in argument_values.iter().zip(values) {
                     let boundary = if self.checked.fact_native_captures(&argument.range).is_some() {
                         retention::Boundary::NativeCapture
@@ -1992,8 +1978,7 @@ impl Engine<'_> {
                 || self
                     .checked
                     .fact_source_native_calls(&expression.range)
-                    .is_some_and(|signature| signature.is_async || signature.is_supplant)
-                || self.checked.fact_native_calls(&expression.range).is_some();
+                    .is_some_and(|signature| signature.is_async || signature.is_supplant);
             self.havoc_objects(&mut state, asynchronous);
             self.mutates_async
                 .set(self.mutates_async.get() || asynchronous);

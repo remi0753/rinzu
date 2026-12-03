@@ -408,10 +408,6 @@ pub enum StatementKind {
         body: Block,
         cleanup: Block,
     },
-    TaskScope {
-        body: Block,
-        cleanup: Block,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

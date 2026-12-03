@@ -8,12 +8,6 @@ mod test_library;
     all(target_os = "macos", target_arch = "aarch64"),
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
 ))]
-use rinzu_codegen::emit_aot_object;
-use rinzu_codegen::run_jit_spike;
-#[cfg(any(
-    all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
-))]
 use rinzu_codegen::{
     BaselineFailure, BaselineOptions, run_baseline_jit, run_baseline_jit_with_options,
 };
@@ -155,25 +149,6 @@ fn main() {let result=execute();}
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
 ))]
 #[test]
-#[ignore = "historical backend spike with hand-written Cranelift IR"]
-fn shared_lowering_emits_stack_maps_for_jit_and_aot() {
-    let jit = run_jit_spike().unwrap();
-    let aot = emit_aot_object().unwrap();
-    assert_eq!(jit.result, 42);
-    assert!(jit.executable_mappings > 0);
-    assert!(jit.executable_bytes >= jit.compile.code_size);
-    assert!(jit.compile.stack_map_count > 0);
-    assert!(jit.compile.stack_map_entry_count > 0);
-    assert!(aot.compile.stack_map_count > 0);
-    assert!(aot.compile.stack_map_entry_count > 0);
-    assert!(!aot.object.is_empty());
-}
-
-#[cfg(any(
-    all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
-))]
-#[test]
 fn baseline_jit_executes_source_calls_control_flow_allocation_and_runtime_polls() {
     let source = SourceFile::new(
         FileId(1),
@@ -301,16 +276,6 @@ fn main() {
     assert!(run.function_trace.iter().any(|name| name == "cleanup"));
 }
 
-#[cfg(not(any(
-    all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
-)))]
-#[test]
-#[ignore = "historical backend spike with hand-written Cranelift IR"]
-fn unsupported_host_does_not_claim_v1_jit_support() {
-    assert!(run_jit_spike().is_err());
-}
-
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
@@ -322,13 +287,8 @@ fn explicit_x86_64_target_emits_an_elf_object() {
     let source = SourceFile::new(FileId(1), "main.rinzu", "fn main() {}\n");
     let artifact = compile_library(&source).unwrap();
     let target = Target::X86_64UnknownLinuxGnu;
-    let output = rinzu_codegen::emit_baseline_aot_object_for_target(
-        target,
-        &artifact.ir,
-        "main",
-        &Default::default(),
-    )
-    .unwrap();
+    let output =
+        rinzu_codegen::emit_baseline_aot_object_for_target(target, &artifact.ir, "main").unwrap();
     assert_eq!(output.target, target);
     assert!(output.compile.code_size > 0);
     assert_eq!(&output.object[..6], b"\x7fELF\x02\x01");

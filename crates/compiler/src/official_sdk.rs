@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::compatibility::{LANGUAGES, RELEASE};
+use crate::compatibility::{LANGUAGE, RELEASE};
 use crate::standard_library::{self, sha256};
 use crate::{PackageKind, SourceSnapshot, load_manifest_text};
 
@@ -106,7 +106,6 @@ fn build_catalog() -> Result<Catalog, String> {
         if manifest.kind != PackageKind::Sdk
             || manifest.name != payload.name
             || !manifest.dependencies.is_empty()
-            || !LANGUAGES.contains(&manifest.language.as_str())
             || payload.archive_compatible && manifest.native != Default::default()
         {
             return Err(format!("invalid bundled SDK manifest {}", path.display()));
@@ -156,7 +155,7 @@ fn build_catalog() -> Result<Catalog, String> {
         "schema": "rinzu.official-sdks-v1",
         "toolchainVersion": RELEASE,
         "target": standard_library::host_target().triple(),
-        "supportedLanguages": LANGUAGES,
+        "supportedLanguages": [LANGUAGE],
         "packages": packages,
     });
     let digest = sha256(&serde_json::to_vec(&json).map_err(|error| error.to_string())?);

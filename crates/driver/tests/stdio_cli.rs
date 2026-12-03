@@ -138,22 +138,14 @@ fn stdout_without_newline_cannot_hide_runtime_reports() {
 }
 
 #[test]
-fn test_and_async_verification_keep_execution_reports_off_stdout() {
+fn test_keeps_async_execution_reports_off_stdout() {
     let root = package(
         "test_commands",
         "import rinzu.stdio; async fn main() { rinzu.stdio.writeLine(42); }",
     );
-    for command in ["test", "verify-async"] {
-        let output = cli(command, &root);
-        same_stdout(&output.stdout, b"42\n", command);
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains(if command == "test" {
-                "exit status: 0"
-            } else {
-                "resources=baseline"
-            })
-        );
-    }
+    let output = cli("test", &root);
+    same_stdout(&output.stdout, b"42\n", "test");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("exit status: 0"));
     std::fs::remove_dir_all(root).unwrap();
 }
 

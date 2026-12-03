@@ -34,7 +34,6 @@ pub(crate) fn emit_aot(
     target: Target,
     module_ir: &IrModule,
     entry: &str,
-    native_imports: &HashMap<String, u64>,
     mode: AotMode,
     plan_native: Option<&NativePlanner<'_>>,
 ) -> Result<BaselineAotObject> {
@@ -79,7 +78,6 @@ pub(crate) fn emit_aot(
             function_index,
             &functions,
             &runtime_functions,
-            native_imports,
             true,
             &mut compile,
             None,

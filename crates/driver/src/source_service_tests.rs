@@ -24,7 +24,6 @@ fn ordinary_io_sdk_loads_its_generated_service_descriptor_in_source_and_compiled
     .unwrap();
     let (manifest, artifact) = rinzu_compiler::check_package(&app).unwrap();
     assert_eq!(artifact.sdk_packages.len(), 1);
-    assert!(artifact.sdk_packages[0].native_imports.is_empty());
     assert!(artifact.sdk_packages[0].source.is_some());
     let built = crate::native_package::build_with_native_inputs(
         &artifact.sdk_packages,
@@ -33,7 +32,6 @@ fn ordinary_io_sdk_loads_its_generated_service_descriptor_in_source_and_compiled
     )
     .unwrap();
     assert_eq!(built.source_packages.len(), 1);
-    assert!(built.artifacts.is_empty());
     let source = rinzu_codegen::run_source_async_report(
         &artifact.ir,
         "main",

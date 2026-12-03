@@ -11,18 +11,18 @@
 #include "rinzu/supplant.h"
 
 static void rinzu_aot_supplant_init(RinzuAsyncState *state) {
-  if (rinzu_app_v5.supplant)
-    rinzu_app_v5.supplant->init(state);
+  if (rinzu_app_v6.supplant)
+    rinzu_app_v6.supplant->init(state);
 }
 static void rinzu_aot_supplant_finish(RinzuAsyncState *state) {
-  if (rinzu_app_v5.supplant)
-    rinzu_app_v5.supplant->finish(state);
+  if (rinzu_app_v6.supplant)
+    rinzu_app_v6.supplant->finish(state);
 }
 static int rinzu_aot_supplant_drive(RinzuContext *context) {
-  return rinzu_app_v5.supplant && rinzu_app_v5.supplant->drive(context);
+  return rinzu_app_v6.supplant && rinzu_app_v6.supplant->drive(context);
 }
 static int rinzu_aot_supplant_cancel(RinzuContext *context, rinzu_async_future_t *future) {
-  return rinzu_app_v5.supplant && rinzu_app_v5.supplant->cancel(context, future);
+  return rinzu_app_v6.supplant && rinzu_app_v6.supplant->cancel(context, future);
 }
 #endif
 
@@ -41,9 +41,9 @@ static int64_t rinzu_static_async_task_control(void *, int64_t, int64_t);
 _Static_assert(RINZU_ASYNC_HANDLE_BASE == (UINT64_C(1) << 61), "private Future handle base");
 
 static const rinzu_aot_async_call_t *rinzu_aot_call(int64_t index, uint32_t kind) {
-  if ((uint64_t)index >= rinzu_app_v5.function_count)
+  if ((uint64_t)index >= rinzu_app_v6.function_count)
     rinzu_failure_fatal();
-  const rinzu_aot_async_call_t *call = &rinzu_app_v5.async_calls[index];
+  const rinzu_aot_async_call_t *call = &rinzu_app_v6.async_calls[index];
   if (call->kind != kind)
     rinzu_failure_fatal();
   return call;
@@ -53,7 +53,7 @@ static void rinzu_aot_async_prepare(RinzuAsyncTask *task) {
   const rinzu_aot_async_call_t *call = rinzu_aot_call(task->index, RINZU_AOT_CALL_TASK);
   if (task->count != call->count || task->future->result_kind != call->result_kind)
     rinzu_failure_fatal();
-  const rinzu_aot_function_t *function = &rinzu_app_v5.functions[task->index];
+  const rinzu_aot_function_t *function = &rinzu_app_v6.functions[task->index];
   task->result_type = call->result_type;
   task->function_source =
       (rinzu_source_position_t){function->file, function->start, function->end, 1};
@@ -145,17 +145,12 @@ static void rinzu_aot_observe_async(void *raw, const rinzu_failure_t *failure) {
   rinzu_aot_async_observe(raw, failure);
 }
 
-static void rinzu_aot_native_event(void *raw, int entering) {
-  rinzu_aot_async_event(raw, entering ? RINZU_EVENT_NATIVE_ENTER : RINZU_EVENT_NATIVE_LEAVE, 0);
-}
-
 const rinzu_aot_async_api_t rinzu_aot_async_api = {
     rinzu_aot_observe_async,
     rinzu_static_async_task_control,
     rinzu_static_callback_parent_scope,
     rinzu_static_callback_enter_scope,
     rinzu_static_callback_leave_scope,
-    rinzu_aot_native_event,
 };
 
 #undef RINZU_PROGRAM_API

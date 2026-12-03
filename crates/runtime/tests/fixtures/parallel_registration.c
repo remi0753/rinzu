@@ -2,6 +2,7 @@
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void event(const char *, uint64_t, int64_t, int64_t);
@@ -149,7 +150,7 @@ int main(int argc, char **argv) {
   if (schedule >= FOREIGN) {
     /* The rejected Owner terminates the child after returning its candidate. */
     assert(!pthread_join(threads[other], NULL));
-    return 99;
+    _Exit(99);
   }
   wait_at(other, REGISTERED);
   release(other, REGISTERED);
@@ -168,5 +169,6 @@ int main(int argc, char **argv) {
     release(d, COLLECT);
     assert(!pthread_join(threads[d], NULL));
   }
+  carrier = NULL;
   return 0;
 }

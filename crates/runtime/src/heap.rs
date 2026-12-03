@@ -13,7 +13,6 @@ const FIELD_WORDS: usize = 2;
 const TAG_NULL: u64 = 0;
 const TAG_INTEGER: u64 = 1;
 const TAG_REFERENCE: u64 = 2;
-const FLAG_NATIVE_FINALIZER: u64 = 1;
 const PACKED_INTEGERS: u64 = 1 << 50;
 const GENERATION_YOUNG: u64 = 0;
 const GENERATION_OLD: u64 = 1;
@@ -112,12 +111,6 @@ impl DoubleEndedIterator for HeapFields<'_> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FinalizerPolicy {
-    None,
-    NativeOnly,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CollectionKind {
     Minor,
     Full,
@@ -131,7 +124,6 @@ pub struct ObjectHeader {
     pub field_count: u32,
     pub age: u16,
     pub is_old: bool,
-    pub finalizer: FinalizerPolicy,
     packed: bool,
 }
 
@@ -141,28 +133,12 @@ pub struct RootSlot {
     generation: u64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct WeakHandle {
-    index: usize,
-    generation: u64,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NativeFinalizer {
-    pub object_id: u64,
-    pub type_id: u32,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CollectionReport {
     pub kind: CollectionKind,
     pub moved_objects: usize,
     pub reclaimed_objects: usize,
     pub promoted_objects: usize,
-    pub cleared_weak_handles: usize,
-    /// These records may trigger native-only release. Managed callbacks are
-    /// never run from GC finalization.
-    pub native_finalizers: Vec<NativeFinalizer>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -174,7 +150,6 @@ pub enum HeapError {
     StaleReference(HeapRef),
     InvalidObject(HeapRef),
     UnknownRoot(RootSlot),
-    UnknownWeakHandle(WeakHandle),
     ForeignReference,
     InvalidStableHandle,
     AddressSpaceExhausted,
@@ -202,9 +177,6 @@ impl fmt::Display for HeapError {
                 )
             }
             Self::UnknownRoot(root) => write!(formatter, "unknown root slot {root:?}"),
-            Self::UnknownWeakHandle(handle) => {
-                write!(formatter, "unknown weak handle {handle:?}")
-            }
             Self::ForeignReference => {
                 formatter.write_str("reference belongs to another heap epoch")
             }
@@ -220,13 +192,6 @@ impl std::error::Error for HeapError {}
 
 #[derive(Debug)]
 struct RootRecord {
-    generation: u64,
-    target: Option<HeapRef>,
-    active: bool,
-}
-
-#[derive(Debug)]
-struct WeakRecord {
     generation: u64,
     target: Option<HeapRef>,
     active: bool,
@@ -261,7 +226,6 @@ pub struct DomainHeap {
     object_offsets: Vec<usize>,
     roots: Vec<RootRecord>,
     free_roots: Vec<usize>,
-    weak_handles: Vec<WeakRecord>,
     stable_handles: Vec<Weak<StableTarget>>,
     // Weak targets keep diagnostics only while their Error graph is alive.
     error_traces: std::collections::BTreeMap<u64, (HeapRef, Arc<crate::error_trace::ErrorTrace>)>,
@@ -305,7 +269,6 @@ impl DomainHeap {
             object_offsets: Vec::new(),
             roots: Vec::new(),
             free_roots: Vec::new(),
-            weak_handles: Vec::new(),
             stable_handles: Vec::new(),
             error_traces: Default::default(),
             next_object_id: 1,
@@ -353,20 +316,14 @@ impl DomainHeap {
         self.gc.is_stress()
     }
 
-    pub fn allocate(
-        &mut self,
-        type_id: u32,
-        fields: &[HeapValue],
-        finalizer: FinalizerPolicy,
-    ) -> Result<HeapRef, HeapError> {
+    pub fn allocate(&mut self, type_id: u32, fields: &[HeapValue]) -> Result<HeapRef, HeapError> {
         self.require_owner()?;
         for field in fields {
             if let HeapValue::Reference(reference) = field {
                 self.validate_reference(*reference)?;
             }
         }
-        let (reference, size_bytes) =
-            self.begin_allocation(type_id, fields.len(), finalizer, false)?;
+        let (reference, size_bytes) = self.begin_allocation(type_id, fields.len(), false)?;
         for field in fields {
             let (tag, payload) = Self::encode_value(*field);
             self.words.push(tag);
@@ -384,8 +341,7 @@ impl DomainHeap {
         count: usize,
     ) -> Result<HeapRef, HeapError> {
         self.require_owner()?;
-        let (reference, size) =
-            self.begin_allocation(type_id, count, FinalizerPolicy::None, false)?;
+        let (reference, size) = self.begin_allocation(type_id, count, false)?;
         self.words
             .resize(reference.offset_words + size as usize / size_of::<u64>(), 0);
         self.finish_allocation(reference, size);
@@ -437,8 +393,7 @@ impl DomainHeap {
         fields: impl ExactSizeIterator<Item = i64>,
     ) -> Result<HeapRef, HeapError> {
         self.require_owner()?;
-        let (reference, size_bytes) =
-            self.begin_allocation(type_id, fields.len(), FinalizerPolicy::None, true)?;
+        let (reference, size_bytes) = self.begin_allocation(type_id, fields.len(), true)?;
         for value in fields {
             self.words.push(value as u64);
         }
@@ -457,7 +412,6 @@ impl DomainHeap {
         &mut self,
         type_id: u32,
         count: usize,
-        finalizer: FinalizerPolicy,
         packed: bool,
     ) -> Result<(HeapRef, u32), HeapError> {
         let field_words = count
@@ -482,7 +436,7 @@ impl DomainHeap {
             .push((u64::from(type_id) << 32) | u64::from(size_bytes));
         self.words.push(object_id);
         self.words.push(
-            Self::encode_metadata(field_count, 0, GENERATION_YOUNG, finalizer)
+            Self::encode_metadata(field_count, 0, GENERATION_YOUNG)
                 | if packed { PACKED_INTEGERS } else { 0 },
         );
         Ok((
@@ -535,14 +489,6 @@ impl DomainHeap {
         Ok(RootSlot { index, generation })
     }
 
-    pub fn set_root(&mut self, root: RootSlot, target: Option<HeapRef>) -> Result<(), HeapError> {
-        self.require_owner()?;
-        self.validate_optional_reference(target)?;
-        let record = self.root_record_mut(root)?;
-        record.target = target;
-        Ok(())
-    }
-
     pub fn root_target(&self, root: RootSlot) -> Result<Option<HeapRef>, HeapError> {
         self.require_owner()?;
         Ok(self.root_record(root)?.target)
@@ -557,42 +503,6 @@ impl DomainHeap {
             record.generation = generation;
             self.free_roots.push(root.index);
         }
-        Ok(())
-    }
-
-    pub fn create_weak(&mut self, target: HeapRef) -> Result<WeakHandle, HeapError> {
-        self.require_owner()?;
-        self.validate_reference(target)?;
-        let index = self.weak_handles.len();
-        let generation = 1;
-        self.weak_handles.push(WeakRecord {
-            generation,
-            target: Some(target),
-            active: true,
-        });
-        Ok(WeakHandle { index, generation })
-    }
-
-    pub fn resolve_weak(&self, handle: WeakHandle) -> Result<Option<HeapRef>, HeapError> {
-        self.require_owner()?;
-        let record = self
-            .weak_handles
-            .get(handle.index)
-            .filter(|record| record.active && record.generation == handle.generation)
-            .ok_or(HeapError::UnknownWeakHandle(handle))?;
-        Ok(record.target)
-    }
-
-    pub fn release_weak(&mut self, handle: WeakHandle) -> Result<(), HeapError> {
-        self.require_owner()?;
-        let record = self
-            .weak_handles
-            .get_mut(handle.index)
-            .filter(|record| record.active && record.generation == handle.generation)
-            .ok_or(HeapError::UnknownWeakHandle(handle))?;
-        record.active = false;
-        record.target = None;
-        record.generation = record.generation.saturating_add(1);
         Ok(())
     }
 
@@ -692,8 +602,7 @@ impl DomainHeap {
             return Err(HeapError::InvalidObject(source));
         }
         let n = range.len();
-        let (target, size) =
-            self.begin_allocation(type_id, 1 + n.div_ceil(8), FinalizerPolicy::None, true)?;
+        let (target, size) = self.begin_allocation(type_id, 1 + n.div_ceil(8), true)?;
         self.words.push(n as u64);
         self.words
             .resize(target.offset_words + size as usize / 8, 0);
@@ -952,42 +861,33 @@ impl DomainHeap {
         let mut new_words = Vec::with_capacity(live_words.min(self.words.len()));
         let mut new_offsets = Vec::with_capacity(reachable.len());
         let mut promoted_objects = 0;
-        let mut finalizers = Vec::new();
-
         for offset in &self.object_offsets {
-            let header = self.decode_header(&self.words, *offset)?;
-            if reachable.contains(offset) {
-                let new_offset = new_words.len();
-                let object_words = usize::try_from(header.size_bytes)
-                    .expect("u32 object size fits usize")
-                    / size_of::<u64>();
-                // Copy straight into the destination semispace. A temporary
-                // Vec here allocates and copies every surviving object twice.
-                new_words.extend_from_slice(&self.words[*offset..*offset + object_words]);
-                let new_age = header.age.saturating_add(1);
-                let was_old = header.is_old;
-                let is_old = was_old || new_age >= 2;
-                if is_old && !was_old {
-                    promoted_objects += 1;
-                }
-                new_words[new_offset + 2] = Self::encode_metadata(
-                    header.field_count,
-                    new_age,
-                    if is_old {
-                        GENERATION_OLD
-                    } else {
-                        GENERATION_YOUNG
-                    },
-                    header.finalizer,
-                ) | if header.packed { PACKED_INTEGERS } else { 0 };
-                new_offsets.push(new_offset);
-                forwarding.insert(*offset, new_offset);
-            } else if header.finalizer == FinalizerPolicy::NativeOnly {
-                finalizers.push(NativeFinalizer {
-                    object_id: header.object_id,
-                    type_id: header.type_id,
-                });
+            if !reachable.contains(offset) {
+                continue;
             }
+            let header = self.decode_header(&self.words, *offset)?;
+            let new_offset = new_words.len();
+            let object_words = usize::try_from(header.size_bytes)
+                .expect("u32 object size fits usize")
+                / size_of::<u64>();
+            new_words.extend_from_slice(&self.words[*offset..*offset + object_words]);
+            let new_age = header.age.saturating_add(1);
+            let was_old = header.is_old;
+            let is_old = was_old || new_age >= 2;
+            if is_old && !was_old {
+                promoted_objects += 1;
+            }
+            new_words[new_offset + 2] = Self::encode_metadata(
+                header.field_count,
+                new_age,
+                if is_old {
+                    GENERATION_OLD
+                } else {
+                    GENERATION_YOUNG
+                },
+            ) | if header.packed { PACKED_INTEGERS } else { 0 };
+            new_offsets.push(new_offset);
+            forwarding.insert(*offset, new_offset);
         }
 
         for offset in &new_offsets {
@@ -1026,17 +926,9 @@ impl DomainHeap {
                 *target = Self::forward(*target, old_epoch, new_epoch, &forwarding)?;
             }
         }
-        let mut cleared_weak_handles = 0;
-        for weak in self.weak_handles.iter_mut().filter(|weak| weak.active) {
-            let old_target = weak.target;
-            weak.target = Self::forward_weak(old_target, old_epoch, new_epoch, &forwarding)?;
-            if old_target.is_some() && weak.target.is_none() {
-                cleared_weak_handles += 1;
-            }
-        }
         let mut trace_error = None;
         self.error_traces.retain(|_, (target, _)| {
-            match Self::forward_weak(Some(*target), old_epoch, new_epoch, &forwarding) {
+            match Self::forward_weak(*target, old_epoch, new_epoch, &forwarding) {
                 Ok(Some(forwarded)) => {
                     *target = forwarded;
                     true
@@ -1080,8 +972,6 @@ impl DomainHeap {
             moved_objects,
             reclaimed_objects,
             promoted_objects,
-            cleared_weak_handles,
-            native_finalizers: finalizers,
         })
     }
 
@@ -1156,11 +1046,6 @@ impl DomainHeap {
         let field_count = metadata as u32;
         let age = (metadata >> 32) as u16;
         let is_old = ((metadata >> 48) & 1) == GENERATION_OLD;
-        let finalizer = if ((metadata >> 49) & FLAG_NATIVE_FINALIZER) != 0 {
-            FinalizerPolicy::NativeOnly
-        } else {
-            FinalizerPolicy::None
-        };
         Ok(ObjectHeader {
             size_bytes,
             type_id,
@@ -1168,21 +1053,12 @@ impl DomainHeap {
             field_count,
             age,
             is_old,
-            finalizer,
             packed: metadata & PACKED_INTEGERS != 0,
         })
     }
 
-    fn encode_metadata(
-        field_count: u32,
-        age: u16,
-        generation: u64,
-        finalizer: FinalizerPolicy,
-    ) -> u64 {
-        u64::from(field_count)
-            | (u64::from(age) << 32)
-            | (generation << 48)
-            | (u64::from(finalizer == FinalizerPolicy::NativeOnly) << 49)
+    fn encode_metadata(field_count: u32, age: u16, generation: u64) -> u64 {
+        u64::from(field_count) | (u64::from(age) << 32) | (generation << 48)
     }
 
     fn encode_value(value: HeapValue) -> (u64, u64) {
@@ -1219,14 +1095,11 @@ impl DomainHeap {
     }
 
     fn forward_weak(
-        target: Option<HeapRef>,
+        target: HeapRef,
         old_epoch: u64,
         new_epoch: u64,
         forwarding: &HashMap<usize, usize>,
     ) -> Result<Option<HeapRef>, HeapError> {
-        let Some(target) = target else {
-            return Ok(None);
-        };
         if target.epoch != old_epoch {
             return Err(HeapError::ForeignReference);
         }
@@ -1262,15 +1135,9 @@ mod tests {
     #[test]
     fn scalar_range_rejects_later_references_before_any_payload_is_published() {
         let mut heap = DomainHeap::new(1400);
-        let child = heap
-            .allocate(1, &[HeapValue::Integer(3)], FinalizerPolicy::None)
-            .unwrap();
+        let child = heap.allocate(1, &[HeapValue::Integer(3)]).unwrap();
         let parent = heap
-            .allocate(
-                2,
-                &[HeapValue::Integer(1), HeapValue::Reference(child)],
-                FinalizerPolicy::None,
-            )
+            .allocate(2, &[HeapValue::Integer(1), HeapValue::Reference(child)])
             .unwrap();
         let root = heap.create_root(Some(parent)).unwrap();
         assert!(
@@ -1341,7 +1208,7 @@ mod tests {
         for count in [0, 1, 2, 9, 8192] {
             let values: Vec<_> = (0..count).map(|n| i64::MIN.wrapping_add(n)).collect();
             let fields: Vec<_> = values.iter().copied().map(HeapValue::Integer).collect();
-            let generic = heap.allocate(31, &fields, FinalizerPolicy::None).unwrap();
+            let generic = heap.allocate(31, &fields).unwrap();
             let streamed = heap.allocate_integers(31, values.into_iter()).unwrap();
             assert_eq!(
                 heap.fields(generic).unwrap(),
@@ -1394,12 +1261,8 @@ mod tests {
     #[test]
     fn native_input_snapshots_before_its_source_heap_can_grow() {
         let mut heap = DomainHeap::new(761);
-        heap.allocate(
-            32,
-            &[HeapValue::Integer(i64::MIN); 256],
-            FinalizerPolicy::None,
-        )
-        .unwrap();
+        heap.allocate(32, &[HeapValue::Integer(i64::MIN); 256])
+            .unwrap();
         heap.words.shrink_to_fit();
         let pointer = heap.words.as_ptr().cast::<u8>();
         let length = heap.words.len() * size_of::<u64>();
@@ -1418,7 +1281,7 @@ mod tests {
     #[test]
     fn borrowed_fields_preserve_decode_errors_owner_and_moving_epoch() {
         let mut heap = DomainHeap::new(71);
-        let child = heap.allocate(1, &[], FinalizerPolicy::None).unwrap();
+        let child = heap.allocate(1, &[]).unwrap();
         let reference = heap
             .allocate(
                 2,
@@ -1427,7 +1290,6 @@ mod tests {
                     HeapValue::Integer(i64::MIN),
                     HeapValue::Reference(child),
                 ],
-                FinalizerPolicy::None,
             )
             .unwrap();
         let root = heap.create_root(Some(reference)).unwrap();
@@ -1490,12 +1352,8 @@ mod tests {
     #[test]
     fn collection_moves_graph_and_updates_all_root_kinds() {
         let mut heap = DomainHeap::new(7);
-        let leaf = heap
-            .allocate(1, &[HeapValue::Integer(41)], FinalizerPolicy::None)
-            .unwrap();
-        let parent = heap
-            .allocate(2, &[HeapValue::Reference(leaf)], FinalizerPolicy::None)
-            .unwrap();
+        let leaf = heap.allocate(1, &[HeapValue::Integer(41)]).unwrap();
+        let parent = heap.allocate(2, &[HeapValue::Reference(leaf)]).unwrap();
         let root = heap.create_root(Some(parent)).unwrap();
         let handle = heap.create_stable_handle(leaf).unwrap();
         let old_parent = parent;
@@ -1533,22 +1391,9 @@ mod tests {
     }
 
     #[test]
-    fn weak_references_clear_and_only_native_finalization_is_reported() {
-        let mut heap = DomainHeap::new(9);
-        let dead = heap.allocate(5, &[], FinalizerPolicy::NativeOnly).unwrap();
-        let weak = heap.create_weak(dead).unwrap();
-        let report = heap.collect(CollectionKind::Full).unwrap();
-        assert_eq!(report.reclaimed_objects, 1);
-        assert_eq!(report.cleared_weak_handles, 1);
-        assert_eq!(report.native_finalizers.len(), 1);
-        assert_eq!(report.native_finalizers[0].type_id, 5);
-        assert_eq!(heap.resolve_weak(weak), Ok(None));
-    }
-
-    #[test]
     fn surviving_objects_promote_after_two_collections_and_remain_aligned() {
         let mut heap = DomainHeap::new(11);
-        let object = heap.allocate(3, &[], FinalizerPolicy::None).unwrap();
+        let object = heap.allocate(3, &[]).unwrap();
         let root = heap.create_root(Some(object)).unwrap();
         assert_eq!(object.offset_bytes() % OBJECT_ALIGNMENT, 0);
         heap.collect(CollectionKind::Minor).unwrap();
@@ -1565,7 +1410,7 @@ mod tests {
     #[test]
     fn final_stable_handle_release_removes_the_gc_root() {
         let mut heap = DomainHeap::new(13);
-        let object = heap.allocate(8, &[], FinalizerPolicy::None).unwrap();
+        let object = heap.allocate(8, &[]).unwrap();
         let handle = heap.create_stable_handle(object).unwrap();
         assert_eq!(heap.collect(CollectionKind::Full).unwrap().moved_objects, 1);
         // SAFETY: this consumes the only owned stable-handle reference.
@@ -1575,11 +1420,3 @@ mod tests {
         assert_eq!(heap.object_count(), 0);
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/fixtures/state/spike.rs"]
-mod m2_state_spike;
-
-#[cfg(test)]
-#[path = "../../../tests/fixtures/functions/heap_spike.rs"]
-mod m2_function_spike;

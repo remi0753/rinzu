@@ -83,9 +83,7 @@ impl FailureRoutes {
                 .iter()
                 .filter_map(|b| {
                     b.operations.iter().find_map(|op| {
-                        if let OperationKind::TaskScopeOutcome { scope, .. }
-                        | OperationKind::ErrorGroupOutcome { scope, .. } = op.kind
-                        {
+                        if let OperationKind::ErrorGroupOutcome { scope, .. } = op.kind {
                             Some((b.id, scope))
                         } else {
                             None
@@ -148,9 +146,6 @@ impl FailureRoutes {
             _ => {}
         }
     }
-    pub fn cleanup_incoming(&self) -> Option<Failure> {
-        self.pending.cleanup_incoming().cloned()
-    }
     pub fn enter_error_group(&mut self, scope: SourceRange) {
         self.groups
             .enter((u64::from(scope.start_byte) << 32) | u64::from(scope.end_byte));
@@ -190,12 +185,6 @@ impl FailureRoutes {
             .map_err(|error| anyhow!("invalid Error cleanup: {error:?}"))?;
         Ok(handled)
     }
-    pub fn settle_task_join(&mut self, scope: SourceRange, failure: Option<Failure>) -> Result<()> {
-        let region = self.cleanup_scopes[&scope];
-        self.pending
-            .settle_task_join(0, u64::from(region.0), failure)
-            .map_err(|error| anyhow!("invalid task group cleanup: {error:?}"))
-    }
     pub fn in_cleanup(&self) -> bool {
         self.pending.cleanup_depth() != 0
     }
@@ -210,7 +199,7 @@ impl FailureRoutes {
         }
         Ok(())
     }
-    pub fn finish_task_scope(&mut self, cleanup: BlockId) -> Result<Option<Failure>> {
+    pub fn finish_error_group_cleanup(&mut self, cleanup: BlockId) -> Result<Option<Failure>> {
         let scope = self.cleanup_range(cleanup);
         self.end_cleanup(scope)?;
         self.active.retain(|active| *active != scope);
@@ -274,11 +263,6 @@ impl FailureRoutes {
                 cleanup_chain,
                 ..
             }
-            | OperationKind::TaskScopeOutcome {
-                error,
-                cleanup_chain,
-                ..
-            }
             | OperationKind::ErrorGroupOutcome {
                 error,
                 cleanup_chain,
@@ -310,11 +294,6 @@ impl FailureRoutes {
                 ..
             }
             | OperationKind::SettleSupplant {
-                error,
-                cleanup_chain,
-                ..
-            }
-            | OperationKind::NativeCall {
                 error,
                 cleanup_chain,
                 ..
