@@ -346,6 +346,22 @@ test("re-resolves a loose file when a manifest is created", (t) => {
   assert.equal(client.scopes.size, 1);
 });
 
+test("rechecks a standalone file when an imported file changes", (t) => {
+  const { client, file, open, response, scope } = fixture(t);
+  const app = open("tests/probe.rinzu");
+  const helper = file("helpers/process.rinzu");
+  client.acceptDiagnostics(
+    response(
+      [scope("tests/probe.rinzu", [], "file")],
+      [],
+      [app.uri.fsPath, helper],
+    ),
+    app,
+  );
+  client.invalidate(false, [helper]);
+  assert.ok(client.needsCheck(app.uri.fsPath));
+});
+
 test("a new candidate rechecks unresolved imports while preserving other packages", (t) => {
   const { client, visible, file, open, response, scope, diagnostic } =
     fixture(t);

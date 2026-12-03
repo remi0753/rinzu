@@ -44,7 +44,7 @@ Configure the extension in workspace settings:
 }
 ```
 
-With `rinzu.workspace` unset, the editor service selects the closest `rinzu.toml` for each open source file. Files outside a package receive single-buffer library checks.
+With `rinzu.workspace` unset, the editor service selects the closest `rinzu.toml` for each open source file. Files outside a package resolve SDK and local imports as standalone files. The editor also checks helper files without a `main` function.
 
 Use `rinzu.entry` for an explicit standalone source file; it takes precedence over the package workspace. Relative workspace/entry paths resolve against the opened folder. `rinzu.executable` is one executable path, not a shell command with arguments. Reload the window after changing the service configuration.
 

@@ -82,9 +82,9 @@ pub use ast::{BinaryOperator, UnaryOperator};
 pub use ast::{Module, TypeRef};
 #[cfg(feature = "host")]
 pub use compilation::{
-    CompilationContext, CompilationInput, CompilationMode, CompilationOptions, SdkCheckProgress,
-    check_input, check_input_with_sdk_observer, check_input_with_sdk_progress,
-    check_input_with_sources, check_sdk_for_publication,
+    CheckedFileLibrary, CompilationContext, CompilationInput, CompilationMode, CompilationOptions,
+    SdkCheckProgress, check_file_library_with_sources, check_input, check_input_with_sdk_observer,
+    check_input_with_sdk_progress, check_input_with_sources, check_sdk_for_publication,
 };
 pub use constants::{IntegerConstant, evaluate_module_constants};
 pub use diagnostic::{Applicability, Diagnostic, DiagnosticCode, Severity, Suggestion};

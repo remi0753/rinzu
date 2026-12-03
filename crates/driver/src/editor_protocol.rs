@@ -579,6 +579,7 @@ impl Session {
         let mut scopes = Vec::new();
         let mut linked = Vec::<Module>::new();
         let mut artifact = None;
+        let mut standalone = None;
         let mut loose = None;
         let mut syntax_only = false;
         let workspace = self
@@ -624,7 +625,6 @@ impl Session {
                 .unwrap_or_else(|| workspace.join("rinzu.toml"));
             scopes.push(DiagnosticScope::new("package", manifest, 0..errors.len()));
         }
-        // A loose/unreferenced buffer still gets current syntax and library checks.
         if !snapshot.sources().contains_key(path) {
             let start = errors.len();
             let bytes = snapshot
@@ -633,35 +633,34 @@ impl Session {
             let file = snapshot
                 .source(path, bytes)
                 .map_err(|_| fail("AnalysisUnavailable", "open buffer is not UTF-8"))?;
-            match snapshot.parse(&file) {
-                Ok(module) => match snapshot.check_module(
-                    &module,
-                    &CompilerOptions {
-                        is_library: true,
-                        editor_file: hover_requested.then_some(file.id()),
-                        ..CompilerOptions::default()
-                    },
-                ) {
-                    Ok(checked) => {
-                        if !diagnostics_only {
-                            linked.push(module);
-                            if hover_requested {
-                                linked.push(checked.syntax.clone());
-                                loose = Some(checked);
-                            } else {
-                                linked.push(checked.syntax);
-                            }
+            let result = if self.entry.is_none() && workspace.is_none() {
+                rinzu_compiler::check_file_library_with_sources(path, &mut snapshot)
+                    .map(|checked| standalone = Some(checked))
+            } else {
+                snapshot.parse(&file).and_then(|module| {
+                    let checked = snapshot.check_module(
+                        &module,
+                        &CompilerOptions {
+                            is_library: true,
+                            editor_file: hover_requested.then_some(file.id()),
+                            ..CompilerOptions::default()
+                        },
+                    )?;
+                    if !diagnostics_only {
+                        linked.push(module);
+                        if hover_requested {
+                            linked.push(checked.syntax.clone());
+                            loose = Some(checked);
+                        } else {
+                            linked.push(checked.syntax);
                         }
                     }
-                    Err(e) => {
-                        errors.extend(e);
-                        syntax_only = true;
-                    }
-                },
-                Err(e) => {
-                    errors.extend(e);
-                    syntax_only = true;
-                }
+                    Ok(())
+                })
+            };
+            if let Err(e) = result {
+                errors.extend(e);
+                syntax_only = true;
             }
             scopes.push(DiagnosticScope::new(
                 "file",
@@ -673,49 +672,39 @@ impl Session {
         let (index, hover) = if diagnostics_only {
             (EditorIndex::default(), EditorHoverIndex::default())
         } else {
-            if let Some(a) = &artifact {
-                linked.push(a.syntax.clone());
-                linked.push(a.checked.syntax.clone());
+            let mut linked: Vec<_> = linked.iter().collect();
+            let mut declarations = Vec::new();
+            let (checked, graph) = if let Some(a) = &standalone {
+                linked.extend([&a.syntax, &a.checked.syntax]);
+                declarations.push(&a.syntax);
+                (Some(&a.checked), a.module_graph.as_slice())
+            } else if let Some(a) = &artifact {
+                linked.extend([&a.syntax, &a.checked.syntax]);
+                declarations.push(&a.syntax);
                 for package in &a.sdk_packages {
                     if let Some(source) = &package.source {
-                        linked.push(source.syntax.clone());
+                        linked.push(&source.syntax);
+                        declarations.push(&source.syntax);
                     }
                 }
-            }
+                (
+                    loose.as_ref().or(Some(&a.checked)),
+                    a.module_graph.as_slice(),
+                )
+            } else {
+                (loose.as_ref(), &[][..])
+            };
             let modules = snapshot.parsed_modules();
-            let linked: Vec<_> = linked.iter().collect();
             let mut index = build_editor_index(&sources, &modules, &linked);
-            if let Some(a) = &artifact {
-                import_symbols(&mut index, &sources, a);
-            }
+            import_symbols(&mut index, &sources, graph);
             let hover = if hover_requested {
-                let checked = (!syntax_only)
-                    .then(|| {
-                        loose
-                            .as_ref()
-                            .or_else(|| artifact.as_ref().map(|a| &a.checked))
-                    })
-                    .flatten();
-                let graph = artifact
-                    .as_ref()
-                    .map_or(&[][..], |a| a.module_graph.as_slice());
-                let declarations: Vec<_> = artifact
-                    .iter()
-                    .flat_map(|artifact| {
-                        std::iter::once(&artifact.syntax).chain(
-                            artifact.sdk_packages.iter().filter_map(|package| {
-                                package.source.as_ref().map(|source| &source.syntax)
-                            }),
-                        )
-                    })
-                    .collect();
                 build_hover_index(
                     path,
                     &sources,
                     &modules,
                     &declarations,
                     &index,
-                    checked,
+                    checked.filter(|_| !syntax_only),
                     graph,
                 )
             } else {
@@ -731,11 +720,12 @@ impl Session {
                 }
             }
         }
-        if let Some(entry) = &self.entry {
-            paths.insert(FileId::MANIFEST.0, entry.clone());
-        } else if let Some(path) = manifest {
-            paths.insert(FileId::MANIFEST.0, path);
-        }
+        let root = self
+            .entry
+            .as_deref()
+            .or(manifest.as_deref())
+            .unwrap_or(path);
+        paths.insert(FileId::MANIFEST.0, root.to_owned());
         let omitted = errors.len().saturating_sub(DIAGNOSTICS);
         let diagnostics = errors
             .iter()
@@ -937,9 +927,9 @@ fn diagnostic(
 fn import_symbols(
     index: &mut EditorIndex,
     sources: &BTreeMap<PathBuf, SourceFile>,
-    artifact: &rinzu_compiler::FrontendArtifact,
+    graph: &[rinzu_compiler::ResolvedSourceModule],
 ) {
-    for node in &artifact.module_graph {
+    for node in graph {
         let Some(source) = sources.get(&node.path) else {
             continue;
         };

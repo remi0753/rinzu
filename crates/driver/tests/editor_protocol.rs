@@ -654,6 +654,40 @@ fn discovers_sdk_packages_from_their_source_files() {
 }
 
 #[test]
+fn standalone_library_resolves_file_and_sdk_imports_in_open_buffers() {
+    let fixture = Fixture::new();
+    let path = fixture.0.join("src/probe.rinzu");
+    let helper = fixture.0.join("src/helper.rinzu");
+    let text = r#"import "./helper.rinzu" as helper;
+fn probe() -> Option<String> { return helper.readPath(); }"#;
+    let helper_text = r#"import rinzu.process;
+fn readPath() -> Option<String> { return rinzu.process.environment("PATH"); }
+export readPath;"#;
+    let mut client = Client::new(None);
+    client.open(&path, 1, text);
+    client.open(&helper, 1, helper_text);
+
+    let response = client.query("diagnostics", &path, 1, Value::Null);
+    let result = &response["result"];
+    assert_eq!(result["diagnostics"], json!([]), "{response:#}");
+    assert_eq!(result["syntaxOnly"], false);
+    assert_eq!(
+        result["diagnosticScopes"],
+        json!([{"kind":"file","path":path,"indices":[]}])
+    );
+    let target = client.query("definition", &path, 1, position(text, "readPath()"));
+    assert_eq!(target["result"]["locations"][0]["path"], json!(helper));
+
+    let broken = helper_text.replace("environment(\"PATH\")", "environment(42)");
+    client.ok("change", json!({"path":helper,"version":2,"text":broken}));
+    let response = client.query("diagnostics", &path, 1, Value::Null);
+    let diagnostic = &response["result"]["diagnostics"][0];
+    assert_eq!(diagnostic["primary"]["path"], json!(helper), "{response:#}");
+    assert_eq!(diagnostic["code"], "RZ0301", "{response:#}");
+    client.shutdown();
+}
+
+#[test]
 fn chooses_the_nearest_package_for_each_open_document() {
     let fixture = Fixture::new();
     fixture.package();

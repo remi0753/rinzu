@@ -10,11 +10,11 @@ use crate::modules_lock::{self, FILE as MODULES_LOCK};
 use crate::package_tests::TestInput;
 use crate::sema::validate_public_signatures;
 use crate::{
-    ArchiveReceipt, CompilerOptions, DependencySource, Diagnostic, DiagnosticCode, FileId,
-    FrontendArtifact, FrontendProgress, Manifest, ModulesLock, NativeManifest, PackageId,
-    PackageKind, PackageLocation, PackageProvider, PackageSource, PackageTestCase, ResolvedGraph,
-    ResolvedPackage, SourceCache, SourceRange, SourceSnapshot, Type, find_manifest,
-    resolve_package_graph, verify_module,
+    ArchiveReceipt, CheckedFileLibrary, CheckedModule, CompilerOptions, DependencySource,
+    Diagnostic, DiagnosticCode, FileId, FrontendArtifact, FrontendProgress, Manifest, ModulesLock,
+    NativeManifest, PackageId, PackageKind, PackageLocation, PackageProvider, PackageSource,
+    PackageTestCase, ResolvedGraph, ResolvedPackage, SourceCache, SourceRange, SourceSnapshot,
+    Type, find_manifest, resolve_package_graph, verify_module,
 };
 
 mod toolchain;
@@ -163,12 +163,19 @@ pub(crate) fn check_with_sources_for_target<'a>(
     Ok((manifest, artifact))
 }
 
-pub(crate) fn check_file_with_sources(
+struct FileGraph {
+    syntax: Module,
+    module_graph: Vec<ResolvedSourceModule>,
+    source_inputs: BTreeMap<String, Vec<u8>>,
+    sdk_packages: Vec<ResolvedSdkPackage>,
+}
+
+fn load_file_graph(
     path: &Path,
     manifest: &Manifest,
     sources: &mut SourceSnapshot<'_>,
     target: Target,
-) -> Result<FrontendArtifact, Vec<Diagnostic>> {
+) -> Result<FileGraph, Vec<Diagnostic>> {
     let mut external = builtin_symbols();
     let mut graph = CheckGraph::new(ResolvedGraph::new(manifest.clone()), target);
     let mut loader = Loader::file(
@@ -191,30 +198,77 @@ pub(crate) fn check_file_with_sources(
         loader.sources,
     )?;
     let source_inputs = loader.source_inputs;
-    let (mut syntax, mut module_graph) =
-        link_modules("entry", loader.modules, "", &external, None)?;
-    let own_syntax = syntax.clone();
-    let own_graph = module_graph.clone();
-    let mut options = CompilerOptions {
-        editor_file: sources.editor_file(),
-        ..CompilerOptions::default()
-    };
-    append_sdk_declarations(&mut syntax, &mut options, &sdk_packages);
-    for package in &sdk_packages {
-        if let Some(source) = &package.source {
-            module_graph.extend(source.module_graph.iter().cloned().map(|mut node| {
-                node.is_entry = false;
-                node
-            }));
+    let (syntax, module_graph) = link_modules("entry", loader.modules, "", &external, None)?;
+    Ok(FileGraph {
+        syntax,
+        module_graph,
+        source_inputs,
+        sdk_packages,
+    })
+}
+
+impl FileGraph {
+    fn check(
+        &mut self,
+        path: &Path,
+        sources: &mut SourceSnapshot<'_>,
+        is_library: bool,
+    ) -> Result<CheckedModule, Vec<Diagnostic>> {
+        let mut options = CompilerOptions {
+            editor_file: sources.editor_file(),
+            is_library,
+            ..CompilerOptions::default()
+        };
+        append_sdk_declarations(&mut self.syntax, &mut options, &self.sdk_packages);
+        for package in &self.sdk_packages {
+            if let Some(source) = &package.source {
+                self.module_graph
+                    .extend(source.module_graph.iter().cloned().map(|mut node| {
+                        node.is_entry = false;
+                        node
+                    }));
+            }
         }
+        let _timing =
+            crate::timing::span("frontend.sema").detail(path.to_str().unwrap_or("<file>"));
+        sources.report_progress(FrontendProgress::CheckingApplicationTypes);
+        sources
+            .check_module(&self.syntax, &options)
+            .map_err(|errors| import_context(errors, &self.module_graph))
     }
-    let sema_timing =
-        crate::timing::span("frontend.sema").detail(path.to_str().unwrap_or("<file>"));
-    sources.report_progress(FrontendProgress::CheckingApplicationTypes);
-    let checked = sources
-        .check_module(&syntax, &options)
-        .map_err(|errors| import_context(errors, &module_graph))?;
-    drop(sema_timing);
+}
+
+pub(crate) fn check_file_library(
+    path: &Path,
+    manifest: &Manifest,
+    sources: &mut SourceSnapshot<'_>,
+    target: Target,
+) -> Result<CheckedFileLibrary, Vec<Diagnostic>> {
+    let mut file = load_file_graph(path, manifest, sources, target)?;
+    let checked = file.check(path, sources, true)?;
+    Ok(CheckedFileLibrary {
+        syntax: file.syntax,
+        checked,
+        module_graph: file.module_graph,
+    })
+}
+
+pub(crate) fn check_file_with_sources(
+    path: &Path,
+    manifest: &Manifest,
+    sources: &mut SourceSnapshot<'_>,
+    target: Target,
+) -> Result<FrontendArtifact, Vec<Diagnostic>> {
+    let mut file = load_file_graph(path, manifest, sources, target)?;
+    let own_syntax = file.syntax.clone();
+    let own_graph = file.module_graph.clone();
+    let checked = file.check(path, sources, false)?;
+    let FileGraph {
+        syntax,
+        module_graph,
+        source_inputs,
+        sdk_packages,
+    } = file;
     sources.report_progress(FrontendProgress::PreparingAndVerifyingIr);
     let lower_timing =
         crate::timing::span("frontend.lower").detail(path.to_str().unwrap_or("<file>"));

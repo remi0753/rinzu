@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use rinzu_abi::target::Target;
 
 use crate::{
-    Diagnostic, DiagnosticCode, FileId, FrontendArtifact, Manifest, NativeCliInputs,
-    NativeManifest, PackageExports, PackageKind, SourceCache, SourceRange, SourceSnapshot,
+    CheckedModule, Diagnostic, DiagnosticCode, FileId, FrontendArtifact, Manifest, Module,
+    NativeCliInputs, NativeManifest, PackageExports, PackageKind, ResolvedSourceModule,
+    SourceCache, SourceRange, SourceSnapshot,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -76,6 +77,32 @@ pub fn check_input_with_sources(
     sources: &mut SourceSnapshot<'_>,
 ) -> Result<CompilationContext, Vec<Diagnostic>> {
     check_input_with_sdk_observer(start, options, native, sources, &mut |_, _| {})
+}
+
+/// The checked source and import graph used for standalone editor inspection.
+pub struct CheckedFileLibrary {
+    pub syntax: Module,
+    pub checked: CheckedModule,
+    pub module_graph: Vec<ResolvedSourceModule>,
+}
+
+/// Resolve a standalone file's imports and check it without requiring an entry point.
+pub fn check_file_library_with_sources(
+    path: &Path,
+    sources: &mut SourceSnapshot<'_>,
+) -> Result<CheckedFileLibrary, Vec<Diagnostic>> {
+    let path = sources
+        .canonical_path(path)
+        .map_err(|error| input_error(path, format!("cannot resolve input: {error}")))?;
+    if path.extension().and_then(|extension| extension.to_str()) != Some("rinzu") {
+        return Err(input_error(&path, "expected a .rinzu source file"));
+    }
+    crate::package::check_file_library(
+        &path,
+        &standalone_manifest(&path),
+        sources,
+        crate::standard_library::host_target(),
+    )
 }
 
 /// Observe fully checked SDK interfaces while the application is still being
@@ -224,26 +251,7 @@ fn check_input_impl<'a>(
                 "file mode supports --language 0.5 only",
             ));
         }
-        let name = canonical
-            .file_stem()
-            .filter(|name| !name.is_empty())
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "program".into());
-        let mut metadata = Manifest {
-            root: canonical
-                .parent()
-                .expect("canonical file has a parent")
-                .to_owned(),
-            name,
-            language: "0.5".into(),
-            toolchain_version: None,
-            minimum_toolchain: None,
-            kind: PackageKind::Application,
-            entry: PathBuf::from(canonical.file_name().expect("canonical file has a name")),
-            dependencies: Vec::new(),
-            exports: PackageExports::default(),
-            native: NativeManifest::default(),
-        };
+        let mut metadata = standalone_manifest(&canonical);
         let mut artifact =
             crate::package::check_file_with_sources(&canonical, &metadata, sources, sdk_target)?;
         let mut cli_owner = metadata.clone();
@@ -296,6 +304,28 @@ fn check_input_impl<'a>(
             .collect(),
         options: options.clone(),
     })
+}
+
+fn standalone_manifest(path: &Path) -> Manifest {
+    Manifest {
+        root: path
+            .parent()
+            .expect("canonical file has a parent")
+            .to_owned(),
+        name: path
+            .file_stem()
+            .filter(|name| !name.is_empty())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "program".into()),
+        language: "0.5".into(),
+        toolchain_version: None,
+        minimum_toolchain: None,
+        kind: PackageKind::Application,
+        entry: PathBuf::from(path.file_name().expect("canonical file has a name")),
+        dependencies: Vec::new(),
+        exports: PackageExports::default(),
+        native: NativeManifest::default(),
+    }
 }
 
 fn input_error(path: &Path, message: impl Into<String>) -> Vec<Diagnostic> {

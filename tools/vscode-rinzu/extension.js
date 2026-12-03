@@ -286,7 +286,7 @@ class SourceClient {
             scope.inputs.has(filename) ||
             (structural &&
               (within(filename, scope.path) ||
-                (scope.kind !== "file" &&
+                (scope.linked &&
                   (scope.unresolved ||
                     within(path.dirname(scope.path), filename))) ||
                 [...scope.inputs].some((input) => within(filename, input)))),
@@ -534,12 +534,14 @@ class SourceClient {
       keys.push(key);
       if ((this.scopeVersions.get(key) ?? 0) > response.id) continue;
       const items = scope.indices.map((index) => result.diagnostics[index]);
+      const linked =
+        scope.kind !== "file" || result.diagnosticScopes.length === 1;
       const inputs = new Set(
-        scope.kind === "file"
-          ? [scope.path]
-          : result.inputs
+        linked
+          ? result.inputs
               .map((input) => input.path)
-              .filter((input) => !separate.has(input)),
+              .filter((input) => input === scope.path || !separate.has(input))
+          : [scope.path],
       );
       const unresolved =
         Boolean(scope.omitted) ||
@@ -557,6 +559,7 @@ class SourceClient {
         kind: scope.kind,
         path: scope.path,
         inputs,
+        linked,
         unresolved,
         byFile,
       });
