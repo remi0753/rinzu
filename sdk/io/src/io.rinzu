@@ -50,7 +50,7 @@ native {
 
     fn rawLength(file: File) -> Int symbol "rinzu_io_length";
 
-    fn rawBytes(file: File) -> Bytes(65536) symbol "rinzu_io_bytes";
+    fn rawReadBytes(file: File) -> ByteArray symbol "rinzu_io_read_bytes";
 
     fn rawCancel(file: File) -> Unit symbol "rinzu_io_cancel";
 
@@ -220,15 +220,10 @@ async fn read(file: File, maximum: Int) -> ReadChunk {
         await wait(file);
         let resultValue4 = bridge.checkStatus(Int(rawStatus(file)), "io.read");
         let valid = rawLength(file);
-        let all = bytesApi.from(rawBytes(file));
-        switch bytesApi.slice(all, 0, valid) {
-            case Option.Some(data): {
-                return (ReadChunk(data: data, eof: valid == 0));
-            }
-            case Option.None: {
-                throw problem(-7104, "io.read.validLength");
-            }
+        if valid < 0 || valid > 65536 {
+            throw problem(-7104, "io.read.validLength");
         }
+        return ReadChunk(data: rawReadBytes(file), eof: valid == 0);
     }
     finally {
         if rawPending(file) {

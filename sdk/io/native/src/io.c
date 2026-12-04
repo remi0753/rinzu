@@ -38,6 +38,7 @@ struct File {
   int32_t status;
   size_t length;
   uint8_t *buffer;
+  rinzu_native_byte_array_t read_bytes;
   char *from, *to, *temporary_path;
   struct File *next_owner;
 };
@@ -613,6 +614,14 @@ const uint8_t *rinzu_io_bytes(void *value) {
     fatal();
   return file->buffer;
 }
+const rinzu_native_byte_array_t *rinzu_io_read_bytes(void *value) {
+  struct File *file = value;
+  (void)rinzu_io_bytes(file);
+  if (file->length > RINZU_IO_CHUNK)
+    fatal();
+  file->read_bytes = (rinzu_native_byte_array_t){file->buffer, file->length};
+  return &file->read_bytes;
+}
 void rinzu_io_cancel(void *value) {
   struct File *file = value;
   if (check(file))
@@ -639,6 +648,7 @@ void rinzu_io_finish(void *value) {
   if (file->buffer) {
     free(file->buffer);
     file->buffer = NULL;
+    file->read_bytes = (rinzu_native_byte_array_t){0};
     buffers--;
   }
   if (file->owns && file->fd < 0) {

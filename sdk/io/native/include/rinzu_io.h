@@ -35,6 +35,8 @@ bool rinzu_io_ready(void *file);
 int32_t rinzu_io_status(void *file);
 int64_t rinzu_io_length(void *file);
 const uint8_t *rinzu_io_bytes(void *file);
+/* A completed read's initialized bytes, valid until rinzu_io_finish. */
+const rinzu_native_byte_array_t *rinzu_io_read_bytes(void *file);
 void rinzu_io_cancel(void *file);
 void rinzu_io_finish(void *file);
 int64_t rinzu_io_monotonic(void);

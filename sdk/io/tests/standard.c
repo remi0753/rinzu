@@ -89,11 +89,14 @@ int main(void) {
   ready(input);
   assert(!rinzu_io_status(input) && rinzu_io_length(input) == 3);
   assert(!memcmp(rinzu_io_bytes(input), data, 3));
+  const rinzu_native_byte_array_t *partial = rinzu_io_read_bytes(input);
+  assert(partial->length == 3 && !memcmp(partial->data, data, partial->length));
   rinzu_io_finish(input);
   close(p[1]);
   assert(!rinzu_io_read(input, 7));
   ready(input);
   assert(!rinzu_io_status(input) && !rinzu_io_length(input));
+  assert(!rinzu_io_read_bytes(input)->length);
   rinzu_io_finish(input);
   closed(input);
   assert(fcntl(STDIN_FILENO, F_GETFL) == original_flags);
