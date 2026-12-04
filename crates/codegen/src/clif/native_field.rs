@@ -1,7 +1,6 @@
 //! A guarded weak-cache hit for full-width integer fields of native State values.
-use cranelift_codegen::ir::{
-    BlockArg, FuncRef, InstBuilder, MemFlagsData, Value, condcodes::IntCC, types,
-};
+use super::native_poll::continue_unless;
+use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value, condcodes::IntCC, types};
 use cranelift_frontend::FunctionBuilder;
 use rinzu_compiler::Type;
 use rinzu_runtime::value::ValueType;
@@ -70,16 +69,27 @@ impl WordField {
         identity: Value,
         expected_type: Value,
         replacement: Option<Value>,
-        slow_entry: FuncRef,
-        arguments: &[Value],
-    ) -> Value {
-        let check_tag = builder.create_block();
-        let check_type = builder.create_block();
+        reused_slots: Option<Value>,
+        emit_slow: impl FnOnce(&mut FunctionBuilder<'_>) -> Value,
+    ) -> (Value, Value) {
         let access = builder.create_block();
+        let slots = builder.append_block_param(access, types::I64);
         let slow = builder.create_block();
         let done = builder.create_block();
         builder.set_cold_block(slow);
         builder.append_block_param(done, types::I64);
+        builder.append_block_param(done, types::I64);
+
+        // The previous access may have used its slow entry. Only its fast
+        // edge supplies slots and only within the same uninterrupted block.
+        if let Some(reused) = reused_slots {
+            let check = builder.create_block();
+            builder
+                .ins()
+                .brif(reused, access, &[reused.into()], check, &[]);
+            builder.switch_to_block(check);
+            builder.seal_block(check);
+        }
 
         let aligned = MemFlagsData::trusted();
         let cache = builder
@@ -91,59 +101,55 @@ impl WordField {
         // The remaining loads become valid only after their guards. Keep
         // them non-speculative when the lookup cache or entry is missing.
         let flags = MemFlagsData::new().with_aligned();
-        let no_loan = builder.ins().icmp_imm_s(IntCC::Equal, loans, 0);
-        let has_cache = builder.ins().icmp_imm_s(IntCC::NotEqual, cache, 0);
-        let fast = builder.ins().band(no_loan, has_cache);
-        builder.ins().brif(fast, check_tag, &[], slow, &[]);
-        builder.switch_to_block(check_tag);
-        builder.seal_block(check_tag);
+        continue_unless(builder, loans, slow);
+        let absent = builder.ins().icmp_imm_s(IntCC::Equal, cache, 0);
+        continue_unless(builder, absent, slow);
         let bucket = builder.ins().band_imm_s(identity, CACHE_MASK);
         let offset = builder.ins().ishl_imm_s(bucket, CACHE_ENTRY_SHIFT);
         let entry = builder.ins().iadd(cache, offset);
         let tag = builder.ins().load(types::I64, flags, entry, ENTRY_IDENTITY);
         let value = builder.ins().load(types::I64, flags, entry, ENTRY_VALUE);
-        let matches = builder.ins().icmp(IntCC::Equal, tag, identity);
-        let live = builder.ins().icmp_imm_s(IntCC::NotEqual, value, 0);
-        let matches = builder.ins().band(matches, live);
-        builder.ins().brif(matches, check_type, &[], slow, &[]);
+        let miss = builder.ins().icmp(IntCC::NotEqual, tag, identity);
+        continue_unless(builder, miss, slow);
+        let cleared = builder.ins().icmp_imm_s(IntCC::Equal, value, 0);
+        continue_unless(builder, cleared, slow);
 
-        builder.switch_to_block(check_type);
-        builder.seal_block(check_type);
         let kind = builder.ins().load(types::I32, flags, value, VALUE_KIND);
         let ty = builder.ins().load(types::I64, flags, value, VALUE_TYPE);
         let count = builder.ins().load(types::I64, flags, value, VALUE_COUNT);
         let variant = builder
             .ins()
             .load(types::I32, flags, value, VALUE_HAS_VARIANT);
-        let composite = builder.ins().icmp_imm_s(IntCC::Equal, kind, COMPOSITE_KIND);
-        let exact_type = builder.ins().icmp(IntCC::Equal, ty, expected_type);
-        let exact_size = builder.ins().icmp_imm_s(IntCC::Equal, count, self.count);
-        let no_variant = builder.ins().icmp_imm_s(IntCC::Equal, variant, 0);
-        let exact_type = builder.ins().band(composite, exact_type);
-        let fixed_shape = builder.ins().band(exact_size, no_variant);
-        let valid = builder.ins().band(exact_type, fixed_shape);
-        builder.ins().brif(valid, access, &[], slow, &[]);
+        let different_kind = builder.ins().bxor_imm_s(kind, COMPOSITE_KIND);
+        let different_kind = builder.ins().bor(different_kind, variant);
+        let different_kind = builder.ins().uextend(types::I64, different_kind);
+        let different_type = builder.ins().bxor(ty, expected_type);
+        let different_size = builder.ins().bxor_imm_s(count, self.count);
+        let invalid = builder.ins().bor(different_type, different_size);
+        let invalid = builder.ins().bor(invalid, different_kind);
+        continue_unless(builder, invalid, slow);
+        let validated = builder.ins().load(types::I64, flags, value, VALUE_SLOTS);
+        builder.ins().jump(access, &[validated.into()]);
 
         // The weak cache certifies membership until the next runtime call.
         // Every checked write/constructor installs the scalar slot tag.
         builder.switch_to_block(access);
         builder.seal_block(access);
-        let slots = builder.ins().load(types::I64, flags, value, VALUE_SLOTS);
         let result = if let Some(word) = replacement {
             builder.ins().store(flags, word, slots, self.offset);
             builder.ins().iconst(types::I64, 0)
         } else {
             builder.ins().load(types::I64, flags, slots, self.offset)
         };
-        builder.ins().jump(done, &[BlockArg::Value(result)]);
+        builder.ins().jump(done, &[result.into(), slots.into()]);
 
         builder.switch_to_block(slow);
         builder.seal_block(slow);
-        let call = builder.ins().call(slow_entry, arguments);
-        let result = builder.inst_results(call)[0];
-        builder.ins().jump(done, &[BlockArg::Value(result)]);
+        let result = emit_slow(builder);
+        let zero = builder.ins().iconst(types::I64, 0);
+        builder.ins().jump(done, &[result.into(), zero.into()]);
         builder.switch_to_block(done);
         builder.seal_block(done);
-        builder.block_params(done)[0]
+        (builder.block_params(done)[0], builder.block_params(done)[1])
     }
 }

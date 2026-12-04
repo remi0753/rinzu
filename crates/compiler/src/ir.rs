@@ -1250,7 +1250,6 @@ impl<'a> Builder<'a> {
                 then_block,
                 else_branch,
             } => {
-                let condition = self.lower_expression(condition);
                 let then_target = self.new_block(then_block.range);
                 let else_target = self.new_block(
                     else_branch
@@ -1258,11 +1257,7 @@ impl<'a> Builder<'a> {
                         .map_or(statement.range, |branch| branch.range),
                 );
                 let join = self.new_block(statement.range);
-                self.set_terminator(Terminator::Branch {
-                    condition,
-                    then_target,
-                    else_target,
-                });
+                self.lower_condition(condition, then_target, else_target);
                 self.current = then_target;
                 self.lower_block(then_block);
                 self.goto_if_open(join, ExitReason::Normal);
@@ -1280,12 +1275,7 @@ impl<'a> Builder<'a> {
                 self.goto_if_open(header, ExitReason::Normal);
                 self.current = header;
                 self.emit_poll(PollReason::LoopBackedge, condition.range);
-                let condition = self.lower_expression(condition);
-                self.set_terminator(Terminator::Branch {
-                    condition,
-                    then_target: body_target,
-                    else_target: exit,
-                });
+                self.lower_condition(condition, body_target, exit);
                 self.loop_stack.push((
                     header,
                     exit,
@@ -2274,6 +2264,47 @@ impl<'a> Builder<'a> {
             .expect("expression scope info")
             .locals
             .push(name);
+    }
+
+    // Conditions only drive control flow. Short-circuit directly to the chosen
+    // edge instead of introducing a local for a Bool nobody reads as a value.
+    fn lower_condition(
+        &mut self,
+        condition: &Expression,
+        then_target: BlockId,
+        else_target: BlockId,
+    ) {
+        match &condition.kind {
+            ExpressionKind::Binary {
+                operator,
+                left,
+                right,
+            } if matches!(operator, BinaryOperator::And | BinaryOperator::Or) => {
+                let rhs = self.new_block(right.range);
+                let (on_true, on_false) = if *operator == BinaryOperator::And {
+                    (rhs, else_target)
+                } else {
+                    (then_target, rhs)
+                };
+                self.lower_condition(left, on_true, on_false);
+                self.current = rhs;
+                self.lower_condition(right, then_target, else_target);
+            }
+            ExpressionKind::Unary {
+                operator: UnaryOperator::Not,
+                operand,
+            } => {
+                self.lower_condition(operand, else_target, then_target);
+            }
+            _ => {
+                let condition = self.lower_expression(condition);
+                self.set_terminator(Terminator::Branch {
+                    condition,
+                    then_target,
+                    else_target,
+                });
+            }
+        }
     }
 
     fn lower_short_circuit(

@@ -80,23 +80,31 @@ impl Poll {
 
     /// Before `slow`, neither the logical poll nor a read has taken effect.
     /// A successful guard permits the caller to update both counters inline.
-    pub(super) fn guard(self, builder: &mut FunctionBuilder<'_>, slow: Block) -> Value {
+    pub(super) fn guard(
+        self,
+        builder: &mut FunctionBuilder<'_>,
+        slow: Block,
+        pending_clear: bool,
+    ) -> Value {
         let flags = MemFlagsData::trusted();
         let flag = builder.ins().load(types::I32, flags, self.shutdown, 0);
         let requests = builder
             .ins()
             .load(types::I64, flags, self.context, REQUESTS);
-        let pending = builder
-            .ins()
-            .load(types::I64, flags, self.context, PENDING_PRIMARY);
-        let control = builder.ins().bor(requests, pending);
-
         let stress = builder
             .ins()
             .load(types::I32, flags, self.data, HEAP_STRESS);
         let stress_or_shutdown = builder.ins().bor(stress, flag);
         let stress_or_shutdown = builder.ins().uextend(types::I64, stress_or_shutdown);
-        let busy = builder.ins().bor(control, stress_or_shutdown);
+        let busy = builder.ins().bor(requests, stress_or_shutdown);
+        let busy = if pending_clear {
+            busy
+        } else {
+            let pending = builder
+                .ins()
+                .load(types::I64, flags, self.context, PENDING_PRIMARY);
+            builder.ins().bor(busy, pending)
+        };
         continue_unless(builder, busy, slow);
 
         let allocated = builder
@@ -220,12 +228,13 @@ impl Poll {
         slow_entry: cranelift_codegen::ir::FuncRef,
         arguments: &[Value],
         fresh: Option<(Value, Value)>,
+        pending_clear: bool,
     ) -> Value {
         let slow = builder.create_block();
         builder.set_cold_block(slow);
         let done = builder.create_block();
         let status = builder.append_block_param(done, types::I64);
-        let next = self.guard(builder, slow);
+        let next = self.guard(builder, slow, pending_clear);
         if let Some((frame, count)) = fresh {
             self.publish_stored_roots(builder, frame, count, slow);
         }
@@ -244,7 +253,7 @@ impl Poll {
     }
 }
 
-fn continue_unless(builder: &mut FunctionBuilder<'_>, condition: Value, slow: Block) {
+pub(super) fn continue_unless(builder: &mut FunctionBuilder<'_>, condition: Value, slow: Block) {
     let ready = builder.create_block();
     builder.ins().brif(condition, slow, &[], ready, &[]);
     builder.switch_to_block(ready);

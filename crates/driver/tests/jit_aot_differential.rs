@@ -71,10 +71,14 @@ fn arithmetic_trap_reports_failure() {
 #[test]
 fn signed_overflow_uses_the_same_aot_failure_and_finally_paths() {
     let fixtures = scratch::Scratch::new("rinzu-signed-overflow");
-    for (index, (left, operator, right)) in [
-        ("9223372036854775807", "+", "1"),
-        ("-9223372036854775808", "-", "1"),
-        ("9223372036854775807", "*", "2"),
+    for (index, (left, right, expression)) in [
+        ("9223372036854775807", "1", "intermediate + right"),
+        ("-9223372036854775808", "1", "intermediate - right"),
+        ("9223372036854775807", "2", "intermediate * right"),
+        ("-9223372036854775808", "0", "-intermediate"),
+        ("-9223372036854775808", "0", "intermediate / -1"),
+        ("-9223372036854775808", "0", "intermediate % -1"),
+        ("1", "0", "intermediate / 0"),
     ]
     .into_iter()
     .enumerate()
@@ -86,7 +90,7 @@ import rinzu.stdio;
 
 fn calculate(left: Int, right: Int) -> Int {{
     let intermediate = left + 0;
-    let value = intermediate {operator} right;
+    let value = {expression};
     return value + 0;
 }}
 
@@ -106,7 +110,7 @@ fn main() {{
         std::fs::write(&source, &text).unwrap();
         verify(source.to_str().unwrap(), &[], "outcome=failure");
 
-        if index == 0 {
+        if index == 0 || index == 3 {
             let executable = fixtures.path().join("overflow-diagnostic");
             let build = process::bounded_tool(
                 Command::new(frozen_cli::path())
@@ -128,7 +132,6 @@ fn main() {{
                 .find_map(|line| line.strip_prefix("RINZU_DIAGNOSTICS=1@"))
                 .unwrap_or_else(|| panic!("missing arithmetic diagnostic: {report}"));
             let (_, span) = diagnostic.split_once(':').unwrap();
-            let expression = "intermediate + right";
             let start = text.find(expression).unwrap();
             assert_eq!(span, format!("{start}:{}", start + expression.len()));
         }

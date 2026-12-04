@@ -327,6 +327,21 @@ fn pressure() {
     }
 }
 
+fn signedDigit(word: Int) -> Int {
+    return word / 256 % 256;
+}
+
+fn signedHighDigit(word: Int) -> Int {
+    return word / 0x0100000000000000 % 256;
+}
+
+fn updateFields(left: Garbage, right: Garbage) -> Int {
+    left.value = left.value + 2;
+    right.value = right.value + 1;
+    pressure();
+    return left.value;
+}
+
 fn worker() -> ByteArray {
     return leaf(bytesApi.from(b"\x00\x80\xffabc"), 1, 3);
 }
@@ -369,6 +384,9 @@ async fn main() {
         check(leaf(input, 0, 9223372036854775807) == bytesApi.from(b"invalid"));
         let smallest = 0 - 9223372036854775807 - 1;
         let largest = 9223372036854775807;
+        check(signedDigit(-65535) == -255 && signedDigit(65535) == 255);
+        check(signedDigit(-65537) == 0 && signedDigit(smallest) == 0);
+        check(signedHighDigit(smallest) == -128 && signedHighDigit(largest) == 127);
         let words = [0, smallest, largest];
         let emptyWords: List<Int> = [];
         check(byteAt(input, 0) == 0 && byteAt(input, 2) == 255);
@@ -422,6 +440,9 @@ async fn main() {
         let indirect: fn (Bool, Int) -> Option<Int> = chooseWord;
         let saved = indirect(true, 0);
         let state = Garbage(value: 0, label: "cleanup");
+        let other = Garbage(value: 10, label: "field");
+        check(updateFields(state, state) == 3);
+        check(updateFields(state, other) == 5 && other.value == 11);
         let cleaned = withCleanup(state, largest);
         pressure();
         check(heldWord(saved) == 0);

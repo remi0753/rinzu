@@ -44,6 +44,7 @@ impl Query {
         self,
         builder: &mut FunctionBuilder<'_>,
         poll: Poll,
+        pending_clear: bool,
         reset_origin: bool,
         operand: &[Value],
         slow_entry: FuncRef,
@@ -55,7 +56,7 @@ impl Query {
         let done = builder.create_block();
         let tag = builder.append_block_param(done, types::I64);
         let payload = builder.append_block_param(done, types::I64);
-        let next_poll = poll.guard(builder, slow);
+        let next_poll = poll.guard(builder, slow, pending_clear);
 
         // No raw pointer survives the slow branch, which can move payloads.
         let cache =
