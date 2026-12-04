@@ -1,13 +1,13 @@
 # Operators and numeric operations
 
-| Operator | Operation |
+| Operator               | Operation                                |
 | ---------------------- | ---------------------------------------- | --- | -------------------------------- |
-| `+ - * / %` | Arithmetic and remainder |
-| `-value`, `!condition` | Negation and Boolean inversion |
-| `< <= > >=` | Ordering |
-| `== !=` | Equality for types with Equality |
-| `&&`, `               |                                          |` | Short-circuit Boolean operations |
-| `=` | Assignment to a binding or mutable field |
+| `+ - * / %`            | Arithmetic and remainder                 |
+| `-value`, `!condition` | Negation and Boolean inversion           |
+| `< <= > >=`            | Ordering                                 |
+| `== !=`                | Equality for types with Equality         |
+| `&&`, `                |                                          | `   | Short-circuit Boolean operations |
+| `=`                    | Assignment to a binding or mutable field |
 
 Use parentheses when precedence would be unclear. Ordinary integer overflow and division by zero are traps. Use checked arithmetic when a range failure should be recoverable.
 

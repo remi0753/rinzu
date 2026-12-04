@@ -25,7 +25,7 @@ Structural record types, literals, and updates also wrap when they have three or
 
 ## Use the local VS Code extension
 
-The repository contains the local Rinzu Source extension (`0.3.0`) at `tools/vscode-rinzu`. Build a debug driver and launch VS Code with the extension.
+The repository contains the local Rinzu Source extension (`0.3.1`) at `tools/vscode-rinzu`. Build a debug driver and launch VS Code with the extension.
 
 ```sh
 cargo build -p rinzu-driver --bin rinzu

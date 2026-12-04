@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.1
+
+Rinzu 0.6.1 speeds up compilation and native execution, reports SDK compatibility problems earlier, and improves editor diagnostics. The source language remains `0.5`.
+
+### Upgrade from 0.6.0
+
+- Update exact `[toolchain]` pins to `0.6.1`, refresh existing `rinzu.lock` files with `rinzu lock`, and rebuild native SDK and AOT artifacts. Install the entire toolchain bundle for your target. [Manifests and dependencies](docs/packages/manifest.md#sdk-version-requirements) · [Toolchain bundles](docs/tooling/distribution.md#export-the-toolchain)
+- Use `rinzu modules sync` to restore pinned SDKs. Remove `rinzu modules relock` from scripts. Update consumers of documentation-only JSON test reports to read version 2 and its `entries` array. [Module dependencies](docs/packages/manifest.md#add-a-source-archive) · [Test reports](docs/tooling/testing.md#read-test-results)
+
+### New and improved
+
+- **Compiler and runtime performance.** Reuse Future observation analysis across call paths. Native code reuses validated field and collection access, optimizes bounded integer arithmetic and byte scans, and reduces work in garbage collection and loop polling. The I/O SDK snapshots only the bytes read. [Compiler diagnostics](docs/tooling/diagnostics.md) · [File I/O](docs/libraries/io.md)
+- **SDK compatibility.** The compiler checks the minimum toolchain required by dependencies and validates published SDK dependency identities before compiling application code. [SDK version requirements](docs/packages/manifest.md#sdk-version-requirements)
+- **Editor diagnostics.** Rinzu Source `0.3.1` and the browser playground underline syntax errors while editing. The VS Code extension resolves SDK and local imports in standalone files and checks helper files without `main`. [Editor guide](docs/tooling/editor.md) · [Playground guide](web/README.md)
+
 ## 0.6.0
 
 Rinzu 0.6.0 adds precompiled SDK distribution, scalar Native Wasm providers, and a browser playground. The source language remains `0.5`.

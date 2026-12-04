@@ -329,7 +329,8 @@ test("rejects late snapshots and late requests for the same scope", (t) => {
 });
 
 test("re-resolves a loose file when a manifest is created", (t) => {
-  const { client, visible, file, open, response, scope, diagnostic } = fixture(t);
+  const { client, visible, file, open, response, scope, diagnostic } =
+    fixture(t);
   const app = open("app/main.rinzu");
   const item = diagnostic("app/main.rinzu", "loose");
   client.acceptDiagnostics(

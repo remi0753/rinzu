@@ -167,24 +167,28 @@ def included_header_contexts(target):
             runtime_header: (common, runtime_header),
             aot / "app.h": (common, runtime_header, aot / "app.h"),
             aot / "data_ops.h": (common, runtime_header, aot / "data_ops.h"),
-            aot.parent / "aot_context.h": (
+            aot.parent
+            / "aot_context.h": (
                 common,
                 runtime_header,
                 aot.parent / "aot_context.h",
             ),
-            aot / "async_state.h": (
+            aot
+            / "async_state.h": (
                 async_runtime,
                 aot.parent / "aot_source_async.c",
                 aot / "async_state.h",
             ),
-            aot / "native_tables.h": (
+            aot
+            / "native_tables.h": (
                 native,
                 aot.parent / "aot_source_native.c",
                 aot / "native_tables.h",
             ),
             aot / "jit_runtime.c": (common, aot / "jit_runtime.c"),
             aot / "jit_options.h": (common, runtime_header, aot / "jit_options.h"),
-            aot / "preparation_probe.h": (
+            aot
+            / "preparation_probe.h": (
                 common,
                 runtime_header,
                 aot / "preparation_probe.h",

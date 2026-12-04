@@ -120,7 +120,9 @@ fn main(){try{
     __CASES__
     rinzu.stdio.writeLine("URL-DIFFERENTIAL:passed");
 }catch errors{panic("unexpected");}}
-""".replace("__CASES__", calls)
+""".replace(
+        "__CASES__", calls
+    )
     entry = work / "differential.rinzu"
     entry.write_text(program)
     rows = []

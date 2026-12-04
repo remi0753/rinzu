@@ -2,22 +2,22 @@
 
 ## Versions and targets
 
-| Interface                                  | Current form                                                         |
-| ------------------------------------------ | -------------------------------------------------------------------- |
-| Source language                            | 0.5                                                                  |
-| Toolchain crate / `rinzu --version`        | 0.6.0                                                                |
-| JIT runtime                                | macOS arm64 and x86_64 Linux with glibc                              |
-| AOT targets                                | macOS arm64 and x86_64 Linux with glibc, `x86_64-unknown-linux-gnu`  |
-| Build toolchain                            | Rust 1.97.1                                                          |
-| Native ABI                                 | C-compatible ABI 1.1 with checked source-package descriptors         |
-| Source-package descriptor                  | 2.6                                                                  |
-| SDK cache                                  | v4                                                                   |
-| Package lock (`rinzu.lock`)                | v2                                                                   |
-| Source archive lock (`rinzu.modules.lock`) | v1                                                                   |
-| API snapshot                               | v4                                                                   |
-| Toolchain bundle                           | v2                                                                   |
-| Event trace / resource report              | v1                                                                   |
-| Test report (`rinzu.test-report`)          | v2                                                                   |
+| Interface                                  | Current form                                                        |
+| ------------------------------------------ | ------------------------------------------------------------------- |
+| Source language                            | 0.5                                                                 |
+| Toolchain crate / `rinzu --version`        | 0.6.1                                                               |
+| JIT runtime                                | macOS arm64 and x86_64 Linux with glibc                             |
+| AOT targets                                | macOS arm64 and x86_64 Linux with glibc, `x86_64-unknown-linux-gnu` |
+| Build toolchain                            | Rust 1.97.1                                                         |
+| Native ABI                                 | C-compatible ABI 1.1 with checked source-package descriptors        |
+| Source-package descriptor                  | 2.6                                                                 |
+| SDK cache                                  | v4                                                                  |
+| Package lock (`rinzu.lock`)                | v2                                                                  |
+| Source archive lock (`rinzu.modules.lock`) | v1                                                                  |
+| API snapshot                               | v4                                                                  |
+| Toolchain bundle                           | v2                                                                  |
+| Event trace / resource report              | v1                                                                  |
+| Test report (`rinzu.test-report`)          | v2                                                                  |
 
 On x86_64 Linux, `rinzu run`, `rinzu test`, `rinzu build`, and `rinzu verify-aot` support synchronous and async Main, Workers, and native SDKs with SysV AMD64 callbacks. Linux async execution requires CET shadow stacks to be disabled for the process. Native `supplant` requires macOS arm64. Other Linux targets, Windows, and macOS x86_64 remain portability compile targets.
 

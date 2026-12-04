@@ -4,7 +4,7 @@ The Cargo workspace contains ABI definitions, tracing, the frontend, code genera
 
 ## Verification baseline
 
-The current source language and production toolchain define the baseline for verification. Use Rinzu v0.6.0 and declare `language = "0.5"` in test package manifests. Exercise the current compiler, runtimes and tool entry points. [Supported versions](docs/reference/support.md#versions-and-targets)
+The current source language and production toolchain define the baseline for verification. Use Rinzu v0.6.1 and declare `language = "0.5"` in test package manifests. Exercise the current compiler, runtimes and tool entry points. [Supported versions](docs/reference/support.md#versions-and-targets)
 
 ## Build and check
 
@@ -30,7 +30,7 @@ On Apple Silicon, Cargo can build the Linux toolchain executable for `x86_64-unk
 
 `cargo xtask test` runs the workspace with all targets and features, the Rust doctests, the current runtime models, the SMT checks, and the VS Code diagnostics unit tests on macOS arm64 and x86_64 Linux with glibc. Both platforms exercise the C callback and continuation fixtures and the Python Socket and HTTP loopback tests. macOS arm64 also exercises signed AOT callbacks and the driver tests for published `rinzu-test` examples. Install Python 3, Node.js, Z3 on `PATH`, and the native toolchain with address and undefined-behavior sanitizers. Set `RINZU_TEST_TOOL_TIMEOUT` in seconds to give compiler invocations and the Socket transfer fixture more time on an emulated host.
 
-`cargo xtask differential` runs six current-source cases through `rinzu verify-aot` on both supported hosts. They check synchronous and async success, arithmetic failure, cancellation, overload, and shutdown. The command requires a nonempty successful test summary.
+`cargo xtask differential` runs current-source cases through `rinzu verify-aot` on both supported hosts. They cover synchronous and async execution, integer bounds and overflow, managed field access across garbage collection, cancellation, overload, and shutdown. The command requires a nonempty successful test summary.
 
 `cargo xtask proofs` runs the same Z3 checks included in `test` and `ci`. Missing Z3 and unexpected solver results fail the gate. The checks cover the abstract Future observation and native lifetime transitions.
 

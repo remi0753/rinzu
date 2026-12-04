@@ -207,7 +207,11 @@ export async function createWorkspace(initialExample, onSourceChange) {
     item.append(row);
     const tab = fileButton(path, selectFile);
     const file = {
-      path, model, row, item, tab,
+      path,
+      model,
+      row,
+      item,
+      tab,
       syntaxMarkers: [],
       runMarkers: [],
     };
@@ -356,8 +360,7 @@ export async function createWorkspace(initialExample, onSourceChange) {
       }
       for (const [path, { model, version }] of versions) {
         const file = project.files.get(path);
-        if (file?.model !== model || model.getVersionId() !== version)
-          continue;
+        if (file?.model !== model || model.getVersionId() !== version) continue;
         const markers = byFile.get(path) ?? [];
         if (kind === "syntax") file.syntaxMarkers = markers;
         else file.runMarkers = markers;
