@@ -456,6 +456,11 @@ async fn main() {
         let scanInput = bytesApi.from(b"aaaaaaaaaaaa\xffaaaaaaaaaaaaaaaaaaa\x80bc");
         let single = bytesApi.from(b"\xff");
         let letter = bytesApi.from(b"a");
+        let boundaries = bytesApi.from(b"aaaaaaaaaaaaaaa\xff\xffaaaaaaaaaaaaaa\xff\xffaaaaaaaaaaaaaa\xff\xffa");
+        check(scan(boundaries, single, 0, false) == 15 && scan(boundaries, single, 16, false) == 16);
+        check(scan(boundaries, single, 17, false) == 31 && scan(boundaries, single, 32, false) == 32);
+        check(scan(boundaries, letter, 33, true) == 47 && scan(boundaries, letter, 48, true) == 48);
+        check(scan(boundaries, single, 49, false) == -1 && scan(boundaries, letter, 49, true) == -1);
         check(repeatedByteQueries(scanInput, single, 0, 12, 0, 0x6161616161616161, true, 97));
         check(repeatedByteQueries(scanInput, letter, 0, 0, 12, 0x6161616161616161, true, 97));
         check(repeatedByteQueries(scanInput, bytesApi.from(b"\xff\x80"), 13, 32, 13, 0x6161616161616161, true, 97));

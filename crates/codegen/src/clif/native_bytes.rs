@@ -219,18 +219,19 @@ pub(super) fn lower_slice(
     let key = builder.ins().load(types::I64, aligned, entry, 0);
     let tail = builder.ins().load(types::I64, aligned, entry, SLICE_TAIL);
     let size = builder.ins().load(types::I64, aligned, entry, SLICE_LENGTH);
-    let value = builder.ins().load(types::I64, aligned, entry, SLICE_VALUE);
     let first_diff = builder.ins().bxor(key, first);
     let last_diff = builder.ins().bxor(tail, last);
     let length_diff = builder.ins().bxor(size, length);
     let diff = builder.ins().bor(first_diff, last_diff);
     let diff = builder.ins().bor(diff, length_diff);
-    let equal = builder.ins().icmp_imm_s(IntCC::Equal, diff, 0);
-    let reachable = builder.ins().icmp_imm_s(IntCC::NotEqual, value, 0);
-    let live = builder.ins().band(equal, reachable);
+    let matches = builder.create_block();
     let found = builder.create_block();
     let advance = builder.create_block();
-    builder.ins().brif(live, found, &[], advance, &[]);
+    builder.ins().brif(diff, advance, &[], matches, &[]);
+    builder.switch_to_block(matches);
+    builder.seal_block(matches);
+    let value = builder.ins().load(types::I64, aligned, entry, SLICE_VALUE);
+    builder.ins().brif(value, found, &[], advance, &[]);
     builder.switch_to_block(advance);
     builder.seal_block(advance);
     let following = builder.ins().iadd_imm_s(number, 1);
@@ -330,48 +331,70 @@ fn find(
     } else {
         IntCC::NotEqual
     };
+    let selectors = builder
+        .func
+        .dfg
+        .constants
+        .insert([1, 4, 16, 64].repeat(4).into());
+    let selectors = builder.ins().vconst(types::I8X16, selectors);
     let vectors = builder.create_block();
     let index = builder.append_block_param(vectors, types::I64);
     let tail = builder.create_block();
     let byte_index = builder.append_block_param(tail, types::I64);
+    let last_vector = builder.create_block();
+    let hit = builder.create_block();
+    let mask = builder.append_block_param(hit, types::I64);
     builder.ins().jump(vectors, &[start.into()]);
 
     builder.switch_to_block(vectors);
     let remaining = builder.ins().isub(length, index);
     let enough = builder
         .ins()
-        .icmp_imm_s(IntCC::UnsignedGreaterThanOrEqual, remaining, 16);
+        .icmp_imm_s(IntCC::UnsignedGreaterThanOrEqual, remaining, 32);
     let vector_read = builder.create_block();
     builder
         .ins()
-        .brif(enough, vector_read, &[], tail, &[index.into()]);
+        .brif(enough, vector_read, &[], last_vector, &[]);
     builder.switch_to_block(vector_read);
     builder.seal_block(vector_read);
     let address = builder.ins().iadd(source, index);
     let block = builder.ins().load(types::I8X16, flags, address, 0);
-    let matches = builder.ins().icmp(comparison, block, needle_vec);
-    // Each matching lane is a full 0xff byte. Read both halves directly
-    // instead of packing sixteen comparison bits into a scalar mask.
-    let halves = builder.ins().bitcast(
-        types::I64X2,
-        flags.with_endianness(Endianness::Little),
-        matches,
-    );
-    let low = builder.ins().extractlane(halves, 0u8);
-    let high = builder.ins().extractlane(halves, 1u8);
-    let mask = builder.ins().bor(low, high);
-    let hit = builder.create_block();
-    let next = builder.ins().iadd_imm_s(index, 16);
-    builder.ins().brif(mask, hit, &[], vectors, &[next.into()]);
+    let following = builder.ins().load(types::I8X16, flags, address, 16);
+    let first = builder.ins().icmp(comparison, block, needle_vec);
+    let second = builder.ins().icmp(comparison, following, needle_vec);
+    let matches = scan_mask(builder, first, second, selectors);
+    let next = builder.ins().iadd_imm_s(index, 32);
+    builder
+        .ins()
+        .brif(matches, hit, &[matches.into()], vectors, &[next.into()]);
     builder.seal_block(vectors);
+
+    builder.switch_to_block(last_vector);
+    builder.seal_block(last_vector);
+    let enough = builder
+        .ins()
+        .icmp_imm_s(IntCC::UnsignedGreaterThanOrEqual, remaining, 16);
+    let read_last = builder.create_block();
+    builder
+        .ins()
+        .brif(enough, read_last, &[], tail, &[index.into()]);
+    builder.switch_to_block(read_last);
+    builder.seal_block(read_last);
+    let address = builder.ins().iadd(source, index);
+    let block = builder.ins().load(types::I8X16, flags, address, 0);
+    let lanes = builder.ins().icmp(comparison, block, needle_vec);
+    // Repeating the last vector repeats its mask. The first set bit
+    // still belongs to the actual input.
+    let matches = scan_mask(builder, lanes, lanes, selectors);
+    let next = builder.ins().iadd_imm_s(index, 16);
+    builder
+        .ins()
+        .brif(matches, hit, &[matches.into()], tail, &[next.into()]);
+
     builder.switch_to_block(hit);
     builder.seal_block(hit);
-    let word = builder.ins().select(low, low, high);
-    let eight = builder.ins().iconst(types::I64, 8);
-    let bias = builder.ins().select(low, zero, eight);
-    let bit = builder.ins().ctz(word);
-    let byte = builder.ins().ushr_imm_s(bit, 3);
-    let offset = builder.ins().iadd(byte, bias);
+    let bit = builder.ins().ctz(mask);
+    let offset = builder.ins().ushr_imm_s(bit, 1);
     let found = builder.ins().iadd(index, offset);
     builder.ins().jump(done, &[some.into(), found.into()]);
 
@@ -397,4 +420,21 @@ fn find(
         &[next.into()],
     );
     builder.seal_block(tail);
+}
+
+fn scan_mask(
+    builder: &mut FunctionBuilder<'_>,
+    first: Value,
+    second: Value,
+    selectors: Value,
+) -> Value {
+    // Reserve one bit in each pair so four byte comparisons fit in one
+    // byte. The pairwise sums pack adjacent lanes without any carries.
+    let first = builder.ins().band(first, selectors);
+    let second = builder.ins().band(second, selectors);
+    let pairs = builder.ins().iadd_pairwise(first, second);
+    let groups = builder.ins().iadd_pairwise(pairs, pairs);
+    let flags = MemFlagsData::new().with_endianness(Endianness::Little);
+    let words = builder.ins().bitcast(types::I64X2, flags, groups);
+    builder.ins().extractlane(words, 0u8)
 }
