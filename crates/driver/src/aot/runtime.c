@@ -22,6 +22,15 @@ _Static_assert(_Alignof(RinzuContext) >= 8, "private Context alignment");
   _Static_assert(offsetof(type, field) == offset, "private generated-code layout")
 RINZU_FIELD_OFFSET(RinzuContext, shared_data, 832);
 RINZU_FIELD_OFFSET(RinzuContext, data, 416);
+RINZU_FIELD_OFFSET(rinzu_managed_data_t, live_views, 168);
+RINZU_FIELD_OFFSET(rinzu_managed_data_t, view_allocations, 176);
+RINZU_FIELD_OFFSET(rinzu_managed_frame_t, count, 8);
+RINZU_FIELD_OFFSET(rinzu_managed_frame_t, capacity, 16);
+RINZU_FIELD_OFFSET(rinzu_managed_frame_t, writing, 32);
+_Static_assert(offsetof(RinzuContext, roots) +
+                       offsetof(rinzu_managed_roots_t, domain_published_count) ==
+                   360,
+               "private Domain root count pointer offset");
 RINZU_FIELD_OFFSET(rinzu_managed_data_t, lookup_cache, 232);
 RINZU_FIELD_OFFSET(rinzu_managed_data_t, native_record_loans, 56);
 RINZU_FIELD_OFFSET(rinzu_managed_lookup_entry_t, identity, 0);

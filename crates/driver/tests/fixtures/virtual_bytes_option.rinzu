@@ -212,6 +212,37 @@ fn mapEntry(data: Map<ByteArray, Garbage>, key: ByteArray) -> Int {
     }
 }
 
+fn repeatedMapQueries(data: ByteArray, initial: Map<ByteArray, Garbage>, updated: Map<ByteArray, Garbage>) -> Bool {
+    var active = initial;
+    var expected = 37;
+    var iteration = 0;
+    while iteration < 64 {
+        if iteration == 32 {
+            active = updated;
+            expected = 41;
+        }
+        switch bytesApi.slice(data, 1, 3) {
+            case Option.Some(key): {
+                switch mapApi.get(active, key) {
+                    case Option.Some(entry): {
+                        if entry.value != expected {
+                            return false;
+                        }
+                    }
+                    case Option.None: {
+                        return false;
+                    }
+                }
+            }
+            case Option.None: {
+                return false;
+            }
+        }
+        iteration = iteration + 1;
+    }
+    return true;
+}
+
 fn escapedWord(data: List<Int>, index: Int) -> Option<Int> {
     return listApi.get(data, index);
 }
@@ -379,6 +410,10 @@ async fn main() {
             high: Garbage(value: 37, label: "kept")
         };
         check(mapEntry(entries, bytesApi.from(b"\x80\xff")) == 37 && mapEntry(entries, zero) == -1);
+        let updated = {
+            zero: Garbage(value: 0, label: "zero"), high: Garbage(value: 41, label: "updated")
+        };
+        check(repeatedMapQueries(input, entries, updated));
         check(chosenWord(true, 0) == 0 && chosenWord(false, 0) == -1);
         check(chosenWord(true, smallest) == smallest && chosenWord(true, largest) == largest);
         check(chosenEntry(true, 37) == 37 && chosenEntry(false, 37) == -1);

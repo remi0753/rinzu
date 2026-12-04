@@ -1,12 +1,13 @@
-//! A native poll of a previously published, Owner-proven root frame.
-//! The publication proof excludes intervening frame mutation and borrow
-//! acquisition. The hot path may therefore reuse the validated frame state.
+//! Native polling of Owner-proven root frames.
+//! Reuse keeps the previous vector. A rewritten vector commits its count
+//! after the same collection, control and frame guards have succeeded.
 use cranelift_codegen::ir::{Block, InstBuilder, MemFlagsData, Value, condcodes::IntCC, types};
 use cranelift_frontend::FunctionBuilder;
 
 // Private AArch64 C layout, asserted in the runtime.
 const WORKER: i32 = 88;
 const PENDING_PRIMARY: i32 = 200;
+const DOMAIN_ROOT_COUNT: i32 = 360;
 const PUBLICATIONS: i32 = 408;
 const FAILURE_ORIGIN: i32 = 904;
 const LOCAL_POLLS: i64 = 912;
@@ -17,11 +18,16 @@ const SHUTDOWN_AFTER: i32 = 952;
 const REQUESTS: i32 = 976;
 const EXPLICIT_SHUTDOWN: i32 = 992;
 const FUTURE_GC: i32 = 32;
+const LIVE_VIEWS: i32 = 168;
+const VIEW_ALLOCATIONS: i32 = 176;
 const HEAP_ALLOCATED: i32 = 264;
 const HEAP_BUDGET: i32 = 272;
 const HEAP_STRESS: i32 = 280;
 const FUTURE_RECORDS: i32 = 0;
 const FUTURE_LIMIT: i32 = 8;
+const FRAME_COUNT: i32 = 8;
+const FRAME_CAPACITY: i32 = 16;
+const FRAME_WRITING: i32 = 32;
 
 #[derive(Clone, Copy)]
 pub(super) struct Poll {
@@ -85,6 +91,14 @@ impl Poll {
             .load(types::I64, flags, self.context, PENDING_PRIMARY);
         let control = builder.ins().bor(requests, pending);
 
+        let stress = builder
+            .ins()
+            .load(types::I32, flags, self.data, HEAP_STRESS);
+        let stress_or_shutdown = builder.ins().bor(stress, flag);
+        let stress_or_shutdown = builder.ins().uextend(types::I64, stress_or_shutdown);
+        let busy = builder.ins().bor(control, stress_or_shutdown);
+        continue_unless(builder, busy, slow);
+
         let allocated = builder
             .ins()
             .load(types::I64, flags, self.data, HEAP_ALLOCATED);
@@ -94,26 +108,15 @@ impl Poll {
         let heap_due = builder
             .ins()
             .icmp(IntCC::UnsignedGreaterThanOrEqual, allocated, budget);
-        let stress = builder
-            .ins()
-            .load(types::I32, flags, self.data, HEAP_STRESS);
-        let stress_or_shutdown = builder.ins().bor(stress, flag);
-        let stress_or_shutdown = builder.ins().uextend(types::I64, stress_or_shutdown);
-        let busy = builder.ins().bor(control, stress_or_shutdown);
-        let busy = builder.ins().icmp_imm_s(IntCC::NotEqual, busy, 0);
+        continue_unless(builder, heap_due, slow);
 
         let previous = builder.ins().load(types::I64, flags, self.polls, 0);
-        let next = builder.ins().iadd_imm_s(previous, 1);
         let at_deadline =
             builder
                 .ins()
                 .icmp(IntCC::UnsignedGreaterThanOrEqual, previous, self.control_at);
-        let cold = builder.ins().bor(busy, heap_due);
-        let cold = builder.ins().bor(cold, at_deadline);
-        let check_future = builder.create_block();
-        builder.ins().brif(cold, slow, &[], check_future, &[]);
-        builder.switch_to_block(check_future);
-        builder.seal_block(check_future);
+        continue_unless(builder, at_deadline, slow);
+        let next = builder.ins().iadd_imm_s(previous, 1);
 
         let future = builder.ins().load(types::I64, flags, self.data, FUTURE_GC);
         let has_future = builder.create_block();
@@ -153,17 +156,79 @@ impl Poll {
         increment(builder, self.context, ALLOCATIONS);
     }
 
+    /// Commit a fully proven vector whose words have already been stored.
+    /// All edges to the C entry precede either count store.
+    fn publish_stored_roots(
+        self,
+        builder: &mut FunctionBuilder<'_>,
+        frame: Value,
+        count: Value,
+        slow: Block,
+    ) {
+        let flags = MemFlagsData::trusted();
+        let writing = builder.ins().load(types::I32, flags, frame, FRAME_WRITING);
+        let borrowed = builder.ins().load(types::I64, flags, self.data, LIVE_VIEWS);
+        let views = builder
+            .ins()
+            .load(types::I64, flags, self.data, VIEW_ALLOCATIONS);
+        let writing = builder.ins().uextend(types::I64, writing);
+        let invalid = builder.ins().bor(borrowed, views);
+        let invalid = builder.ins().bor(invalid, writing);
+        continue_unless(builder, invalid, slow);
+
+        let old = builder.ins().load(types::I64, flags, frame, FRAME_COUNT);
+        let capacity = builder.ins().load(types::I64, flags, frame, FRAME_CAPACITY);
+        let invalid = builder
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThan, old, capacity);
+        continue_unless(builder, invalid, slow);
+
+        let changed = builder.ins().icmp(IntCC::NotEqual, old, count);
+        let update = builder.create_block();
+        let done = builder.create_block();
+        builder.ins().brif(changed, update, &[], done, &[]);
+        builder.switch_to_block(update);
+        builder.seal_block(update);
+        let domain = builder
+            .ins()
+            .load(types::I64, flags, self.context, DOMAIN_ROOT_COUNT);
+        let registered = builder.create_block();
+        let frame_only = builder.create_block();
+        builder.ins().brif(domain, registered, &[], frame_only, &[]);
+        builder.switch_to_block(registered);
+        builder.seal_block(registered);
+        let count_flags = MemFlagsData::new().with_aligned();
+        let all = builder.ins().load(types::I64, count_flags, domain, 0);
+        let (other, underflow) = builder.ins().usub_overflow(all, old);
+        let (total, overflow) = builder.ins().uadd_overflow(other, count);
+        let invalid = builder.ins().bor(underflow, overflow);
+        continue_unless(builder, invalid, slow);
+        builder.ins().store(count_flags, total, domain, 0);
+        builder.ins().jump(frame_only, &[]);
+
+        builder.switch_to_block(frame_only);
+        builder.seal_block(frame_only);
+        builder.ins().store(flags, count, frame, FRAME_COUNT);
+        builder.ins().jump(done, &[]);
+        builder.switch_to_block(done);
+        builder.seal_block(done);
+    }
+
     pub(super) fn lower(
         self,
         builder: &mut FunctionBuilder<'_>,
         slow_entry: cranelift_codegen::ir::FuncRef,
         arguments: &[Value],
+        fresh: Option<(Value, Value)>,
     ) -> Value {
         let slow = builder.create_block();
         builder.set_cold_block(slow);
         let done = builder.create_block();
         let status = builder.append_block_param(done, types::I64);
         let next = self.guard(builder, slow);
+        if let Some((frame, count)) = fresh {
+            self.publish_stored_roots(builder, frame, count, slow);
+        }
         self.finish(builder, next);
         let zero = builder.ins().iconst(types::I64, 0);
         builder.ins().jump(done, &[zero.into()]);
@@ -177,6 +242,13 @@ impl Poll {
         builder.seal_block(done);
         status
     }
+}
+
+fn continue_unless(builder: &mut FunctionBuilder<'_>, condition: Value, slow: Block) {
+    let ready = builder.create_block();
+    builder.ins().brif(condition, slow, &[], ready, &[]);
+    builder.switch_to_block(ready);
+    builder.seal_block(ready);
 }
 
 fn increment(builder: &mut FunctionBuilder<'_>, context: Value, offset: i32) {

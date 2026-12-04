@@ -730,7 +730,7 @@ fn lower_function(
         &runtime.virtual_options,
     );
     let inline_poll = field_data
-        .filter(|_| root_frame.is_some() && root_publications.values().any(|reuse| *reuse))
+        .filter(|_| root_frame.is_some() && !root_publications.is_empty())
         .map(|data| native_poll::Poll::new(builder, context_value, data));
     for block in &function.blocks {
         let cl_block = blocks[&block.id];
@@ -1939,8 +1939,19 @@ fn lower_block_operations(
                         let entry =
                             owner_helper(runtime, "publish_root_frame", publish, owner_proven);
                         let args = [context_value, encoded, unchecked];
-                        if reuse && let Some(poll) = inline_poll {
-                            poll.lower(builder, entry, &args)
+                        // A proven backedge can commit the new count inline
+                        // after the root words have been stored in its frame.
+                        let fresh = root_frame.filter(|_| {
+                            !reuse
+                                && owner_proven
+                                && publication.is_some()
+                                && *reason == rinzu_compiler::PollReason::LoopBackedge
+                                && !is_cleanup
+                        });
+                        if (reuse || fresh.is_some())
+                            && let Some(poll) = inline_poll
+                        {
+                            poll.lower(builder, entry, &args, fresh.map(|frame| (frame, count)))
                         } else {
                             let call = builder.ins().call(entry, &args);
                             builder.inst_results(call)[0]
