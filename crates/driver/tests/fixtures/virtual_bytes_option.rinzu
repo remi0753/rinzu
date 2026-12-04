@@ -133,6 +133,59 @@ fn repeatedScans(replace: Bool) -> Int {
     return sum;
 }
 
+fn repeatedByteQueries(
+    data: ByteArray,
+    needle: ByteArray,
+    start: Int,
+    first: Int,
+    firstOutside: Int,
+    expectedWord: Int,
+    expectWord: Bool,
+    expectedByte: Int
+) -> Bool {
+    var iteration = 0;
+    while iteration < 2 {
+        var inside = -1;
+        switch bytesApi.findAny(data, needle, start) {
+            case Option.Some(index): {
+                inside = index;
+            }
+            case Option.None: {}
+        }
+        var outside = -1;
+        switch bytesApi.findNotAny(data, needle, start) {
+            case Option.Some(index): {
+                outside = index;
+            }
+            case Option.None: {}
+        }
+        var word = 0;
+        var hasWord = false;
+        switch bytesApi.readInt64LE(data, start) {
+            case Option.Some(value): {
+                word = value;
+                hasWord = true;
+            }
+            case Option.None: {}
+        }
+        var byte = -1;
+        switch bytesApi.get(data, start) {
+            case Option.Some(value): {
+                byte = Int(value);
+            }
+            case Option.None: {}
+        }
+        if inside != first || outside != firstOutside || word != expectedWord || byte != expectedByte {
+            return false;
+        }
+        if hasWord != expectWord {
+            return false;
+        }
+        iteration = iteration + 1;
+    }
+    return true;
+}
+
 fn mapNumber(data: Map<Int, Int>, key: Int) -> Int {
     switch mapApi.get(data, key) {
         case Option.Some(value): {
@@ -298,6 +351,19 @@ async fn main() {
         let zero = bytesApi.from(b"\x00");
         let high = bytesApi.from(b"\x80\xff");
         check(repeatedScans(false) == 16 && repeatedScans(true) == 30);
+        let scanInput = bytesApi.from(b"aaaaaaaaaaaa\xffaaaaaaaaaaaaaaaaaaa\x80bc");
+        let single = bytesApi.from(b"\xff");
+        let letter = bytesApi.from(b"a");
+        check(repeatedByteQueries(scanInput, single, 0, 12, 0, 0x6161616161616161, true, 97));
+        check(repeatedByteQueries(scanInput, letter, 0, 0, 12, 0x6161616161616161, true, 97));
+        check(repeatedByteQueries(scanInput, bytesApi.from(b"\xff\x80"), 13, 32, 13, 0x6161616161616161, true, 97));
+        check(repeatedByteQueries(scanInput, single, 32, -1, 32, 0, false, 128));
+        check(repeatedByteQueries(scanInput, single, -1, -1, -1, 0, false, -1));
+        let zeros = bytesApi.from(b"\x00\x00\x00\x00\x00\x00\x00\x00");
+        check(repeatedByteQueries(zeros, single, 0, -1, 0, 0, true, 0));
+        let signedWord = bytesApi.from(b"x\x00\x00\x00\x00\x00\x00\x00\x80");
+        check(repeatedByteQueries(signedWord, single, 1, -1, 1, smallest, true, 0));
+        check(repeatedByteQueries(scanInput, single, 9223372036854775807, -1, -1, 0, false, -1));
         check(scan(input, zero, 0, false) == 0 && scan(input, zero, 1, false) == -1);
         check(scan(input, high, 0, false) == 1 && scan(input, high, 2, false) == 2);
         check(scan(input, high, 0, true) == 0 && scan(input, high, 1, true) == 3);

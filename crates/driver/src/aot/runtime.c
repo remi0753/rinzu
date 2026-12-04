@@ -19,7 +19,7 @@ _Static_assert(offsetof(RinzuContext, failure_origin) == 904, "private failure o
 _Static_assert(sizeof(((RinzuContext *)0)->failure_origin) == 8, "failure origin width");
 _Static_assert(_Alignof(RinzuContext) >= 8, "private Context alignment");
 #define RINZU_FIELD_OFFSET(type, field, offset)                                                    \
-  _Static_assert(offsetof(type, field) == offset, "private field-cache layout")
+  _Static_assert(offsetof(type, field) == offset, "private generated-code layout")
 RINZU_FIELD_OFFSET(RinzuContext, shared_data, 832);
 RINZU_FIELD_OFFSET(RinzuContext, data, 416);
 RINZU_FIELD_OFFSET(rinzu_managed_data_t, lookup_cache, 232);
@@ -32,6 +32,30 @@ RINZU_FIELD_OFFSET(rinzu_managed_value_t, count, 80);
 RINZU_FIELD_OFFSET(rinzu_managed_value_t, has_variant, 92);
 RINZU_FIELD_OFFSET(rinzu_managed_value_t, slots, 96);
 RINZU_FIELD_OFFSET(rinzu_managed_slot_t, bits, 0);
+RINZU_FIELD_OFFSET(RinzuContext, worker, 88);
+RINZU_FIELD_OFFSET(RinzuContext, polls, 912);
+RINZU_FIELD_OFFSET(RinzuContext, domain_polls, 920);
+RINZU_FIELD_OFFSET(RinzuContext, allocations, 928);
+RINZU_FIELD_OFFSET(RinzuContext, cancel_after, 936);
+RINZU_FIELD_OFFSET(RinzuContext, shutdown_after, 952);
+RINZU_FIELD_OFFSET(RinzuContext, cancel_requested, 976);
+RINZU_FIELD_OFFSET(RinzuContext, shutdown_requested, 980);
+RINZU_FIELD_OFFSET(RinzuContext, explicit_shutdown, 992);
+RINZU_FIELD_OFFSET(rinzu_managed_data_t, future_gc, 32);
+RINZU_FIELD_OFFSET(rinzu_managed_data_t, gc, 264);
+RINZU_FIELD_OFFSET(rinzu_gc_policy_t, allocated, 0);
+RINZU_FIELD_OFFSET(rinzu_gc_policy_t, budget, 8);
+RINZU_FIELD_OFFSET(rinzu_gc_policy_t, stress, 16);
+RINZU_FIELD_OFFSET(rinzu_future_gc_budget_t, records, 0);
+RINZU_FIELD_OFFSET(rinzu_future_gc_budget_t, limit, 8);
+RINZU_FIELD_OFFSET(rinzu_managed_value_t, length, 32);
+RINZU_FIELD_OFFSET(rinzu_managed_value_t, bytes, 48);
+_Static_assert(offsetof(RinzuContext, roots) + offsetof(rinzu_managed_roots_t, publications) == 408,
+               "private root publication counter offset");
+_Static_assert(RINZU_MANAGED_BYTES == 3 && sizeof(size_t) == 8 && sizeof(int) == 4 &&
+                   sizeof(unsigned) == 4 && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__,
+               "private native poll and ByteArray representation");
+
 _Static_assert(sizeof(rinzu_managed_lookup_entry_t) == 16 && sizeof(rinzu_managed_slot_t) == 16 &&
                    sizeof(((rinzu_managed_value_t *)0)->kind) == 4 &&
                    sizeof(((rinzu_managed_value_t *)0)->has_variant) == 4 &&

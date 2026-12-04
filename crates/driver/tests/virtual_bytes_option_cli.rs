@@ -56,8 +56,8 @@ fn virtual_option_payloads_preserve_jit_aot_and_worker_roots() {
         let symbol = format!("_rinzu_baseline_polled_{operation}_owner_proven");
         assert!(calls.contains(&symbol.as_str()), "{symbol}");
     }
-    for stress in ["0", "1"] {
-        let report = root.join(format!("resources-{stress}.jsonl"));
+    for (stress, cache) in [("0", "1"), ("1", "1"), ("0", "0")] {
+        let report = root.join(format!("resources-{stress}-{cache}.jsonl"));
         let result = Command::new(frozen_cli::path())
             .arg("run")
             .arg(&source)
@@ -65,10 +65,14 @@ fn virtual_option_payloads_preserve_jit_aot_and_worker_roots() {
             .arg(&report)
             .args(["--resource-interval-ms", "0"])
             .env("RINZU_GC_STRESS", stress)
+            .env("RINZU_MANAGED_LOOKUP_CACHE", cache)
             .env("RINZU_ERROR_TRACE", "1")
             .output()
             .unwrap();
-        assert!(result.status.success(), "stress={stress}: {result:?}");
+        assert!(
+            result.status.success(),
+            "stress={stress} cache={cache}: {result:?}"
+        );
         assert!(
             String::from_utf8_lossy(&result.stderr).contains("compiled JIT continuation runtime")
         );
@@ -80,10 +84,14 @@ fn virtual_option_payloads_preserve_jit_aot_and_worker_roots() {
             .arg("verify-aot")
             .arg(&source)
             .env("RINZU_GC_STRESS", stress)
+            .env("RINZU_MANAGED_LOOKUP_CACHE", cache)
             .env("RINZU_ERROR_TRACE", "1")
             .output()
             .unwrap();
-        assert!(verify.status.success(), "AOT stress={stress}: {verify:?}");
+        assert!(
+            verify.status.success(),
+            "AOT stress={stress} cache={cache}: {verify:?}"
+        );
         assert!(String::from_utf8_lossy(&verify.stdout).contains("outcome=success"));
         let rows = fs::read_to_string(&report).unwrap();
         let last: serde_json::Value = serde_json::from_str(rows.lines().last().unwrap()).unwrap();

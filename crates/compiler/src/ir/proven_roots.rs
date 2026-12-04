@@ -702,6 +702,8 @@ pub fn reusable_frame_roots(
         .collect()
 }
 
+// These operations leave the previous frame's publication invariants intact.
+// They neither prepare writes into that frame nor open a managed Data borrow.
 fn keeps_root_frame(op: &Operation, previous: Option<&[String]>) -> bool {
     use crate::DataOperation;
     match &op.kind {

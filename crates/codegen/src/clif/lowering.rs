@@ -729,6 +729,9 @@ fn lower_function(
         &runtime.proven_frame_memberships,
         &runtime.virtual_options,
     );
+    let inline_poll = field_data
+        .filter(|_| root_frame.is_some() && root_publications.values().any(|reuse| *reuse))
+        .map(|data| native_poll::Poll::new(builder, context_value, data));
     for block in &function.blocks {
         let cl_block = blocks[&block.id];
         if block.id != function.entry {
@@ -768,6 +771,7 @@ fn lower_function(
             source_traced,
             root_frame,
             field_data,
+            inline_poll,
             &blocks,
             &locals,
             &bound_locals,
@@ -869,6 +873,7 @@ fn lower_block_operations(
     source_traced: Value,
     root_frame: Option<Value>,
     field_data: Option<Value>,
+    inline_poll: Option<native_poll::Poll>,
     blocks: &HashMap<BlockId, cranelift_codegen::ir::Block>,
     locals: &HashMap<String, Variable>,
     bound_locals: &HashMap<String, Variable>,
@@ -1487,12 +1492,15 @@ fn lower_block_operations(
                     .collect::<Result<Vec<_>>>()?;
                 // Keep roots and failure routing at the same IR site.
                 use rinzu_compiler::DataOperation;
+                let reset_origin = runtime.source_async.is_some() && operation.unwind.is_some();
+                let mut reused_roots = false;
                 let publication = option_roots
                     .take()
                     .map(|(live, reuse): (Vec<Value>, bool)| -> Result<Value> {
+                        let len = i64::try_from(live.len())?;
+                        reused_roots = reuse;
                         if !reuse {
-                            let count =
-                                builder.ins().iconst(types::I64, i64::try_from(live.len())?);
+                            let count = builder.ins().iconst(types::I64, len);
                             let frame = root_frame.expect("native Option safepoint frame");
                             let address =
                                 root_frame_buffer(builder, runtime, context_value, frame, count);
@@ -1500,10 +1508,7 @@ fn lower_block_operations(
                         }
                         // The option helper clears the task error origin after
                         // the poll succeeds, at the original operation boundary.
-                        let reset_origin =
-                            runtime.source_async.is_some() && operation.unwind.is_some();
-                        let publication =
-                            (i64::try_from(live.len())? << 1) | i64::from(reset_origin);
+                        let publication = (len << 1) | i64::from(reset_origin);
                         let publication = if reuse {
                             publication | REUSE_ROOT_WORDS
                         } else {
@@ -1513,11 +1518,12 @@ fn lower_block_operations(
                     })
                     .transpose()?;
                 let mut indexed_payload = None;
+                let mut inline_payload = None;
                 let virtual_option = operation
                     .result
                     .as_ref()
                     .is_some_and(|v| runtime.virtual_options.values.contains(&v.id));
-                let call = match kind {
+                let value = match kind {
                     DataOperation::BytesGet
                     | DataOperation::ListGet
                     | DataOperation::BytesReadInt64LE
@@ -1565,10 +1571,9 @@ fn lower_block_operations(
                                 3,
                             ),
                         );
-                        indexed_payload = Some(slot);
                         let address = builder.ins().stack_addr(types::I64, slot, 0);
                         let mut arguments = vec![context_value, selector];
-                        arguments.extend(argument_values);
+                        arguments.extend(argument_values.iter().copied());
                         arguments.push(address);
                         let entry = if let Some(count) = publication {
                             arguments.push(count);
@@ -1581,7 +1586,28 @@ fn lower_block_operations(
                                 owner_proven,
                             )
                         };
-                        builder.ins().call(entry, &arguments)
+                        if reused_roots
+                            && let (Some(poll), Some(query)) = (
+                                inline_poll,
+                                native_bytes::Query::for_operation(*kind, argument_types),
+                            )
+                        {
+                            let (tag, payload) = query.lower(
+                                builder,
+                                poll,
+                                reset_origin,
+                                &argument_values,
+                                entry,
+                                &arguments,
+                                slot,
+                            );
+                            inline_payload = Some(payload);
+                            tag
+                        } else {
+                            indexed_payload = Some(slot);
+                            let call = builder.ins().call(entry, &arguments);
+                            builder.inst_results(call)[0]
+                        }
                     }
                     DataOperation::BytesSlice if virtual_option => {
                         let result =
@@ -1599,29 +1625,36 @@ fn lower_block_operations(
                                 owner_proven,
                             )
                         };
-                        builder.ins().call(entry, &arguments)
+                        let call = builder.ins().call(entry, &arguments);
+                        builder.inst_results(call)[0]
                     }
-                    DataOperation::BytesLength => builder.ins().call(
-                        owner_helper(
-                            runtime,
-                            "bytes_int_length",
-                            runtime.bytes_int_length,
-                            owner_proven,
-                        ),
-                        &[context_value, argument_values[0]],
-                    ),
-                    DataOperation::StringLength => builder.ins().call(
-                        owner_helper(
-                            runtime,
-                            "string_scalar_length",
-                            runtime.string_scalar_length,
-                            owner_proven,
-                        ),
-                        &[context_value, argument_values[0]],
-                    ),
+                    DataOperation::BytesLength => {
+                        let call = builder.ins().call(
+                            owner_helper(
+                                runtime,
+                                "bytes_int_length",
+                                runtime.bytes_int_length,
+                                owner_proven,
+                            ),
+                            &[context_value, argument_values[0]],
+                        );
+                        builder.inst_results(call)[0]
+                    }
+                    DataOperation::StringLength => {
+                        let call = builder.ins().call(
+                            owner_helper(
+                                runtime,
+                                "string_scalar_length",
+                                runtime.string_scalar_length,
+                                owner_proven,
+                            ),
+                            &[context_value, argument_values[0]],
+                        );
+                        builder.inst_results(call)[0]
+                    }
                     DataOperation::ListLength | DataOperation::MapLength => {
                         let ty = runtime.type_number(builder, &argument_types[0])?;
-                        builder.ins().call(
+                        let call = builder.ins().call(
                             owner_helper(
                                 runtime,
                                 "collection_length",
@@ -1629,7 +1662,8 @@ fn lower_block_operations(
                                 owner_proven,
                             ),
                             &[context_value, argument_values[0], ty],
-                        )
+                        );
+                        builder.inst_results(call)[0]
                     }
                     _ => {
                         let result =
@@ -1642,7 +1676,7 @@ fn lower_block_operations(
                             .collect::<Result<Vec<_>>>()?;
                         let type_array = stack_array(builder, &type_values)?;
                         let count = builder.ins().iconst(types::I64, arguments.len() as i64);
-                        builder.ins().call(
+                        let call = builder.ins().call(
                             owner_helper(
                                 runtime,
                                 "data_operation",
@@ -1650,10 +1684,10 @@ fn lower_block_operations(
                                 owner_proven,
                             ),
                             &[context_value, op, result, type_array, argument_array, count],
-                        )
+                        );
+                        builder.inst_results(call)[0]
                     }
                 };
-                let value = builder.inst_results(call)[0];
                 if publication.is_some() {
                     let failed = builder.ins().icmp_imm_s(IntCC::Equal, value, -1);
                     branch_after_runtime_status(
@@ -1676,7 +1710,10 @@ fn lower_block_operations(
                         &cleanup_chain,
                     )?;
                 }
-                if let Some(slot) = indexed_payload {
+                if let Some(payload) = inline_payload {
+                    indexed_tag = Some(value);
+                    Some(payload)
+                } else if let Some(slot) = indexed_payload {
                     // The verified immediate switch terminates this block.
                     indexed_tag = Some(value);
                     Some(builder.ins().stack_load(types::I64, types::I64, slot, 0))
@@ -1882,23 +1919,28 @@ fn lower_block_operations(
                         };
                         store_root_words(builder, address, &live)?;
                     }
-                    let call = if let Some(publish) = runtime.publish_root_frame {
+                    if let Some(publish) = runtime.publish_root_frame {
                         let unchecked = builder.ins().iconst(types::I64, unchecked as i64);
-                        let count = if reuse {
+                        let encoded = if reuse {
                             builder.ins().bor_imm_s(count, REUSE_ROOT_WORDS)
                         } else {
                             count
                         };
-                        builder.ins().call(
-                            owner_helper(runtime, "publish_root_frame", publish, owner_proven),
-                            &[context_value, count, unchecked],
-                        )
+                        let entry =
+                            owner_helper(runtime, "publish_root_frame", publish, owner_proven);
+                        let args = [context_value, encoded, unchecked];
+                        if reuse && let Some(poll) = inline_poll {
+                            poll.lower(builder, entry, &args)
+                        } else {
+                            let call = builder.ins().call(entry, &args);
+                            builder.inst_results(call)[0]
+                        }
                     } else {
-                        builder
+                        let call = builder
                             .ins()
-                            .call(runtime.commit_roots, &[context_value, count])
-                    };
-                    builder.inst_results(call)[0]
+                            .call(runtime.commit_roots, &[context_value, count]);
+                        builder.inst_results(call)[0]
+                    }
                 };
                 if !is_cleanup {
                     branch_after_runtime_status(

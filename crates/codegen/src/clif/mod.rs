@@ -17,7 +17,9 @@ mod jit_runtime;
 mod link_values;
 mod lowering;
 pub mod native_abi;
+mod native_bytes;
 mod native_field;
+mod native_poll;
 mod object;
 mod options;
 
