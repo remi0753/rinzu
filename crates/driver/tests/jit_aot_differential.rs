@@ -80,10 +80,8 @@ fn signed_overflow_uses_the_same_aot_failure_and_finally_paths() {
     .enumerate()
     {
         let source = fixtures.path().join(format!("overflow-{index}.rinzu"));
-        std::fs::write(
-            &source,
-            format!(
-                r#"
+        let text = format!(
+            r#"
 import rinzu.stdio;
 
 fn calculate(left: Int, right: Int) -> Int {{
@@ -104,10 +102,36 @@ fn main() {{
     }}
 }}
 "#,
-            ),
-        )
-        .unwrap();
+        );
+        std::fs::write(&source, &text).unwrap();
         verify(source.to_str().unwrap(), &[], "outcome=failure");
+
+        if index == 0 {
+            let executable = fixtures.path().join("overflow-diagnostic");
+            let build = process::bounded_tool(
+                Command::new(frozen_cli::path())
+                    .arg("build")
+                    .arg(&source)
+                    .args(["--language", LANGUAGE, "--output"])
+                    .arg(&executable),
+            );
+            assert!(build.status.success(), "{build:?}");
+            let run = process::bounded_tool(
+                Command::new(executable)
+                    .env("RINZU_ERROR_TRACE", "1")
+                    .env("RINZU_GC_STRESS", "1"),
+            );
+            assert_eq!(run.status.code(), Some(1), "{run:?}");
+            let report = std::str::from_utf8(&run.stderr).unwrap();
+            let diagnostic = report
+                .lines()
+                .find_map(|line| line.strip_prefix("RINZU_DIAGNOSTICS=1@"))
+                .unwrap_or_else(|| panic!("missing arithmetic diagnostic: {report}"));
+            let (_, span) = diagnostic.split_once(':').unwrap();
+            let expression = "intermediate + right";
+            let start = text.find(expression).unwrap();
+            assert_eq!(span, format!("{start}:{}", start + expression.len()));
+        }
     }
 }
 

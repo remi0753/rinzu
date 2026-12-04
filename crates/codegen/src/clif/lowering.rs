@@ -830,15 +830,30 @@ struct NativeSource {
     region: Value,
     file: Value,
     span: Value,
+    traced: Value,
 }
 
 impl NativeSource {
-    fn store(self, builder: &mut FunctionBuilder<'_>) {
+    fn record(
+        self,
+        builder: &mut FunctionBuilder<'_>,
+        runtime: &RuntimeFunctionRefs<'_>,
+        context: Value,
+    ) {
         let flags = cranelift_codegen::ir::MemFlagsData::new();
         builder.ins().store(flags, self.file, self.region, 0);
         builder.ins().store(flags, self.span, self.region, 8);
         let present = builder.ins().iconst(types::I32, 1);
         builder.ins().store(flags, present, self.region, 16);
+
+        let observe = builder.create_block();
+        let next = builder.create_block();
+        builder.set_cold_block(observe);
+        builder.ins().brif(self.traced, observe, &[], next, &[]);
+        builder.switch_to_block(observe);
+        builder.ins().call(runtime.observe_source, &[context]);
+        builder.ins().jump(next, &[]);
+        builder.switch_to_block(next);
     }
 }
 
@@ -963,34 +978,20 @@ fn lower_block_operations(
             let span = u64::from(source.start_byte) | (u64::from(source.end_byte) << 32);
             let span = runtime.number(builder, LinkValue::SourceSpan(span as i64));
             if runtime.direct_source {
-                // A later source update in the same block replaces the position before
-                // any normal effect. Materialize a native scalar's position on failure.
                 let position = NativeSource {
                     region: source_region,
                     file,
                     span,
+                    traced: source_traced,
                 };
-                let trace_only = replaced && native_scalar;
-                if !trace_only {
-                    position.store(builder);
-                } else {
+                // The trace keeps only the current position. A native scalar
+                // that continues to the next source update cannot expose this
+                // intermediate position. Record it if the operation fails.
+                if replaced && native_scalar {
                     deferred_source = Some(position);
-                }
-                let traced = builder.create_block();
-                let next = builder.create_block();
-                builder.set_cold_block(traced);
-                let observe = builder.ins().icmp_imm_s(IntCC::NotEqual, source_traced, 0);
-                builder.ins().brif(observe, traced, &[], next, &[]);
-                builder.switch_to_block(traced);
-                if trace_only {
-                    builder
-                        .ins()
-                        .call(runtime.set_source, &[context_value, file, span]);
                 } else {
-                    builder.ins().call(runtime.observe_source, &[context_value]);
+                    position.record(builder, runtime, context_value);
                 }
-                builder.ins().jump(next, &[]);
-                builder.switch_to_block(next);
             } else {
                 builder
                     .ins()
@@ -3224,7 +3225,7 @@ impl NativeBinary {
             builder.switch_to_block(slow);
             builder.seal_block(slow);
             if let Some(source) = source {
-                source.store(builder);
+                source.record(builder, runtime, context);
             }
             let kind = builder.ins().iconst(
                 types::I64,
@@ -3605,7 +3606,7 @@ fn branch_after_runtime_status_with_source(
     builder.switch_to_block(failure_block);
     builder.seal_block(failure_block);
     if let Some(source) = source {
-        source.store(builder);
+        source.record(builder, runtime, context_value);
     }
     route_runtime_failure(
         builder,
