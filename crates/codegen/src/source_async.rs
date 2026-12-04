@@ -519,7 +519,7 @@ impl SharedState {
         Ok(future)
     }
 
-    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(test)]
     fn future(&mut self, scope: u64, request: PendingRequest) -> Result<Value> {
         self.future_with_lease(scope, request, false)
     }

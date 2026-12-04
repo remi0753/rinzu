@@ -6,7 +6,7 @@ use rinzu_codegen::{BaselineFailure, BaselineOptions, run_baseline_jit_with_argu
 use rinzu_trace::TraceDocument;
 use std::collections::BTreeMap;
 use std::fs;
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 use std::path::Path;
 use std::process::Command;
 
@@ -18,7 +18,7 @@ pub struct EquivalenceReport {
     pub outcome: &'static str,
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 pub fn verify_equivalence(
     package: &Path,
     cancel_after_polls: Option<usize>,
@@ -32,7 +32,7 @@ pub fn verify_equivalence(
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 pub fn verify_equivalence_with_options(
     package: &Path,
     options: BaselineOptions,

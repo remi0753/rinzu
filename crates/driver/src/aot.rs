@@ -13,15 +13,13 @@ mod link;
 pub(crate) mod native_quality;
 pub(crate) mod runtime_archive;
 
-#[cfg(test)]
-pub(crate) use equivalence::verify_equivalence;
 pub(crate) use equivalence::{
     EquivalenceReport, verify_checked_input, verify_worker_cancel_checked,
 };
 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 pub(crate) use equivalence::{
     compare_async_task_traces, compare_source_async_failures,
-    compare_source_async_values_and_transport, verify_equivalence_with_options,
+    compare_source_async_values_and_transport, verify_equivalence, verify_equivalence_with_options,
 };
 #[cfg(any(
     all(test, unix),
@@ -37,7 +35,7 @@ pub struct AotBuild {
     pub metadata: PathBuf,
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 pub fn build_package(package: &Path, output: Option<PathBuf>) -> Result<AotBuild, String> {
     let context = crate::input::check(
         package,
