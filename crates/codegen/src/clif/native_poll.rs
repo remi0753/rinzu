@@ -151,17 +151,22 @@ impl Poll {
         builder
             .ins()
             .store(MemFlagsData::trusted(), next, self.polls, 0);
-        increment(builder, self.context, PUBLICATIONS);
+        increment(builder, self.context, PUBLICATIONS, 1);
     }
 
-    pub(super) fn begin_option(self, builder: &mut FunctionBuilder<'_>, reset_origin: bool) {
+    pub(super) fn begin_option(
+        self,
+        builder: &mut FunctionBuilder<'_>,
+        reset_origin: bool,
+        allocations: i64,
+    ) {
         if reset_origin {
             let zero = builder.ins().iconst(types::I64, 0);
             builder
                 .ins()
                 .store(MemFlagsData::trusted(), zero, self.context, FAILURE_ORIGIN);
         }
-        increment(builder, self.context, ALLOCATIONS);
+        increment(builder, self.context, ALLOCATIONS, allocations);
     }
 
     /// Commit a fully proven vector whose words have already been stored.
@@ -260,9 +265,9 @@ pub(super) fn continue_unless(builder: &mut FunctionBuilder<'_>, condition: Valu
     builder.seal_block(ready);
 }
 
-fn increment(builder: &mut FunctionBuilder<'_>, context: Value, offset: i32) {
+fn increment(builder: &mut FunctionBuilder<'_>, context: Value, offset: i32, amount: i64) {
     let flags = MemFlagsData::trusted();
     let previous = builder.ins().load(types::I64, flags, context, offset);
-    let next = builder.ins().iadd_imm_s(previous, 1);
+    let next = builder.ins().iadd_imm_s(previous, amount);
     builder.ins().store(flags, next, context, offset);
 }

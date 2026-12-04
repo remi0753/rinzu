@@ -1,5 +1,5 @@
 //! Read a verified ByteArray without calling C on a weak-cache hit.
-use super::native_poll::Poll;
+use super::native_poll::{Poll, continue_unless};
 use cranelift_codegen::ir::{
     Block, Endianness, FuncRef, InstBuilder, MemFlagsData, StackSlot, Value, condcodes::IntCC,
     types,
@@ -16,6 +16,15 @@ const VALUE_KIND: i32 = 8;
 const VALUE_LENGTH: i32 = 32;
 const VALUE_BYTES: i32 = 48;
 const BYTES_KIND: i64 = 3;
+const SLICE_CACHE: i32 = 336;
+const SLICE_MASK: i64 = 1023;
+const SLICE_PROBES: i64 = 4;
+const SLICE_WORD_ROTATION: i64 = 31;
+const SLICE_WORD_MIX: i64 = 0x9e3779b185ebca87u64 as i64;
+const SLICE_ENTRY_SHIFT: i64 = 5;
+const SLICE_TAIL: i32 = 8;
+const SLICE_LENGTH: i32 = 16;
+const SLICE_VALUE: i32 = 24;
 
 pub(super) enum Query {
     Read(cranelift_codegen::ir::Type),
@@ -105,7 +114,7 @@ impl Query {
         // Every slow edge above must be side-effect free. The C helper then
         // performs the original publication, poll and operation exactly once.
         poll.finish(builder, next_poll);
-        poll.begin_option(builder, reset_origin);
+        poll.begin_option(builder, reset_origin, 1);
         match self {
             Self::Read(size) => read(builder, done, source, length, operand[1], size),
             Self::Find(in_set) => find(
@@ -133,6 +142,127 @@ impl Query {
         builder.seal_block(done);
         (tag, payload)
     }
+}
+
+/// Return an immutable short slice only after the existing weak cache certifies
+/// every byte. The normal helper performs the full operation on any miss.
+pub(super) fn lower_slice(
+    builder: &mut FunctionBuilder<'_>,
+    poll: Poll,
+    pending_clear: bool,
+    reset_origin: bool,
+    operand: &[Value],
+    slow_entry: FuncRef,
+    slow_arguments: &[Value],
+) -> Value {
+    let slow = builder.create_block();
+    builder.set_cold_block(slow);
+    let done = builder.create_block();
+    let result = builder.append_block_param(done, types::I64);
+    let next = poll.guard(builder, slow, pending_clear);
+    let trusted = MemFlagsData::trusted();
+    let cache = builder
+        .ins()
+        .load(types::I64, trusted, poll.data, LOOKUP_CACHE);
+    let slices = builder
+        .ins()
+        .load(types::I64, trusted, poll.data, SLICE_CACHE);
+    let absent = builder.ins().icmp_imm_s(IntCC::Equal, cache, 0);
+    continue_unless(builder, absent, slow);
+    let absent = builder.ins().icmp_imm_s(IntCC::Equal, slices, 0);
+    continue_unless(builder, absent, slow);
+    let (input, hit) = lookup(builder, cache, operand[0]);
+    let absent = builder.ins().icmp_imm_s(IntCC::Equal, hit, 0);
+    continue_unless(builder, absent, slow);
+    let aligned = MemFlagsData::new().with_aligned();
+    let total = builder.ins().load(types::I64, aligned, input, VALUE_LENGTH);
+    let kind = builder.ins().load(types::I32, aligned, input, VALUE_KIND);
+    let wrong_kind = builder.ins().icmp_imm_s(IntCC::NotEqual, kind, BYTES_KIND);
+    continue_unless(builder, wrong_kind, slow);
+    let oversize = builder.ins().icmp_imm_s(IntCC::SignedLessThan, total, 0);
+    continue_unless(builder, oversize, slow);
+    let start = operand[1];
+    let end = operand[2];
+    let backwards = builder.ins().icmp(IntCC::UnsignedGreaterThan, start, end);
+    continue_unless(builder, backwards, slow);
+    let past_end = builder.ins().icmp(IntCC::UnsignedGreaterThan, end, total);
+    continue_unless(builder, past_end, slow);
+    let length = builder.ins().isub(end, start);
+    let whole = builder.ins().icmp(IntCC::Equal, length, total);
+    continue_unless(builder, whole, slow);
+    let excess = builder.ins().iadd_imm_s(length, -8);
+    let unsupported = builder
+        .ins()
+        .icmp_imm_s(IntCC::UnsignedGreaterThan, excess, 8);
+    continue_unless(builder, unsupported, slow);
+
+    // The checked first and final eight-byte words cover the whole slice.
+    let source = builder.ins().load(types::I64, aligned, input, VALUE_BYTES);
+    let first_address = builder.ins().iadd(source, start);
+    let end_address = builder.ins().iadd(source, end);
+    let unaligned = MemFlagsData::new().with_endianness(Endianness::Little);
+    let first = builder.ins().load(types::I64, unaligned, first_address, 0);
+    let last = builder.ins().load(types::I64, unaligned, end_address, -8);
+    let high = builder.ins().ishl_imm_s(last, SLICE_WORD_ROTATION);
+    let low = builder.ins().ushr_imm_s(last, 64 - SLICE_WORD_ROTATION);
+    let rotated = builder.ins().bor(high, low);
+    let mixed = builder.ins().bxor(first, rotated);
+    let mixed = builder.ins().bxor(mixed, length);
+    let mixed = builder.ins().imul_imm_s(mixed, SLICE_WORD_MIX);
+    let base = builder
+        .ins()
+        .ushr_imm_s(mixed, i64::from(SLICE_MASK.leading_zeros()));
+
+    let probe = builder.create_block();
+    let number = builder.append_block_param(probe, types::I64);
+    let zero = builder.ins().iconst(types::I64, 0);
+    builder.ins().jump(probe, &[zero.into()]);
+    builder.switch_to_block(probe);
+    let index = builder.ins().iadd(base, number);
+    let index = builder.ins().band_imm_s(index, SLICE_MASK);
+    let offset = builder.ins().ishl_imm_s(index, SLICE_ENTRY_SHIFT);
+    let entry = builder.ins().iadd(slices, offset);
+    let key = builder.ins().load(types::I64, aligned, entry, 0);
+    let tail = builder.ins().load(types::I64, aligned, entry, SLICE_TAIL);
+    let size = builder.ins().load(types::I64, aligned, entry, SLICE_LENGTH);
+    let value = builder.ins().load(types::I64, aligned, entry, SLICE_VALUE);
+    let first_diff = builder.ins().bxor(key, first);
+    let last_diff = builder.ins().bxor(tail, last);
+    let length_diff = builder.ins().bxor(size, length);
+    let diff = builder.ins().bor(first_diff, last_diff);
+    let diff = builder.ins().bor(diff, length_diff);
+    let equal = builder.ins().icmp_imm_s(IntCC::Equal, diff, 0);
+    let reachable = builder.ins().icmp_imm_s(IntCC::NotEqual, value, 0);
+    let live = builder.ins().band(equal, reachable);
+    let found = builder.create_block();
+    let advance = builder.create_block();
+    builder.ins().brif(live, found, &[], advance, &[]);
+    builder.switch_to_block(advance);
+    builder.seal_block(advance);
+    let following = builder.ins().iadd_imm_s(number, 1);
+    let bounded = builder
+        .ins()
+        .icmp_imm_s(IntCC::UnsignedLessThan, following, SLICE_PROBES);
+    builder
+        .ins()
+        .brif(bounded, probe, &[following.into()], slow, &[]);
+    builder.seal_block(probe);
+
+    builder.switch_to_block(found);
+    builder.seal_block(found);
+    let identity = builder.ins().load(types::I64, aligned, value, 0);
+    poll.finish(builder, next);
+    poll.begin_option(builder, reset_origin, 2);
+    builder.ins().jump(done, &[identity.into()]);
+
+    builder.switch_to_block(slow);
+    builder.seal_block(slow);
+    let call = builder.ins().call(slow_entry, slow_arguments);
+    let fallback = builder.inst_results(call)[0];
+    builder.ins().jump(done, &[fallback.into()]);
+    builder.switch_to_block(done);
+    builder.seal_block(done);
+    result
 }
 
 fn lookup(builder: &mut FunctionBuilder<'_>, cache: Value, identity: Value) -> (Value, Value) {

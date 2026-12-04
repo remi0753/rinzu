@@ -1854,7 +1854,7 @@ fn lower_block_operations(
                         let result =
                             runtime.type_number(builder, &operation.result.as_ref().unwrap().ty)?;
                         let mut arguments = vec![context_value, result];
-                        arguments.extend(argument_values);
+                        arguments.extend(argument_values.iter().copied());
                         let entry = if let Some(count) = publication {
                             arguments.push(count);
                             runtime.owner_helpers["polled_bytes_slice"]
@@ -1866,8 +1866,20 @@ fn lower_block_operations(
                                 owner_proven,
                             )
                         };
-                        let call = builder.ins().call(entry, &arguments);
-                        builder.inst_results(call)[0]
+                        if reused_roots && let Some(poll) = inline_poll {
+                            native_bytes::lower_slice(
+                                builder,
+                                poll,
+                                pending_clear,
+                                reset_origin,
+                                &argument_values,
+                                entry,
+                                &arguments,
+                            )
+                        } else {
+                            let call = builder.ins().call(entry, &arguments);
+                            builder.inst_results(call)[0]
+                        }
                     }
                     DataOperation::BytesLength => {
                         let call = builder.ins().call(

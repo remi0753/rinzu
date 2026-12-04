@@ -53,14 +53,21 @@ static void check_short_slices(void) {
   assert(rinzu_managed_slice_bytes_owned(&data, text, length)->identity != handle);
   text[0] = 'a';
   /* A matching fingerprint and a live weak reference still require equality. */
-  uint64_t fingerprint = rinzu_managed_slice_fingerprint(text, length);
-  size_t bucket = rinzu_managed_index_bucket(fingerprint, RINZU_MANAGED_SLICE_CAPACITY);
+  size_t bucket = last->sequence_slice_slot - 1;
   text[0] = 'A';
   rinzu_managed_value_t *different = rinzu_managed_slice_bytes_owned(&data, text, length);
   text[0] = 'a';
-  data.byte_slices[bucket] = (rinzu_managed_slice_entry_t){fingerprint, different};
+  data.byte_slices[bucket].value = different;
   rinzu_managed_value_t *replacement = rinzu_managed_slice_bytes_owned(&data, text, length);
   assert(replacement->identity != different->identity);
+  /* Simulate eviction of an older entry. Its metadata remembers the same
+     bucket and must not invalidate the replacement when it is retired. */
+  size_t replacement_bucket = replacement->sequence_slice_slot - 1;
+  if (replacement_bucket != bucket) {
+    data.byte_slices[bucket] = data.byte_slices[replacement_bucket];
+    data.byte_slices[replacement_bucket].value = NULL;
+    replacement->sequence_slice_slot = bucket + 1;
+  }
   uint64_t replacement_handle = replacement->identity;
   rinzu_managed_publish(&roots, &replacement_handle, 1);
   rinzu_managed_collect(&data, &roots);
@@ -100,6 +107,35 @@ static void check_short_slices(void) {
   assert(!data.objects && !rinzu_managed_lookup_owned(&data, replacement_handle));
   for (size_t index = 0; index < RINZU_MANAGED_SLICE_CAPACITY; ++index)
     assert(!data.byte_slices[index].value);
+  /* Two different slices with the same starting bucket can both stay cached.
+     After GC clears the first entry, probing still finds the second one. */
+  unsigned char first_key[20] = {1}, second_key[20] = {2};
+  size_t first_bucket = rinzu_managed_index_bucket(
+      rinzu_managed_slice_fingerprint(first_key, sizeof(first_key)), RINZU_MANAGED_SLICE_CAPACITY);
+  uint32_t candidate;
+  for (candidate = 0; candidate <= UINT16_MAX; ++candidate) {
+    second_key[1] = (unsigned char)candidate;
+    second_key[2] = (unsigned char)(candidate >> 8);
+    size_t second_bucket =
+        rinzu_managed_index_bucket(rinzu_managed_slice_fingerprint(second_key, sizeof(second_key)),
+                                   RINZU_MANAGED_SLICE_CAPACITY);
+    if (second_bucket == first_bucket)
+      break;
+  }
+  assert(candidate <= UINT16_MAX);
+  rinzu_managed_value_t *first =
+      rinzu_managed_slice_bytes_owned(&data, first_key, sizeof(first_key));
+  rinzu_managed_value_t *second =
+      rinzu_managed_slice_bytes_owned(&data, second_key, sizeof(second_key));
+  uint64_t first_id = first->identity, second_id = second->identity;
+  assert(first->sequence_slice_slot != second->sequence_slice_slot);
+  assert(rinzu_managed_slice_bytes_owned(&data, first_key, sizeof(first_key))->identity ==
+         first_id);
+  rinzu_managed_publish(&roots, &second_id, 1);
+  rinzu_managed_collect(&data, &roots);
+  assert(!data.byte_slices[first_bucket].value && !rinzu_managed_lookup_owned(&data, first_id));
+  assert(rinzu_managed_slice_bytes_owned(&data, second_key, sizeof(second_key))->identity ==
+         second_id);
   assert(rinzu_managed_slice_bytes_owned(&data, text, length)->identity != replacement_handle);
   rinzu_managed_leave(&roots);
   rinzu_managed_dispose(&roots);

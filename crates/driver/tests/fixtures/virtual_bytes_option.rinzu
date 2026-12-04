@@ -44,6 +44,24 @@ fn escaping(data: ByteArray, start: Int, end: Int) -> Option<ByteArray> {
     return bytesApi.slice(data, start, end);
 }
 
+fn repeatedSlices(data: ByteArray, expected: ByteArray, start: Int, end: Int) -> Bool {
+    var iteration = 0;
+    while iteration < 40 {
+        switch bytesApi.slice(data, start, end) {
+            case Option.Some(piece): {
+                if piece != expected {
+                    return false;
+                }
+            }
+            case Option.None: {
+                return false;
+            }
+        }
+        iteration = iteration + 1;
+    }
+    return true;
+}
+
 fn byteAt(data: ByteArray, index: Int) -> Int {
     switch bytesApi.get(data, index) {
         case Option.Some(byte): {
@@ -377,6 +395,10 @@ async fn main() {
             start = start + 1;
         }
         let empty = bytesApi.from(b"");
+        let sequence = bytesApi.from(b"abcdefghijklmnopqrstuv");
+        check(repeatedSlices(sequence, bytesApi.from(b"bcdefghi"), 1, 9));
+        check(repeatedSlices(sequence, bytesApi.from(b"cdefghijklmnopqr"), 2, 18));
+        check(repeatedSlices(sequence, bytesApi.from(b"cdefghijklmnopqrs"), 2, 19));
         check(leaf(empty, 0, 0) == empty);
         check(leaf(input, 0, bytesApi.length(input)) == input);
         check(bytesApi.length(leaf(input, 2, 2)) == 0);

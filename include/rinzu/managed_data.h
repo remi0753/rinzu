@@ -139,8 +139,12 @@ typedef struct {
 } rinzu_managed_literal_t;
 #define RINZU_MANAGED_SLICE_CAPACITY 1024
 #define RINZU_MANAGED_SLICE_LENGTH 64
+#define RINZU_MANAGED_SLICE_PROBES 4
+#define RINZU_MANAGED_SLICE_WORD_ROTATION 31
+#define RINZU_MANAGED_SLICE_WORD_MIX UINT64_C(0x9e3779b185ebca87)
 typedef struct {
-  uint64_t fingerprint;
+  uint64_t key, tail;
+  size_t length;
   rinzu_managed_value_t *value;
 } rinzu_managed_slice_entry_t;
 /* Private bounded weak enum hints; no roots or collectible pointers. */

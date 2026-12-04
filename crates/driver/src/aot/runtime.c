@@ -32,6 +32,16 @@ _Static_assert(offsetof(RinzuContext, roots) +
                    360,
                "private Domain root count pointer offset");
 RINZU_FIELD_OFFSET(rinzu_managed_data_t, lookup_cache, 232);
+RINZU_FIELD_OFFSET(rinzu_managed_data_t, byte_slices, 336);
+RINZU_FIELD_OFFSET(rinzu_managed_slice_entry_t, key, 0);
+RINZU_FIELD_OFFSET(rinzu_managed_slice_entry_t, tail, 8);
+RINZU_FIELD_OFFSET(rinzu_managed_slice_entry_t, length, 16);
+RINZU_FIELD_OFFSET(rinzu_managed_slice_entry_t, value, 24);
+RINZU_FIELD_OFFSET(rinzu_managed_value_t, identity, 0);
+_Static_assert(sizeof(rinzu_managed_slice_entry_t) == 32 && RINZU_MANAGED_SLICE_CAPACITY == 1024 &&
+                   RINZU_MANAGED_SLICE_PROBES == 4 && RINZU_MANAGED_SLICE_WORD_ROTATION == 31 &&
+                   RINZU_MANAGED_SLICE_WORD_MIX == UINT64_C(0x9e3779b185ebca87),
+               "private short-slice cache layout and key");
 RINZU_FIELD_OFFSET(rinzu_managed_data_t, native_record_loans, 56);
 RINZU_FIELD_OFFSET(rinzu_managed_lookup_entry_t, identity, 0);
 RINZU_FIELD_OFFSET(rinzu_managed_lookup_entry_t, value, 8);

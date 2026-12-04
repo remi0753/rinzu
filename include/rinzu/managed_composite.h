@@ -219,20 +219,46 @@ static inline rinzu_managed_value_t *rinzu_managed_slice_bytes_owned(rinzu_manag
                                                                      const unsigned char *bytes,
                                                                      size_t length) {
   rinzu_managed_slice_entry_t *entry = NULL;
-  uint64_t fingerprint = 0;
+  uint64_t key = 0, tail = 0;
   if (length <= RINZU_MANAGED_SLICE_LENGTH) {
     rinzu_managed_slice_entry_t *table =
         data->byte_slices ? data->byte_slices : rinzu_managed_slice_table(data);
     if (table) {
-      fingerprint = rinzu_managed_slice_fingerprint(bytes, length);
-      /* Mix the high bits before reducing to a bucket. Shared prefixes and
-         suffixes often put all of the varying bytes in the same word lanes. */
-      size_t bucket = rinzu_managed_index_bucket(fingerprint, RINZU_MANAGED_SLICE_CAPACITY);
+      int word_key = length >= sizeof(key) && length <= sizeof(key) * 2;
+      size_t bucket;
+      if (word_key) {
+        /* Together these two in-bounds words cover every byte. The table
+           can certify a hit without reading a collectible payload. */
+        memcpy(&key, bytes, sizeof(key));
+        memcpy(&tail, bytes + length - sizeof(tail), sizeof(tail));
+        uint64_t rotated = tail << RINZU_MANAGED_SLICE_WORD_ROTATION |
+                           tail >> (64 - RINZU_MANAGED_SLICE_WORD_ROTATION);
+        uint64_t mixed = (key ^ rotated ^ length) * RINZU_MANAGED_SLICE_WORD_MIX;
+        bucket = (size_t)(mixed >> __builtin_clzll(RINZU_MANAGED_SLICE_CAPACITY - 1));
+      } else {
+        key = rinzu_managed_slice_fingerprint(bytes, length);
+        bucket = rinzu_managed_index_bucket(key, RINZU_MANAGED_SLICE_CAPACITY);
+      }
       entry = &table[bucket];
-      rinzu_managed_value_t *previous = entry->value;
-      if (previous && entry->fingerprint == fingerprint && previous->length == length &&
-          rinzu_managed_sequence_equal(previous->bytes, bytes, length))
-        return previous;
+      rinzu_managed_slice_entry_t *empty = NULL;
+      /* Probe a bounded neighborhood. A collection can clear an earlier
+         entry, so an empty slot does not terminate the search. */
+      for (size_t probe = 0; probe < RINZU_MANAGED_SLICE_PROBES; ++probe) {
+        rinzu_managed_slice_entry_t *candidate =
+            &table[(bucket + probe) & (RINZU_MANAGED_SLICE_CAPACITY - 1)];
+        rinzu_managed_value_t *previous = candidate->value;
+        if (!previous) {
+          if (!empty)
+            empty = candidate;
+          continue;
+        }
+        if (candidate->key == key && candidate->length == length &&
+            (word_key ? candidate->tail == tail
+                      : rinzu_managed_sequence_equal(previous->bytes, bytes, length)))
+          return previous;
+      }
+      if (empty)
+        entry = empty;
     }
   }
   rinzu_managed_value_t *value = rinzu_managed_bytes_allocate_owned(data, length);
@@ -243,7 +269,7 @@ static inline rinzu_managed_value_t *rinzu_managed_slice_bytes_owned(rinzu_manag
     rinzu_key_sequence(&hash, 0x21, bytes, length);
     value->sequence_key_hash = hash.hash;
     value->sequence_slice_slot = (size_t)(entry - data->byte_slices) + 1;
-    *entry = (rinzu_managed_slice_entry_t){fingerprint, value};
+    *entry = (rinzu_managed_slice_entry_t){key, tail, length, value};
   }
   return value;
 }
