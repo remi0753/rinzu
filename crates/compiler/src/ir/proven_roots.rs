@@ -539,7 +539,14 @@ fn wide_proofs(module: &IrModule, returns: &HashSet<String>) -> HashMap<String, 
 /// Reuse means the same physical frame already contains this whole vector.
 struct RootPublication {
     locals: Vec<String>,
-    reuse: bool,
+    reuse: RootFrameReuse,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum RootFrameReuse {
+    Rewrite,
+    Reuse,
+    ReuseIfCountMatches,
 }
 
 /// Private native lowering proof for the existing root frame. Every poll still
@@ -553,6 +560,22 @@ pub fn reusable_frame_roots(
     masks: &MembershipMasks,
     options: &super::VirtualOptions,
 ) -> HashMap<(BlockId, usize), bool> {
+    frame_root_reuse(ir, known, masks, options)
+        .into_iter()
+        .map(|(site, reuse)| (site, reuse == RootFrameReuse::Reuse))
+        .collect()
+}
+
+/// A loop can also reuse its frame when a known alternate predecessor
+/// published a different count. Only treat a match as proof when every
+/// predecessor with that count certifies the same ordered local words.
+#[must_use]
+pub fn frame_root_reuse(
+    ir: &IrFunction,
+    known: &FramePlan,
+    masks: &MembershipMasks,
+    options: &super::VirtualOptions,
+) -> HashMap<(BlockId, usize), RootFrameReuse> {
     if known.is_empty() && masks.is_empty() {
         return HashMap::new();
     }
@@ -606,7 +629,7 @@ pub fn reusable_frame_roots(
                             site,
                             RootPublication {
                                 locals: locals.into_iter().cloned().collect(),
-                                reuse: false,
+                                reuse: RootFrameReuse::Rewrite,
                             },
                         );
                     }
@@ -623,6 +646,7 @@ pub fn reusable_frame_roots(
     // An unvisited predecessor contributes no fact yet. Once visited, an
     // unknown or conflicting predecessor forces a rewrite at the next poll.
     let mut entries = HashMap::from([(ir.entry, None)]);
+    let mut exits = HashMap::new();
     let mut queue = std::collections::VecDeque::from([ir.entry]);
     let blocks: HashMap<_, _> = ir.blocks.iter().map(|block| (block.id, block)).collect();
     while let Some(id) = queue.pop_front() {
@@ -632,13 +656,18 @@ pub fn reusable_frame_roots(
             let site = (id, index);
             let previous = frame.map(|previous| &publications[&previous].locals);
             if let Some(current) = publications.get(&site) {
-                let reuse = previous == Some(&current.locals);
+                let reuse = if previous == Some(&current.locals) {
+                    RootFrameReuse::Reuse
+                } else {
+                    RootFrameReuse::Rewrite
+                };
                 publications.get_mut(&site).unwrap().reuse = reuse;
                 frame = Some(site);
             } else if !keeps_root_frame(op, previous.map(Vec::as_slice)) {
                 frame = None;
             }
         }
+        exits.insert(id, frame);
         for target in successors(&block.terminator) {
             match entries.entry(target) {
                 std::collections::hash_map::Entry::Vacant(entry) => {
@@ -656,6 +685,55 @@ pub fn reusable_frame_roots(
                     }
                 }
             }
+        }
+    }
+    for block in &ir.blocks {
+        if block.id == ir.entry {
+            continue;
+        }
+        let Some((index, safepoint)) = block
+            .operations
+            .iter()
+            .enumerate()
+            .find(|(index, _)| publications.contains_key(&(block.id, *index)))
+        else {
+            continue;
+        };
+        let site = (block.id, index);
+        if publications[&site].reuse != RootFrameReuse::Rewrite
+            || !matches!(
+                safepoint.kind,
+                O::GcSafepoint {
+                    reason: super::PollReason::LoopBackedge,
+                    ..
+                }
+            )
+        {
+            continue;
+        }
+        let Some(predecessors) = function.predecessors.get(&block.id) else {
+            continue;
+        };
+        let wanted = publications[&site].locals.as_slice();
+        let mut matching = false;
+        let safe = predecessors.iter().all(|predecessor| {
+            let Some(previous) = exits.get(predecessor).copied().flatten() else {
+                return false;
+            };
+            let words = publications[&previous].locals.as_slice();
+            if !block.operations[..index]
+                .iter()
+                .all(|op| keeps_root_frame(op, Some(words)))
+            {
+                return false;
+            }
+            if words == wanted {
+                matching = true;
+            }
+            words == wanted || words.len() != wanted.len()
+        });
+        if safe && matching {
+            publications.get_mut(&site).unwrap().reuse = RootFrameReuse::ReuseIfCountMatches;
         }
     }
     publications

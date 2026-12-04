@@ -1,6 +1,6 @@
 use rinzu_compiler::{
-    FileId, FrontendArtifact, IrFunction, OperationKind as O, SourceFile, compile_source,
-    proven_frame_roots,
+    FileId, FrontendArtifact, IrFunction, OperationKind as O, PollReason, RootFrameReuse,
+    SourceFile, compile_source, frame_root_reuse, proven_frame_plans, proven_frame_roots,
 };
 fn fixture() -> FrontendArtifact {
     compile_source(&SourceFile::new(
@@ -113,6 +113,64 @@ fn branch_and_loop_predecessors_contribute_valid_local_facts() {
     for name in ["branch", "loop"] {
         let f = function(&a, name);
         assert!(plans[name].iter().any(|(bid, _)| *bid != f.entry), "{name}");
+    }
+}
+#[test]
+fn loop_reuses_a_count_only_when_it_identifies_the_same_roots() {
+    let source = r#"
+class Cell { value: ByteArray }
+fn scan(held: Cell, extra: Cell, data: ByteArray) -> Int {
+    let length = bytesLength(data);
+    let needle = held.value;
+    var total = 0;
+    var start = 0;
+    while start < length {
+        switch bytesFindAny(data, needle, start) {
+            case Option.Some(pos): { total = total + pos; }
+            case Option.None: {}
+        }
+        start = start + 1;
+    }
+    return total + bytesLength(held.value);
+}
+fn main() {}
+"#;
+    // Using extra makes the entry vector as long as the backedge's,
+    // with extra in place of needle.
+    let same_count = source.replace("let needle = held.value;", "let needle = extra.value;");
+    for (text, expected) in [
+        (source, RootFrameReuse::ReuseIfCountMatches),
+        (&same_count, RootFrameReuse::Rewrite),
+    ] {
+        let a = compile_source(&SourceFile::new(FileId(98), "loop-roots.rinzu", text)).unwrap();
+        let f = function(&a, "scan");
+        let plans = proven_frame_plans(&a.ir);
+        let reuse = frame_root_reuse(
+            f,
+            &plans.roots["scan"],
+            &plans.memberships["scan"],
+            &Default::default(),
+        );
+        let site = f
+            .blocks
+            .iter()
+            .find_map(|block| {
+                block
+                    .operations
+                    .iter()
+                    .position(|op| {
+                        matches!(
+                            op.kind,
+                            O::GcSafepoint {
+                                reason: PollReason::LoopBackedge,
+                                ..
+                            }
+                        )
+                    })
+                    .map(|index| (block.id, index))
+            })
+            .unwrap();
+        assert!(reuse.get(&site) == Some(&expected), "{text}");
     }
 }
 #[test]

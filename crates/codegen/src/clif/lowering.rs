@@ -1,7 +1,7 @@
 //! Lower typed IR functions, control flow and runtime calls into Cranelift IR.
 use super::link_values::{LinkValue, LinkValues};
 use super::*;
-use rinzu_compiler::AbiScalar;
+use rinzu_compiler::{AbiScalar, RootFrameReuse};
 
 // Private publication argument shared with aot_safepoint.c.
 const REUSE_ROOT_WORDS: i64 = i64::MIN;
@@ -838,7 +838,7 @@ fn lower_function(
         .collect();
     let mut values = HashMap::new();
     let mut integer_ranges = integer_ranges::IntegerRanges::new(function);
-    let root_publications = rinzu_compiler::reusable_frame_roots(
+    let root_publications = rinzu_compiler::frame_root_reuse(
         function,
         &runtime.proven_frame_roots,
         &runtime.proven_frame_memberships,
@@ -1060,7 +1060,7 @@ fn lower_block_operations<'a>(
     values: &mut HashMap<ValueId, Value>,
     value_types: &HashMap<ValueId, rinzu_compiler::Type>,
     integer_ranges: &mut integer_ranges::IntegerRanges<'_>,
-    root_publications: &HashMap<(BlockId, usize), bool>,
+    root_publications: &HashMap<(BlockId, usize), RootFrameReuse>,
     is_cleanup: bool,
     next_source: bool,
     mut pending_clear: bool,
@@ -2214,7 +2214,7 @@ fn lower_block_operations<'a>(
                 } else {
                     unchecked_frame_roots(runtime, block.id, operation_index, live.len())
                 };
-                let reuse = publication.copied().unwrap_or(false) && owner_proven;
+                let reuse = publication == Some(&RootFrameReuse::Reuse) && owner_proven;
                 if root_frame.is_some()
                     && owner_proven
                     && !is_cleanup
@@ -2230,6 +2230,14 @@ fn lower_block_operations<'a>(
                     continue;
                 }
                 let count = builder.ins().iconst(types::I64, i64::try_from(live.len())?);
+                let reuse_if_count = root_frame
+                    .filter(|_| {
+                        inline_poll.is_some()
+                            && owner_proven
+                            && !is_cleanup
+                            && publication == Some(&RootFrameReuse::ReuseIfCountMatches)
+                    })
+                    .map(|frame| native_poll::frame_count_matches(builder, frame, count));
                 let status = if live.is_empty() {
                     // The compiler knows there is nothing to store. Keep the
                     // safepoint checks/GC without a prepare/commit round trip.
@@ -2246,6 +2254,17 @@ fn lower_block_operations<'a>(
                     builder.inst_results(call)[0]
                 } else {
                     if !reuse {
+                        let rewrite = reuse_if_count.map(|already_published| {
+                            let write = builder.create_block();
+                            let ready = builder.create_block();
+                            builder.set_cold_block(write);
+                            builder
+                                .ins()
+                                .brif(already_published, ready, &[], write, &[]);
+                            builder.switch_to_block(write);
+                            builder.seal_block(write);
+                            ready
+                        });
                         let address = if let Some(frame) = root_frame {
                             root_frame_buffer(builder, runtime, context_value, frame, count)
                         } else {
@@ -2255,11 +2274,19 @@ fn lower_block_operations<'a>(
                             builder.inst_results(prepared)[0]
                         };
                         store_root_words(builder, address, &live)?;
+                        if let Some(ready) = rewrite {
+                            builder.ins().jump(ready, &[]);
+                            builder.switch_to_block(ready);
+                            builder.seal_block(ready);
+                        }
                     }
                     if let Some(publish) = runtime.publish_root_frame {
                         let unchecked = builder.ins().iconst(types::I64, unchecked as i64);
                         let encoded = if reuse {
                             builder.ins().bor_imm_s(count, REUSE_ROOT_WORDS)
+                        } else if let Some(reused) = reuse_if_count {
+                            let tagged = builder.ins().bor_imm_s(count, REUSE_ROOT_WORDS);
+                            builder.ins().select(reused, tagged, count)
                         } else {
                             count
                         };
@@ -2283,6 +2310,7 @@ fn lower_block_operations<'a>(
                                 entry,
                                 &args,
                                 fresh.map(|frame| (frame, count)),
+                                reuse_if_count,
                                 pending_clear,
                             )
                         } else {

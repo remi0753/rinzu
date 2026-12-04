@@ -215,6 +215,7 @@ impl Poll {
         slow_entry: cranelift_codegen::ir::FuncRef,
         arguments: &[Value],
         fresh: Option<(Value, Value)>,
+        reuse_if_count: Option<Value>,
         pending_clear: bool,
     ) -> Value {
         let slow = builder.create_block();
@@ -223,7 +224,22 @@ impl Poll {
         let status = builder.append_block_param(done, types::I64);
         let next = self.guard(builder, slow, pending_clear);
         if let Some((frame, count)) = fresh {
-            self.publish_stored_roots(builder, frame, count, slow);
+            if let Some(already_published) = reuse_if_count {
+                let commit = builder.create_block();
+                let ready = builder.create_block();
+                builder.set_cold_block(commit);
+                builder
+                    .ins()
+                    .brif(already_published, ready, &[], commit, &[]);
+                builder.switch_to_block(commit);
+                builder.seal_block(commit);
+                self.publish_stored_roots(builder, frame, count, slow);
+                builder.ins().jump(ready, &[]);
+                builder.switch_to_block(ready);
+                builder.seal_block(ready);
+            } else {
+                self.publish_stored_roots(builder, frame, count, slow);
+            }
         }
         self.finish(builder, next);
         let zero = builder.ins().iconst(types::I64, 0);
@@ -238,6 +254,17 @@ impl Poll {
         builder.seal_block(done);
         status
     }
+}
+
+pub(super) fn frame_count_matches(
+    builder: &mut FunctionBuilder<'_>,
+    frame: Value,
+    expected: Value,
+) -> Value {
+    let count = builder
+        .ins()
+        .load(types::I64, MemFlagsData::trusted(), frame, FRAME_COUNT);
+    builder.ins().icmp(IntCC::Equal, count, expected)
 }
 
 pub(super) fn continue_unless(builder: &mut FunctionBuilder<'_>, condition: Value, slow: Block) {
