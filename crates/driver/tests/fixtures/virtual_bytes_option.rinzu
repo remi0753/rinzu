@@ -261,6 +261,26 @@ fn repeatedMapQueries(data: ByteArray, initial: Map<ByteArray, Garbage>, updated
     return true;
 }
 
+fn repeatedLookup<K: Key>(data: Map<K, Int>, key: K, expected: Int) -> Bool {
+    var iteration = 0;
+    while iteration < 64 {
+        switch mapApi.get(data, key) {
+            case Option.Some(value): {
+                if expected == -1 || value != expected {
+                    return false;
+                }
+            }
+            case Option.None: {
+                if expected != -1 {
+                    return false;
+                }
+            }
+        }
+        iteration = iteration + 1;
+    }
+    return true;
+}
+
 fn escapedWord(data: List<Int>, index: Int) -> Option<Int> {
     return listApi.get(data, index);
 }
@@ -465,6 +485,18 @@ async fn main() {
             zero: Garbage(value: 0, label: "zero"), high: Garbage(value: 41, label: "updated")
         };
         check(repeatedMapQueries(input, entries, updated));
+        let names = {
+            "一": 0
+        };
+        let emptyNames: Map<String, Int> = {};
+        check(repeatedLookup(names, "一", 0));
+        check(repeatedLookup(emptyNames, "一", -1));
+        check(repeatedLookup(names, "一", 0));
+        let fixed: Map<Bytes(2), Int> = {
+            b"xy": 0
+        };
+        check(repeatedLookup(fixed, b"xy", 0));
+        check(repeatedLookup(fixed, b"zz", -1));
         check(chosenWord(true, 0) == 0 && chosenWord(false, 0) == -1);
         check(chosenWord(true, smallest) == smallest && chosenWord(true, largest) == largest);
         check(chosenEntry(true, 37) == 37 && chosenEntry(false, 37) == -1);

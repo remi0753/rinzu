@@ -171,7 +171,7 @@ impl Poll {
 
     /// Commit a fully proven vector whose words have already been stored.
     /// All edges to the C entry precede either count store.
-    fn publish_stored_roots(
+    pub(super) fn publish_stored_roots(
         self,
         builder: &mut FunctionBuilder<'_>,
         frame: Value,

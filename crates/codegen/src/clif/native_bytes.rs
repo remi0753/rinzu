@@ -1,5 +1,8 @@
 //! Read a verified ByteArray without calling C on a weak-cache hit.
-use super::native_poll::{Poll, continue_unless};
+use super::{
+    native_lookup,
+    native_poll::{Poll, continue_unless},
+};
 use cranelift_codegen::ir::{
     Block, Endianness, FuncRef, InstBuilder, MemFlagsData, StackSlot, Value, condcodes::IntCC,
     types,
@@ -8,10 +11,6 @@ use cranelift_frontend::FunctionBuilder;
 use rinzu_compiler::{DataOperation, Type};
 
 // Private AArch64 C layout, asserted in the runtime.
-const LOOKUP_CACHE: i32 = 232;
-const CACHE_MASK: i64 = 4095;
-const ENTRY_SHIFT: i64 = 4;
-const ENTRY_VALUE: i32 = 8;
 const VALUE_KIND: i32 = 8;
 const VALUE_LENGTH: i32 = 32;
 const VALUE_BYTES: i32 = 48;
@@ -68,19 +67,16 @@ impl Query {
         let next_poll = poll.guard(builder, slow, pending_clear);
 
         // No raw pointer survives the slow branch, which can move payloads.
-        let cache =
-            builder
-                .ins()
-                .load(types::I64, MemFlagsData::trusted(), poll.data, LOOKUP_CACHE);
+        let cache = native_lookup::cache(builder, poll.data);
         let cached = builder.create_block();
         builder.ins().brif(cache, cached, &[], slow, &[]);
         builder.switch_to_block(cached);
         builder.seal_block(cached);
 
         let flags = MemFlagsData::new().with_aligned();
-        let (input, mut hit) = lookup(builder, cache, operand[0]);
+        let (input, mut hit) = native_lookup::find(builder, cache, operand[0]);
         let set = if matches!(self, Self::Find(_)) {
-            let (set, set_hit) = lookup(builder, cache, operand[1]);
+            let (set, set_hit) = native_lookup::find(builder, cache, operand[1]);
             hit = builder.ins().band(hit, set_hit);
             Some(set)
         } else {
@@ -161,9 +157,7 @@ pub(super) fn lower_slice(
     let result = builder.append_block_param(done, types::I64);
     let next = poll.guard(builder, slow, pending_clear);
     let trusted = MemFlagsData::trusted();
-    let cache = builder
-        .ins()
-        .load(types::I64, trusted, poll.data, LOOKUP_CACHE);
+    let cache = native_lookup::cache(builder, poll.data);
     let slices = builder
         .ins()
         .load(types::I64, trusted, poll.data, SLICE_CACHE);
@@ -171,7 +165,7 @@ pub(super) fn lower_slice(
     continue_unless(builder, absent, slow);
     let absent = builder.ins().icmp_imm_s(IntCC::Equal, slices, 0);
     continue_unless(builder, absent, slow);
-    let (input, hit) = lookup(builder, cache, operand[0]);
+    let (input, hit) = native_lookup::find(builder, cache, operand[0]);
     let absent = builder.ins().icmp_imm_s(IntCC::Equal, hit, 0);
     continue_unless(builder, absent, slow);
     let aligned = MemFlagsData::new().with_aligned();
@@ -263,18 +257,6 @@ pub(super) fn lower_slice(
     builder.switch_to_block(done);
     builder.seal_block(done);
     result
-}
-
-fn lookup(builder: &mut FunctionBuilder<'_>, cache: Value, identity: Value) -> (Value, Value) {
-    let index = builder.ins().band_imm_s(identity, CACHE_MASK);
-    let offset = builder.ins().ishl_imm_s(index, ENTRY_SHIFT);
-    let entry = builder.ins().iadd(cache, offset);
-    let flags = MemFlagsData::new().with_aligned();
-    let tag = builder.ins().load(types::I64, flags, entry, 0);
-    let value = builder.ins().load(types::I64, flags, entry, ENTRY_VALUE);
-    let hit = builder.ins().icmp(IntCC::Equal, tag, identity);
-    let live = builder.ins().icmp_imm_s(IntCC::NotEqual, value, 0);
-    (value, builder.ins().band(hit, live))
 }
 
 fn is_byte_array(builder: &mut FunctionBuilder<'_>, value: Value) -> Value {

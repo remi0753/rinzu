@@ -50,6 +50,8 @@ RINZU_FIELD_OFFSET(rinzu_managed_value_t, type, 72);
 RINZU_FIELD_OFFSET(rinzu_managed_value_t, count, 80);
 RINZU_FIELD_OFFSET(rinzu_managed_value_t, has_variant, 92);
 RINZU_FIELD_OFFSET(rinzu_managed_value_t, slots, 96);
+RINZU_FIELD_OFFSET(rinzu_managed_value_t, sequence_map_identity, 80);
+RINZU_FIELD_OFFSET(rinzu_managed_value_t, sequence_map_slot, 88);
 RINZU_FIELD_OFFSET(rinzu_managed_slot_t, bits, 0);
 RINZU_FIELD_OFFSET(RinzuContext, worker, 88);
 RINZU_FIELD_OFFSET(RinzuContext, polls, 912);
@@ -71,9 +73,10 @@ RINZU_FIELD_OFFSET(rinzu_managed_value_t, length, 32);
 RINZU_FIELD_OFFSET(rinzu_managed_value_t, bytes, 48);
 _Static_assert(offsetof(RinzuContext, roots) + offsetof(rinzu_managed_roots_t, publications) == 408,
                "private root publication counter offset");
-_Static_assert(RINZU_MANAGED_BYTES == 3 && sizeof(size_t) == 8 && sizeof(int) == 4 &&
-                   sizeof(unsigned) == 4 && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__,
-               "private native poll and ByteArray representation");
+_Static_assert(RINZU_MANAGED_STRING == 1 && RINZU_MANAGED_BYTES == 3 && sizeof(size_t) == 8 &&
+                   sizeof(int) == 4 && sizeof(unsigned) == 4 &&
+                   __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__,
+               "private native poll and sequence representation");
 
 _Static_assert(sizeof(rinzu_managed_lookup_entry_t) == 16 && sizeof(rinzu_managed_slot_t) == 16 &&
                    sizeof(((rinzu_managed_value_t *)0)->kind) == 4 &&

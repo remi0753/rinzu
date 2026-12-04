@@ -19,6 +19,8 @@ mod lowering;
 pub mod native_abi;
 mod native_bytes;
 mod native_field;
+mod native_lookup;
+mod native_map;
 mod native_poll;
 mod object;
 mod options;

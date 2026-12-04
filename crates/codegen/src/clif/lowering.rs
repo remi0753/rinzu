@@ -1797,6 +1797,7 @@ fn lower_block_operations<'a>(
                 use rinzu_compiler::DataOperation;
                 let reset_origin = runtime.source_async.is_some() && operation.unwind.is_some();
                 let mut reused_roots = false;
+                let mut fresh_roots = None;
                 let publication = option_roots
                     .take()
                     .map(|(live, reuse): (Vec<Value>, bool)| -> Result<Value> {
@@ -1808,6 +1809,7 @@ fn lower_block_operations<'a>(
                             let address =
                                 root_frame_buffer(builder, runtime, context_value, frame, count);
                             store_root_words(builder, address, &live)?;
+                            fresh_roots = Some((frame, count));
                         }
                         // The option helper clears the task error origin after
                         // the poll succeeds, at the original operation boundary.
@@ -1901,6 +1903,25 @@ fn lower_block_operations<'a>(
                                 pending_clear,
                                 reset_origin,
                                 &argument_values,
+                                entry,
+                                &arguments,
+                                slot,
+                            );
+                            inline_payload = Some(payload);
+                            tag
+                        } else if *kind == DataOperation::MapGet
+                            && publication.is_some()
+                            && let (Some(poll), Some(key_kind)) =
+                                (inline_poll, native_map::sequence_kind(argument_types))
+                        {
+                            let (tag, payload) = native_map::get(
+                                builder,
+                                poll,
+                                fresh_roots,
+                                pending_clear,
+                                reset_origin,
+                                &argument_values,
+                                key_kind,
                                 entry,
                                 &arguments,
                                 slot,
