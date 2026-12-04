@@ -22,16 +22,24 @@ pub(crate) fn version_parts<const N: usize>(value: &str) -> Option<[u32; N]> {
 
 /// Check verified manifest requirements before inspecting SDK sources.
 pub fn validate_graph(graph: &ResolvedGraph) -> Result<(), Vec<Diagnostic>> {
-    let root = &graph.package(ResolvedGraph::ROOT).manifest;
-    if let Some(required) = &root.toolchain_version
+    validate_selected_toolchain(&graph.package(ResolvedGraph::ROOT).manifest)?;
+    validate_minimum_toolchain(graph)
+}
+
+pub(crate) fn validate_selected_toolchain(manifest: &Manifest) -> Result<(), Vec<Diagnostic>> {
+    if let Some(required) = &manifest.toolchain_version
         && required != RELEASE
     {
         return Err(diagnostic(
-            root,
+            manifest,
             format!("project selects Rinzu {required}; running Rinzu {RELEASE}"),
             "invoke the selected local Rinzu toolchain",
         ));
     }
+    Ok(())
+}
+
+pub(crate) fn validate_minimum_toolchain(graph: &ResolvedGraph) -> Result<(), Vec<Diagnostic>> {
     let mut minimum_release = None;
     for (id, package) in graph.packages() {
         if let Some(required) = &package.manifest.minimum_toolchain {

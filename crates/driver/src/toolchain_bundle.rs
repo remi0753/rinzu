@@ -225,8 +225,9 @@ fn precompile_sdks(
             &format!("publish SDK {name}"),
             "rinzu",
         )?;
-        let receipt = std::fs::read(destination.join(crate::source_receipt::ARTIFACT_RECEIPT))
-            .map_err(|error| error.to_string())?;
+        let receipt =
+            std::fs::read(destination.join(rinzu_compiler::published_sdk::ARTIFACT_RECEIPT))
+                .map_err(|error| error.to_string())?;
         receipts.insert(
             (*name).clone(),
             rinzu_compiler::standard_library::sha256(&receipt),

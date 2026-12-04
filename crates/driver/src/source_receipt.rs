@@ -1,7 +1,7 @@
 //! Checked source resolution, owner scopes and post-build byte verification.
 use rinzu_bindgen::source_package::sha256;
+use rinzu_compiler::published_sdk::{ARTIFACT_RECEIPT, ArtifactReceipt};
 use rinzu_compiler::{Manifest, NativeCliInputs, ResolvedSourceModule};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -439,18 +439,6 @@ pub fn fingerprint(
     )
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ArtifactReceipt {
-    schema: String,
-    input_fingerprint: String,
-    pub(crate) files: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) sdk_dependencies: Option<BTreeMap<String, String>>,
-}
-
-pub(crate) const ARTIFACT_RECEIPT: &str = "source-input-receipt.json";
-
 pub fn seal(
     directory: &Path,
     inputs: &BTreeMap<String, String>,
@@ -466,44 +454,22 @@ pub(crate) fn write_seal(
     sdk_dependencies: Option<BTreeMap<String, String>>,
 ) -> Result<(), String> {
     let _timing = rinzu_compiler::timing::span("native.artifact.seal");
-    let receipt = ArtifactReceipt {
-        schema: "rinzu.compilation-artifact-v1".into(),
-        input_fingerprint: inputs
+    let receipt = ArtifactReceipt::new(
+        inputs
             .get(rinzu_bindgen::compilation::DIGEST_KEY)
             .ok_or("missing compilation input fingerprint")?
             .clone(),
-        files: files
+        files
             .iter()
             .map(|(path, bytes)| (path.clone(), sha256(bytes)))
             .collect(),
         sdk_dependencies,
-    };
+    );
     std::fs::write(
         directory.join(ARTIFACT_RECEIPT),
         serde_json::to_vec(&receipt).map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())
-}
-
-impl ArtifactReceipt {
-    pub(crate) fn parse(bytes: &[u8], expected: &str) -> Result<Self, String> {
-        let receipt: Self = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-        if receipt.schema != "rinzu.compilation-artifact-v1"
-            || receipt.input_fingerprint != expected
-            || !receipt.files.contains_key("source-package-v2.json")
-        {
-            return Err("source artifact receipt mismatch".into());
-        }
-        for (name, digest) in &receipt.files {
-            if Path::new(name).components().count() != 1
-                || Path::new(name).file_name().and_then(|name| name.to_str()) != Some(name)
-                || !rinzu_compiler::modules_lock::valid_sha256(digest)
-            {
-                return Err("source artifact receipt path or digest is invalid".into());
-            }
-        }
-        Ok(receipt)
-    }
 }
 
 pub fn verify_seal(directory: &Path, inputs: &BTreeMap<String, String>) -> Result<(), String> {
@@ -521,7 +487,7 @@ pub fn verify_seal(directory: &Path, inputs: &BTreeMap<String, String>) -> Resul
     }
     let receipt = ArtifactReceipt::parse(
         &std::fs::read(receipt_path).map_err(|error| error.to_string())?,
-        expected,
+        Some(expected),
     )?;
     for (name, digest) in &receipt.files {
         let path = directory.join(name);

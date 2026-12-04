@@ -117,6 +117,24 @@ fn rejected(output: Output, expected: &str) {
 }
 
 #[test]
+fn selected_toolchain_is_checked_before_resolving_dependencies() {
+    let fixture = Fixture::new();
+    let manifest = fixture.path("app/rinzu.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        format!(
+            "{original}\n[toolchain]\nversion = \"99.0.0\"\n[dependencies]\nvalues = {{ path = \"../absent\" }}\n"
+        ),
+    )
+    .unwrap();
+    rejected(
+        fixture.cli(&["check", "."]),
+        "project selects Rinzu 99.0.0; running Rinzu",
+    );
+}
+
+#[test]
 fn incompatible_archive_preserves_the_manifest_and_lock() {
     let fixture = Fixture::new();
     let manifest = fixture.path("app/rinzu.toml");

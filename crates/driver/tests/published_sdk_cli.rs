@@ -35,6 +35,7 @@ fn main() {
 "#;
 
 const SDK: &str = r#"
+import rinzu.option;
 native {
     fn apply(value: CInt, callback: fn (CInt) -> CInt) -> CInt symbol "publish_apply";
 }
@@ -104,12 +105,13 @@ fn success(command: &mut Command) -> Output {
     output
 }
 
-fn failure(command: &mut Command, expected: &str) {
+fn failure(command: &mut Command, expected: &str) -> Output {
     let output = command.output().unwrap();
     assert!(
         !output.status.success() && String::from_utf8_lossy(&output.stderr).contains(expected),
         "{command:?}: {output:?}"
     );
+    output
 }
 
 fn application(path: &Path, name: &str, source: &str) {
@@ -331,6 +333,39 @@ headers = ["api.h"]
     let relative = Path::new("native-artifacts").join(Target::host().unwrap().triple());
     let descriptor_path = relative.join("source-package-v2.json");
     let receipt_path = relative.join("source-input-receipt.json");
+    let mut bad_dependency = files.clone();
+    let mut receipt: Value = serde_json::from_slice(&bad_dependency[&receipt_path]).unwrap();
+    assert!(receipt["sdk_dependencies"]["rinzu.option"].is_string());
+    receipt["sdk_dependencies"]["rinzu.option"] = "0".repeat(64).into();
+    bad_dependency.insert(receipt_path.clone(), serde_json::to_vec(&receipt).unwrap());
+    archive(&root.join("bad-dependency.tar.gz"), &bad_dependency);
+    let incompatible = root.join("incompatible-dependency");
+    application(&incompatible, "bad_dependency_app", "fn main(");
+    let bad_cli = || consumer_command(&cli, &incompatible, &cache);
+    success(bad_cli().args([
+        "modules",
+        "add",
+        "example.callback",
+        "../bad-dependency.tar.gz",
+    ]));
+    for args in [
+        &["run", "--progress=always"][..],
+        &["check"],
+        &["build", "--output", "unexpected"],
+    ] {
+        let output = failure(
+            bad_cli().args(args),
+            "published SDK dependency `rinzu.option` does not match its published identity (SDK `example.callback`)",
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("Parsing application sources"), "{stderr}");
+        assert!(
+            !stderr.contains("Preparing native dependencies"),
+            "{stderr}"
+        );
+    }
+    assert!(!incompatible.join("unexpected").exists());
+
     let mut bad_abi = files.clone();
     let mut abi: Value = serde_json::from_slice(&bad_abi[&descriptor_path]).unwrap();
     abi["minor"] = 99.into();
@@ -354,6 +389,24 @@ headers = ["api.h"]
     );
 
     let process_payload = resources.join("packages/process").join(&relative);
+    let warm_args = ["run", "--progress=always"];
+    let warm = success(process_cli().args(warm_args));
+    let stderr = String::from_utf8_lossy(&warm.stderr);
+    assert!(stderr.contains("Verifying cached IR"), "{stderr}");
+    let bundled_receipt = process_payload.join("source-input-receipt.json");
+    let original = fs::read(&bundled_receipt).unwrap();
+    let mut modified = original.clone();
+    modified.push(b'\n');
+    fs::write(&bundled_receipt, modified).unwrap();
+    let stale = failure(
+        process_cli().args(warm_args),
+        "SDK input differs from its verified inventory",
+    );
+    let stderr = String::from_utf8_lossy(&stale.stderr);
+    assert!(!stderr.contains("Verifying cached IR"), "{stderr}");
+    assert!(!stderr.contains("Checking application types"), "{stderr}");
+    fs::write(&bundled_receipt, original).unwrap();
+
     let facade = fs::read_dir(process_payload)
         .unwrap()
         .map(Result::unwrap)

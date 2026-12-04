@@ -444,8 +444,9 @@ fn check_request<'a>(
             .with_path(&manifest_path),
         ]);
     }
+    crate::compatibility::validate_selected_toolchain(&manifest)?;
     let graph = resolve_locked_graph(manifest, sources, target)?;
-    crate::compatibility::validate_graph(&graph)?;
+    crate::compatibility::validate_minimum_toolchain(&graph)?;
     let (manifest, mut artifact, cases) =
         CheckGraph::new(graph, target).check(sources, tests, for_publication, observe)?;
     artifact.checked_inputs = sources.input_bytes();
@@ -775,6 +776,12 @@ fn check_loaded(
             .sources
             .report_progress(FrontendProgress::CheckingDependency(&manifest.name));
     }
+    crate::published_sdk::check_dependencies(
+        &manifest,
+        graph.target(),
+        &sdk_packages,
+        loader.sources,
+    )?;
     let frontend_key = if cache_frontend {
         graph.sdk_frontend_key(
             owner,

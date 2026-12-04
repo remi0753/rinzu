@@ -46,6 +46,10 @@ impl<'a> CheckGraph<'a> {
         }
     }
 
+    pub(super) fn target(&self) -> Target {
+        self.target
+    }
+
     pub(super) fn manifest(&self, id: PackageId) -> &Manifest {
         &self.graph.package(id).manifest
     }
@@ -327,7 +331,7 @@ impl<'a> CheckGraph<'a> {
         sources: &mut SourceSnapshot<'_>,
     ) -> Result<(PackageLocation, Manifest), Vec<Diagnostic>> {
         let error = |message| import_error(range, message);
-        let (resources, root, files, digest) = if let Some(sdk) = extra {
+        let (resources, root, mut files, digest) = if let Some(sdk) = extra {
             if self.official_root.is_none() {
                 self.official_root = Some(official_sdk::installed_root(sources).map_err(error)?);
             }
@@ -367,6 +371,15 @@ impl<'a> CheckGraph<'a> {
         };
         let artifacts =
             official_sdk::checked_published_sdk(resources, name, sources).map_err(error)?;
+        if let Some(artifacts) = &artifacts
+            && let Some(digest) = &artifacts.receipt_sha256
+        {
+            let receipt = artifacts
+                .directory
+                .join(self.target.triple())
+                .join(crate::published_sdk::ARTIFACT_RECEIPT);
+            files.insert(receipt, digest.clone());
+        }
         sources.register_toolchain(root.clone(), files.clone());
         if artifacts.is_none() && files.keys().any(|path| path.starts_with("native")) {
             sources

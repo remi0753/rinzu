@@ -1,6 +1,6 @@
 //! Portable SDK sources with a sealed, target-specific native payload.
 use crate::source_native_package::{BuiltSourcePackage, DESCRIPTOR};
-use crate::source_receipt::{ARTIFACT_RECEIPT, ArtifactReceipt, InputSnapshot, write_seal};
+use crate::source_receipt::{InputSnapshot, write_seal};
 use crate::verify_capture::TemporaryDirectory;
 use rinzu_abi::target::Target;
 use rinzu_bindgen::native_binding::NativeBindingPlan;
@@ -9,13 +9,17 @@ use rinzu_bindgen::source_package::{
 };
 use rinzu_codegen::source_package::SourcePackageArtifact;
 use rinzu_compiler::ast::NativeBinding;
+use rinzu_compiler::published_sdk::{
+    ARTIFACT_RECEIPT, ArtifactReceipt, dependency_identities, payload_directory,
+    verify_dependency_identities,
+};
 use rinzu_compiler::{
     CompilationContext, DependencySource, NATIVE_ARTIFACT_DIRECTORY, NativeArtifacts, PackageKind,
     ResolvedSdkPackage, SourceSdkInterface,
 };
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 pub(crate) fn payload_path(target: Target) -> PathBuf {
     Path::new(NATIVE_ARTIFACT_DIRECTORY).join(target.triple())
@@ -105,20 +109,7 @@ pub(crate) fn load(
             .as_ref()
             .ok_or("checked SDK declarations are missing")?;
         let relative = artifacts.directory.join(target.triple());
-        let mut directory = manifest.root.clone();
-        for part in relative.components() {
-            let Component::Normal(part) = part else {
-                return Err("published SDK path escapes its package root".into());
-            };
-            directory.push(part);
-            if !fs::symlink_metadata(&directory).is_ok_and(|metadata| metadata.is_dir()) {
-                return Err(format!(
-                    "no published SDK payload for {} at {}",
-                    target.triple(),
-                    directory.display()
-                ));
-            }
-        }
+        let directory = payload_directory(&manifest.root, &relative, target)?;
         let mut snapshot = InputSnapshot::default();
         let archive = source
             .archive_pin
@@ -171,16 +162,16 @@ pub(crate) fn load(
         let inputs = &descriptor.interface.package.build_inputs;
         let receipt = ArtifactReceipt::parse(
             &receipt,
-            inputs
-                .get(rinzu_bindgen::compilation::DIGEST_KEY)
-                .ok_or("published SDK is missing its compilation fingerprint")?,
+            Some(
+                inputs
+                    .get(rinzu_bindgen::compilation::DIGEST_KEY)
+                    .ok_or("published SDK is missing its compilation fingerprint")?,
+            ),
         )?;
         if !files.keys().eq(receipt.files.keys()) {
             return Err("published SDK receipt disagrees with the native payload".into());
         }
-        let dependencies = receipt
-            .sdk_dependencies
-            .ok_or("published SDK is missing dependency identities")?;
+        let dependencies = receipt.dependencies()?.clone();
         for (name, expected) in files {
             let digest = &receipt.files[&name];
             if expected.is_some_and(|expected| expected != *digest)
@@ -309,34 +300,6 @@ fn verify_interface(
     Ok(())
 }
 
-fn dependency_identities(
-    packages: &[ResolvedSdkPackage],
-) -> Result<BTreeMap<String, String>, String> {
-    packages
-        .iter()
-        .map(|package| {
-            let source = package
-                .source
-                .as_ref()
-                .ok_or("checked SDK declarations are missing")?;
-            let files: BTreeMap<_, _> = source
-                .source_inputs
-                .iter()
-                .map(|(path, bytes)| (path, sha256(bytes)))
-                .collect();
-            let bytes = serde_json::to_vec(&(
-                &package.manifest.language,
-                &package.manifest.entry,
-                &package.manifest.exports.modules,
-                files,
-                source.archive_pin.as_ref().map(|pin| &pin.sha256),
-            ))
-            .map_err(|error| error.to_string())?;
-            Ok((package.manifest.name.clone(), sha256(&bytes)))
-        })
-        .collect()
-}
-
 pub(crate) fn verify_dependencies(
     built: &[BuiltSourcePackage],
     checked: &[ResolvedSdkPackage],
@@ -352,13 +315,7 @@ pub(crate) fn verify_dependencies(
         .iter()
         .filter_map(|package| package.published_dependencies.as_ref())
     {
-        for (name, digest) in published {
-            if actual.get(name) != Some(digest) {
-                return Err(format!(
-                    "published SDK dependency `{name}` does not match its published identity"
-                ));
-            }
-        }
+        verify_dependency_identities(published, &actual)?;
     }
     Ok(())
 }

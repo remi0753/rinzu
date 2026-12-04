@@ -65,6 +65,8 @@ mod package_templates;
 #[cfg(feature = "host")]
 mod package_tests;
 mod parser;
+#[cfg(feature = "host")]
+pub mod published_sdk;
 mod scalar;
 mod sema;
 mod source;
