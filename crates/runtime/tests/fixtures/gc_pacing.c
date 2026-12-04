@@ -9,7 +9,83 @@ static void publish(rinzu_managed_data_t *data, rinzu_managed_roots_t *roots, ui
   rinzu_managed_safepoint(data, roots);
 }
 
+typedef struct {
+  uint64_t future, result;
+  unsigned visits;
+} future_marks_t;
+
+static uint64_t mark_future_result(void *raw, uint64_t handle) {
+  future_marks_t *marks = raw;
+  if (handle != marks->future)
+    return 0;
+  return marks->visits++ == 0 ? marks->result : 0;
+}
+
+static void check_future_fields_and_current_roots(void) {
+  const size_t both[] = {0, 1}, scalar[] = {0};
+  const rinzu_value_type_t types[] = {
+      {.kind = RINZU_VALUE_SCALAR, .scalar_kind = RINZU_SCALAR_I64},
+      {.kind = RINZU_VALUE_OTHER, .scalar_kind = RINZU_VALUE_OTHER_FUTURE},
+      {.kind = RINZU_VALUE_RECORD, .identity = "WithFuture", .fields = both, .field_count = 2},
+      {.kind = RINZU_VALUE_RECORD, .identity = "OnlyInt", .fields = scalar, .field_count = 1},
+  };
+  rinzu_value_schema_t schema = {0};
+  rinzu_managed_data_t data = {0};
+  rinzu_managed_roots_t roots = {0};
+  rinzu_managed_root_set_t entry = {0};
+  assert(!rinzu_value_schema_init(&schema, types, sizeof(types) / sizeof(*types)));
+  assert(!rinzu_managed_configure_values(&data, &schema));
+  data.gc.stress = 0;
+  rinzu_managed_attach_roots(&data, &entry, &roots);
+  rinzu_managed_enter(&roots);
+
+  future_marks_t marks = {.future = RINZU_MANAGED_FUTURE_BASE + 1};
+  data.future_context = &marks;
+  data.future_mark = mark_future_result;
+  unsigned char *payload = calloc(RINZU_GC_MIN_BUDGET, 1);
+  assert(payload);
+  assert(!rinzu_managed_bytes(&data, RINZU_GC_MIN_BUDGET, payload, RINZU_GC_MIN_BUDGET,
+                              &marks.result));
+  free(payload);
+  const rinzu_managed_slot_t words[] = {{marks.future, 0}, {marks.future, 0}};
+  uint64_t holder;
+  assert(!rinzu_managed_composite(&data, 2, -1, words, 2, &holder));
+  rinzu_managed_publish(&roots, &holder, 1);
+  rinzu_managed_collect(&data, &roots);
+  assert(marks.visits == 1 && rinzu_managed_lookup(&data, marks.result));
+  size_t attached_budget = data.gc.budget;
+
+  /* The active chain is still strong when its Future owns the registry entry.
+     It contributes the explicit current-frame charge in either case. */
+  entry.future_owner = marks.future;
+  marks.visits = 0;
+  rinzu_managed_collect(&data, &roots);
+  assert(marks.visits == 1 && rinzu_managed_lookup(&data, marks.result));
+  assert(data.gc.budget + sizeof(holder) == attached_budget);
+
+  /* An Int with the exact same bits may not retain a Future or its result. */
+  assert(!rinzu_managed_composite(&data, 3, -1, words, 1, &holder));
+  rinzu_managed_publish(&roots, &holder, 1);
+  marks.visits = 0;
+  rinzu_managed_collect(&data, &roots);
+  assert(!marks.visits && !rinzu_managed_lookup(&data, marks.result));
+  assert(data.objects == 1 && rinzu_managed_lookup(&data, holder));
+
+  rinzu_managed_leave(&roots);
+  rinzu_managed_detach_roots(&data, &entry);
+  rinzu_managed_dispose(&roots);
+  rinzu_managed_data_dispose(&data);
+  rinzu_value_schema_dispose(&schema);
+}
+
+static void *collect_on_wrong_owner(void *raw) {
+  const rinzu_managed_roots_t empty = {0};
+  rinzu_managed_collect(raw, &empty);
+  return NULL;
+}
+
 int main(void) {
+  check_future_fields_and_current_roots();
   rinzu_managed_data_t data = {0};
   rinzu_managed_roots_t active = {0}, parked = {0};
   rinzu_managed_root_set_t parked_set = {0};
@@ -75,6 +151,18 @@ int main(void) {
     int status;
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 70);
   }
+
+  pid_t wrong_owner = fork();
+  assert(wrong_owner >= 0);
+  if (!wrong_owner) {
+    pthread_t wrong_thread;
+    assert(!pthread_create(&wrong_thread, NULL, collect_on_wrong_owner, &data));
+    assert(!pthread_join(wrong_thread, NULL));
+    _Exit(1);
+  }
+  int status;
+  assert(waitpid(wrong_owner, &status, 0) == wrong_owner && WIFEXITED(status) &&
+         WEXITSTATUS(status) == 70);
 
   data.gc.stress = 1;
   for (int i = 0; i < 4; ++i) {

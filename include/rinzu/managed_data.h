@@ -388,8 +388,10 @@ static inline void rinzu_managed_index_resize(rinzu_managed_data_t *data, size_t
   data->index_capacity = capacity;
   data->index_accounted_bytes = accounted + data->lookup_cache_accounted_bytes;
 }
-static inline void rinzu_managed_index_remove(rinzu_managed_data_t *data,
-                                              rinzu_managed_value_t *value) {
+/* The collector releases an unlinked value immediately, before lookup or
+   reentry. Other removals also invalidate its weak lookup entry below. */
+static inline void rinzu_managed_index_unlink_owned(rinzu_managed_data_t *data,
+                                                    rinzu_managed_value_t *value) {
   if (!data->index || !data->index_capacity)
     rinzu_failure_fatal();
   size_t bucket = rinzu_managed_index_bucket(value->identity, data->index_capacity);
@@ -400,6 +402,10 @@ static inline void rinzu_managed_index_remove(rinzu_managed_data_t *data,
     rinzu_failure_fatal();
   *cursor = value->index_next;
   value->index_next = NULL;
+}
+static inline void rinzu_managed_index_remove(rinzu_managed_data_t *data,
+                                              rinzu_managed_value_t *value) {
+  rinzu_managed_index_unlink_owned(data, value);
   if (data->lookup_cache) {
     size_t slot = (size_t)value->identity & (RINZU_MANAGED_LOOKUP_CACHE_CAPACITY - 1);
     if (data->lookup_cache[slot].value == value)
@@ -467,13 +473,18 @@ static inline rinzu_managed_value_t *rinzu_managed_lookup(rinzu_managed_data_t *
   rinzu_managed_owner(data);
   return rinzu_managed_lookup_owned(data, identity);
 }
-static inline rinzu_managed_value_t *rinzu_managed_find(rinzu_managed_data_t *data,
-                                                        uint64_t identity) {
-  rinzu_managed_value_t *value = rinzu_managed_lookup(data, identity);
+static inline rinzu_managed_value_t *rinzu_managed_find_owned(rinzu_managed_data_t *data,
+                                                              uint64_t identity) {
+  rinzu_managed_value_t *value = rinzu_managed_lookup_owned(data, identity);
   if (value)
     return value;
   rinzu_failure_fatal();
   return NULL;
+}
+static inline rinzu_managed_value_t *rinzu_managed_find(rinzu_managed_data_t *data,
+                                                        uint64_t identity) {
+  rinzu_managed_owner(data);
+  return rinzu_managed_find_owned(data, identity);
 }
 /* Internal operations have checked the Owner and cannot yield, reenter native
    code, or collect until their result is published. */
@@ -850,27 +861,47 @@ static inline uint64_t rinzu_managed_message(rinzu_managed_data_t *data, uint64_
     rinzu_failure_fatal();
   return value->message;
 }
-static inline void rinzu_managed_mark(rinzu_managed_data_t *data, uint64_t identity) {
-  if (identity > RINZU_MANAGED_FUTURE_BASE && identity < RINZU_MANAGED_HANDLE_BASE &&
-      data->future_mark)
+static inline int rinzu_managed_future_word(uint64_t bits) {
+  return bits > RINZU_MANAGED_FUTURE_BASE && bits < RINZU_MANAGED_HANDLE_BASE;
+}
+
+static inline rinzu_managed_value_t *rinzu_managed_mark_edge_owned(rinzu_managed_data_t *data,
+                                                                   rinzu_managed_value_t *pending,
+                                                                   uint64_t identity) {
+  rinzu_managed_value_t *value = rinzu_managed_find_owned(data, identity);
+  if (value->marked)
+    return pending;
+  value->marked = 1;
+  value->mark_next = pending;
+  return value;
+}
+
+/* The collector has already checked the Owner. Future marking callbacks run
+   on that Owner and cannot yield or reenter a managed mutator. */
+static inline void rinzu_managed_mark_owned(rinzu_managed_data_t *data, uint64_t identity) {
+  if (rinzu_managed_future_word(identity) && data->future_mark)
     identity = data->future_mark(data->future_context, identity);
   if (identity <= RINZU_MANAGED_HANDLE_BASE || identity > INT64_MAX)
     return;
-  rinzu_managed_value_t *pending = rinzu_managed_find(data, identity);
-  if (pending->marked)
-    return;
-  pending->marked = 1;
-  pending->mark_next = NULL;
+  rinzu_managed_value_t *pending = rinzu_managed_mark_edge_owned(data, NULL, identity);
   while (pending) {
     rinzu_managed_value_t *value = pending;
     pending = value->mark_next;
     value->mark_next = NULL;
-    size_t count = value->kind == RINZU_MANAGED_ERROR
-                       ? 1
-                       : (value->kind == RINZU_MANAGED_COMPOSITE ? value->count : 0);
+    if (value->kind == RINZU_MANAGED_ERROR) {
+      pending = rinzu_managed_mark_edge_owned(data, pending, value->message);
+      continue;
+    }
+    if (value->kind != RINZU_MANAGED_COMPOSITE)
+      continue;
+    const rinzu_managed_slot_t *slots = value->slots;
+    size_t count = value->count;
     for (size_t index = 0; index < count; ++index) {
-      if (value->kind == RINZU_MANAGED_COMPOSITE && !value->slots[index].reference) {
-        if (!data->future_mark)
+      uint64_t child = slots[index].bits;
+      if (!slots[index].reference) {
+        /* Impossible handle bits exclude a Future. Matching bits still need
+           the nominal slot type, since an integer can equal a live handle. */
+        if (!rinzu_managed_future_word(child) || !data->future_mark)
           continue;
         const rinzu_value_type_t *type = &data->schema->types[value->type];
         size_t child_type = type->kind == RINZU_VALUE_LIST  ? type->element
@@ -878,30 +909,21 @@ static inline void rinzu_managed_mark(rinzu_managed_data_t *data, uint64_t ident
                             : type->kind == RINZU_VALUE_ENUM
                                 ? type->variants[value->variant].types[index]
                                 : type->fields[index];
-        const rinzu_value_type_t *child = &data->schema->types[child_type];
-        if (child->kind != RINZU_VALUE_OTHER || child->scalar_kind != RINZU_VALUE_OTHER_FUTURE)
+        const rinzu_value_type_t *expected = &data->schema->types[child_type];
+        if (expected->kind != RINZU_VALUE_OTHER ||
+            expected->scalar_kind != RINZU_VALUE_OTHER_FUTURE)
           continue;
-        uint64_t result = data->future_mark(data->future_context, value->slots[index].bits);
-        if (!result)
+        child = data->future_mark(data->future_context, child);
+        if (!child)
           continue;
-        rinzu_managed_value_t *next = rinzu_managed_find(data, result);
-        if (!next->marked) {
-          next->marked = 1;
-          next->mark_next = pending;
-          pending = next;
-        }
-        continue;
       }
-      uint64_t child =
-          value->kind == RINZU_MANAGED_ERROR ? value->message : value->slots[index].bits;
-      rinzu_managed_value_t *next = rinzu_managed_find(data, child);
-      if (!next->marked) {
-        next->marked = 1;
-        next->mark_next = pending;
-        pending = next;
-      }
+      pending = rinzu_managed_mark_edge_owned(data, pending, child);
     }
   }
+}
+static inline void rinzu_managed_mark(rinzu_managed_data_t *data, uint64_t identity) {
+  rinzu_managed_owner(data);
+  rinzu_managed_mark_owned(data, identity);
 }
 static inline void rinzu_managed_value_release(rinzu_managed_data_t *data,
                                                rinzu_managed_value_t *value) {
@@ -979,6 +1001,19 @@ static inline __attribute__((always_inline)) void *rinzu_managed_relocate_copy(c
   memcpy(destination, source, size);
   return destination;
 }
+static inline size_t rinzu_managed_mark_frames_owned(rinzu_managed_data_t *data,
+                                                     const rinzu_managed_roots_t *roots) {
+  size_t bytes = 0;
+  for (const rinzu_managed_frame_t *frame = roots->current; frame; frame = frame->previous) {
+    if (frame->writing)
+      rinzu_failure_fatal();
+    bytes = rinzu_gc_add(bytes, frame->count * sizeof(*frame->roots));
+    for (size_t index = 0; index < frame->count; ++index)
+      rinzu_managed_mark_owned(data, frame->roots[index]);
+  }
+  return bytes;
+}
+
 /* Normal collection retains survivor payload storage; movement stress still
    relocates it. Both modes validate borrowing and trace only published typed
    roots/transitive fields. Native stacks are never scanned. */
@@ -991,7 +1026,7 @@ static inline void rinzu_managed_collect(rinzu_managed_data_t *data,
   size_t root_bytes = 0;
   size_t moved_bytes = 0;
   if (data->program_arguments) {
-    rinzu_managed_mark(data, data->program_arguments);
+    rinzu_managed_mark_owned(data, data->program_arguments);
     root_bytes = sizeof(data->program_arguments);
   }
   if (data->future_begin)
@@ -1005,31 +1040,30 @@ static inline void rinzu_managed_collect(rinzu_managed_data_t *data,
     } else {
       if (error->owner != data)
         rinzu_failure_fatal();
-      rinzu_managed_mark(data, error->handle);
+      rinzu_managed_mark_owned(data, error->handle);
       root_bytes = rinzu_gc_add(root_bytes, sizeof(error->handle));
       errors = &error->next;
     }
   }
+  size_t current_root_bytes = 0;
+  int current_traced = 0;
   for (rinzu_managed_root_set_t *entry = data->root_sets; entry; entry = entry->next) {
     if (entry->data != data || !entry->roots)
       rinzu_failure_fatal();
     if (entry->future_owner && data->future_mark)
       continue;
-    for (rinzu_managed_frame_t *frame = entry->roots->current; frame; frame = frame->previous) {
-      if (frame->writing)
-        rinzu_failure_fatal();
-      root_bytes = rinzu_gc_add(root_bytes, frame->count * sizeof(*frame->roots));
-      for (size_t index = 0; index < frame->count; ++index)
-        rinzu_managed_mark(data, frame->roots[index]);
+    size_t bytes = rinzu_managed_mark_frames_owned(data, entry->roots);
+    root_bytes = rinzu_gc_add(root_bytes, bytes);
+    if (entry->roots == roots) {
+      current_root_bytes = bytes;
+      current_traced = 1;
     }
   }
-  for (rinzu_managed_frame_t *frame = roots->current; frame; frame = frame->previous) {
-    if (frame->writing)
-      rinzu_failure_fatal();
-    root_bytes = rinzu_gc_add(root_bytes, frame->count * sizeof(*frame->roots));
-    for (size_t index = 0; index < frame->count; ++index)
-      rinzu_managed_mark(data, frame->roots[index]);
-  }
+  /* The current frame chain is always strong, even if a Future owns its
+     registry entry. Preserve its pacing charge when the registry traced it. */
+  if (!current_traced)
+    current_root_bytes = rinzu_managed_mark_frames_owned(data, roots);
+  root_bytes = rinzu_gc_add(root_bytes, current_root_bytes);
   if (data->future_sweep)
     data->future_sweep(data->future_context);
   rinzu_managed_value_t **cursor = &data->values;
@@ -1037,7 +1071,7 @@ static inline void rinzu_managed_collect(rinzu_managed_data_t *data,
     rinzu_managed_value_t *value = *cursor;
     if (!value->marked) {
       *cursor = value->next;
-      rinzu_managed_index_remove(data, value);
+      rinzu_managed_index_unlink_owned(data, value);
       rinzu_managed_value_release(data, value);
       data->objects -= 1;
       continue;
