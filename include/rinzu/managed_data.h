@@ -935,7 +935,7 @@ static inline void rinzu_managed_value_release(rinzu_managed_data_t *data,
     if (data->lookup_cache[slot].value == value)
       data->lookup_cache[slot] = (rinzu_managed_lookup_entry_t){0};
   }
-  if (value->kind == RINZU_MANAGED_BYTES && value->sequence_slice_slot) {
+  if (data->byte_slices && value->kind == RINZU_MANAGED_BYTES && value->sequence_slice_slot) {
     rinzu_managed_slice_entry_t *entry = &data->byte_slices[value->sequence_slice_slot - 1];
     /* A collision may have replaced this entry while the old slice was live. */
     if (entry->value == value)
