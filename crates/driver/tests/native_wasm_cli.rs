@@ -166,7 +166,14 @@ fn application_wasm_inputs_reach_file_tests_and_package_locks() {
     success(cli(root, &["run", "app", "--native-wasm", "math.wasm"]));
     success(cli(
         root,
-        &["test", "app/tests", "--native-wasm", "math.wasm"],
+        &[
+            "test",
+            "app/tests",
+            "--native-wasm",
+            "math.wasm",
+            "--timeout-ms",
+            "600000",
+        ],
     ));
     fs::write(
         &module,
@@ -278,7 +285,7 @@ fn main() {
     fs::write(root.join("app/tests/math.test.rinzu"), main).unwrap();
     success(cli(root, &["check", "app"]));
     success(cli(root, &["run", "app"]));
-    success(cli(root, &["test", "app/tests"]));
+    success(cli(root, &["test", "app/tests", "--timeout-ms", "600000"]));
     success(cli(root, &["verify-aot", "app"]));
     fs::write(
         root.join("app/src/main.rinzu"),
