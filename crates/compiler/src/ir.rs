@@ -133,6 +133,61 @@ pub struct IrFunction {
     pub range: SourceRange,
 }
 
+impl IrFunction {
+    /// Successful execution stays in the explicit CFG. Failed operations
+    /// leave the function without resuming a normal block.
+    #[must_use]
+    pub fn has_closed_synchronous_flow(&self) -> bool {
+        use OperationKind as O;
+        if self.is_async
+            || self
+                .scopes
+                .iter()
+                .any(|scope| !scope.deferred_finally.is_empty())
+        {
+            return false;
+        }
+        self.blocks.iter().all(|block| {
+            if matches!(
+                &block.terminator,
+                Terminator::Goto { cleanup_chain, .. } | Terminator::Return { cleanup_chain, .. }
+                    if !cleanup_chain.is_empty()
+            ) {
+                return false;
+            }
+            block.operations.iter().all(|op| {
+                op.unwind
+                    .as_ref()
+                    .is_none_or(|plan| plan.finally.is_empty())
+                    && op
+                        .error_edge()
+                        .is_none_or(|edge| edge.target == self.failure)
+                    && operation_failure_target(&op.kind)
+                        .is_none_or(|target| target == self.failure)
+                    && !matches!(
+                        op.kind,
+                        O::EnterTry { .. }
+                            | O::LeaveTry { .. }
+                            | O::CatchError { .. }
+                            | O::CatchErrors { .. }
+                            | O::ReserveSupplant { .. }
+                            | O::StartSupplant { .. }
+                            | O::SettleSupplant { .. }
+                            | O::IndirectCall { .. }
+                            | O::AsyncStart
+                            | O::Await { .. }
+                            | O::Spawn { .. }
+                            | O::EnterErrorGroup { .. }
+                            | O::FinishErrorGroup { .. }
+                            | O::ErrorGroupOutcome { .. }
+                            | O::RecordTaskError { .. }
+                            | O::TaskControl { .. }
+                    )
+            })
+        })
+    }
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct BasicBlock {
     pub id: BlockId,

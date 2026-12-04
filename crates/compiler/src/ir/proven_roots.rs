@@ -1,8 +1,7 @@
 //! C-runtime membership facts; actual publication, marking and polls are unchanged.
 use super::{
     BlockId, ConstantValue, IrFunction, IrModule, Operation, OperationKind as O, StackRoot,
-    Terminator, ValueId, dead_local_roots, dead_temporary_roots, operation_error_edge,
-    operation_failure_target,
+    Terminator, ValueId, dead_local_roots, dead_temporary_roots,
 };
 use crate::Type;
 use std::collections::{HashMap, HashSet};
@@ -33,45 +32,8 @@ struct Function<'a> {
 
 impl<'a> Function<'a> {
     fn new(ir: &'a IrFunction) -> Option<Self> {
-        if ir.is_async || ir.scopes.iter().any(|s| !s.deferred_finally.is_empty()) {
+        if !ir.has_closed_synchronous_flow() {
             return None;
-        }
-        for block in &ir.blocks {
-            if matches!(&block.terminator,
-                Terminator::Goto { cleanup_chain, .. } | Terminator::Return { cleanup_chain, .. }
-                if !cleanup_chain.is_empty())
-            {
-                return None;
-            }
-            for op in &block.operations {
-                // Non-normal edges terminate this activation. No handler or
-                // finally may rejoin without participating in the CFG meet.
-                if op.unwind.as_ref().is_some_and(|u| !u.finally.is_empty())
-                    || operation_error_edge(&op.kind).is_some_and(|e| e.target != ir.failure)
-                    || operation_failure_target(&op.kind).is_some_and(|b| b != ir.failure)
-                    || matches!(
-                        op.kind,
-                        O::EnterTry { .. }
-                            | O::LeaveTry { .. }
-                            | O::CatchError { .. }
-                            | O::CatchErrors { .. }
-                            | O::ReserveSupplant { .. }
-                            | O::StartSupplant { .. }
-                            | O::SettleSupplant { .. }
-                            | O::IndirectCall { .. }
-                            | O::AsyncStart
-                            | O::Await { .. }
-                            | O::Spawn { .. }
-                            | O::EnterErrorGroup { .. }
-                            | O::FinishErrorGroup { .. }
-                            | O::ErrorGroupOutcome { .. }
-                            | O::RecordTaskError { .. }
-                            | O::TaskControl { .. }
-                    )
-                {
-                    return None;
-                }
-            }
         }
         Self::build(ir, HashSet::from([ir.entry]), false, true)
     }

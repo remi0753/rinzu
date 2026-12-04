@@ -373,6 +373,35 @@ fn signedHighDigit(word: Int) -> Int {
     return word / 0x0100000000000000 % 256;
 }
 
+fn digitAfterGuard(input: Int, replacement: Int, replace: Bool) -> Int {
+    var word = input;
+    let prefix = word / 256 % 256;
+    if prefix != 46 {
+        return -257;
+    }
+    if replace {
+        word = replacement;
+    }
+    return word % 256;
+}
+
+fn digitAfterOverwrite(input: Int, replacement: Int) -> Int {
+    var word = input;
+    let prefix = word / 256 % 256;
+    word = replacement;
+    if prefix != 46 {
+        return -257;
+    }
+    return word % 256;
+}
+
+fn digitAfterZeroGuard(word: Int) -> Int {
+    if word / 256 % 256 == 0 {
+        return word % 256;
+    }
+    return -257;
+}
+
 fn updateFields(left: Garbage, right: Garbage) -> Int {
     left.value = left.value + 2;
     right.value = right.value + 1;
@@ -439,6 +468,11 @@ async fn main() {
         let largest = 9223372036854775807;
         check(signedDigit(-65535) == -255 && signedDigit(65535) == 255);
         check(signedDigit(-65537) == 0 && signedDigit(smallest) == 0);
+        check(digitAfterGuard(0x2e39, -1, false) == 57);
+        check(digitAfterGuard(0x2e39, -17, true) == -17);
+        check(digitAfterGuard(-0x2e39, 9, false) == -257);
+        check(digitAfterOverwrite(0x2e39, -17) == -17);
+        check(digitAfterZeroGuard(-17) == -17 && digitAfterZeroGuard(smallest) == 0);
         check(signedHighDigit(smallest) == -128 && signedHighDigit(largest) == 127);
         let words = [0, smallest, largest];
         let emptyWords: List<Int> = [];
