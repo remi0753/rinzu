@@ -360,6 +360,17 @@ fn updateFields(left: Garbage, right: Garbage) -> Int {
     return left.value;
 }
 
+fn updateAfterBranch(left: Garbage, right: Garbage, chooseRight: Bool) -> Int {
+    let before = left.value;
+    var target = left;
+    if chooseRight {
+        target = right;
+    }
+    target.value = target.value + 1;
+    pressure();
+    return before + target.value;
+}
+
 fn worker() -> ByteArray {
     return leaf(bytesApi.from(b"\x00\x80\xffabc"), 1, 3);
 }
@@ -465,6 +476,8 @@ async fn main() {
         let other = Garbage(value: 10, label: "field");
         check(updateFields(state, state) == 3);
         check(updateFields(state, other) == 5 && other.value == 11);
+        check(updateAfterBranch(state, other, false) == 11 && state.value == 6);
+        check(updateAfterBranch(state, other, true) == 18 && state.value == 6 && other.value == 12);
         let cleaned = withCleanup(state, largest);
         pressure();
         check(heldWord(saved) == 0);

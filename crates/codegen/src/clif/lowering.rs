@@ -525,13 +525,40 @@ fn owner_helper(
     }
 }
 
-struct PendingFlow {
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FieldSlots<'a> {
+    state_type: &'a str,
+    handle: Value,
+    slots: Value,
+}
+
+impl FieldSlots<'_> {
+    fn for_access(
+        self,
+        builder: &mut FunctionBuilder<'_>,
+        state_type: &str,
+        handle: Value,
+    ) -> Option<Value> {
+        if self.state_type != state_type {
+            return None;
+        }
+        if self.handle == handle {
+            return Some(self.slots);
+        }
+        let same = builder.ins().icmp(IntCC::Equal, self.handle, handle);
+        let zero = builder.ins().iconst(types::I64, 0);
+        Some(builder.ins().select(same, self.slots, zero))
+    }
+}
+
+struct NativeFlow<'a> {
     predecessors: HashMap<BlockId, Vec<BlockId>>,
     exceptional: HashSet<BlockId>,
     clear_exits: HashSet<BlockId>,
+    field_exits: HashMap<BlockId, FieldSlots<'a>>,
 }
 
-impl PendingFlow {
+impl<'a> NativeFlow<'a> {
     fn new(function: &IrFunction) -> Self {
         let mut predecessors = HashMap::<_, Vec<_>>::new();
         let mut exceptional = HashSet::from([function.entry, function.failure]);
@@ -576,6 +603,7 @@ impl PendingFlow {
             predecessors,
             exceptional,
             clear_exits: HashSet::new(),
+            field_exits: HashMap::new(),
         }
     }
 
@@ -587,6 +615,20 @@ impl PendingFlow {
                     .iter()
                     .all(|source| self.clear_exits.contains(source))
             })
+    }
+
+    fn field_entry(&self, block: BlockId) -> Option<FieldSlots<'a>> {
+        if self.exceptional.contains(&block) {
+            return None;
+        }
+        let (first, others) = self.predecessors.get(&block)?.split_first()?;
+        let cached = self.field_exits.get(first)?;
+        // A single dominating access must certify the same storage on
+        // every normal edge. A call, poll or unvisited edge ends the proof.
+        others
+            .iter()
+            .all(|source| self.field_exits.get(source) == Some(cached))
+            .then_some(*cached)
     }
 }
 
@@ -805,7 +847,7 @@ fn lower_function(
     let inline_poll = field_data
         .filter(|_| root_frame.is_some() && !root_publications.is_empty())
         .map(|data| native_poll::Poll::new(builder, context_value, data));
-    let mut pending_flow = runtime.direct_source.then(|| PendingFlow::new(function));
+    let mut native_flow = runtime.direct_source.then(|| NativeFlow::new(function));
     for block in &function.blocks {
         let cl_block = blocks[&block.id];
         if block.id != function.entry {
@@ -862,10 +904,14 @@ fn lower_function(
                 .call(runtime.begin_cleanup, &[context_value, region]);
         }
         let clear_entry = !begins_cleanup
-            && pending_flow
+            && native_flow
                 .as_ref()
                 .is_some_and(|flow| flow.clear_entry(block.id));
-        let (indexed_tag, clear_exit) = lower_block_operations(
+        let field_entry = native_flow
+            .as_ref()
+            .filter(|_| !is_cleanup)
+            .and_then(|flow| flow.field_entry(block.id));
+        let (indexed_tag, clear_exit, field_exit) = lower_block_operations(
             builder,
             block,
             function,
@@ -888,12 +934,17 @@ fn lower_function(
             is_cleanup,
             next_source,
             clear_entry,
+            field_entry,
         )?;
-        if let Some(flow) = &mut pending_flow
-            && clear_exit
+        if let Some(flow) = &mut native_flow
             && plain_successors.is_some()
         {
-            flow.clear_exits.insert(block.id);
+            if clear_exit {
+                flow.clear_exits.insert(block.id);
+            }
+            if !is_cleanup && let Some(slots) = field_exit {
+                flow.field_exits.insert(block.id, slots);
+            }
         }
         lower_terminator(
             builder,
@@ -990,9 +1041,9 @@ fn records_source(operation: &rinzu_compiler::Operation) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn lower_block_operations(
+fn lower_block_operations<'a>(
     builder: &mut FunctionBuilder<'_>,
-    block: &BasicBlock,
+    block: &'a BasicBlock,
     function: &IrFunction,
     functions: &HashMap<String, FunctionInfo>,
     managed_signatures: &HashMap<usize, cranelift_codegen::ir::SigRef>,
@@ -1013,7 +1064,8 @@ fn lower_block_operations(
     is_cleanup: bool,
     next_source: bool,
     mut pending_clear: bool,
-) -> Result<(Option<Value>, bool)> {
+    mut field_slots: Option<FieldSlots<'a>>,
+) -> Result<(Option<Value>, bool, Option<FieldSlots<'a>>)> {
     let unwind = runtime.unwind.as_ref().unwrap();
     *unwind.active_cleanup.borrow_mut() = block
         .entry_scopes
@@ -1024,7 +1076,6 @@ fn lower_block_operations(
     let mut cleanup_chain = Vec::new();
     let mut indexed_tag = None;
     let mut option_roots = None;
-    let mut field_slots: Option<(&str, Value, Value)> = None;
     let last_source = block.operations.iter().rposition(records_source);
     for (operation_index, operation) in block.operations.iter().enumerate() {
         let owner_proven = runtime
@@ -1122,17 +1173,17 @@ fn lower_block_operations(
                     ..
                 }
         );
-        // A raw slots pointer is local to this basic block. Only arithmetic,
-        // source bookkeeping and frame-local operations can separate two
-        // accesses using it. Any poll, call into user code, or other runtime
-        // operation ends that proof.
-        if !native_scalar
-            && !local_operation
-            && records_source(operation)
-            && !matches!(
-                operation.kind,
-                OperationKind::Field { .. } | OperationKind::StoreField { .. }
-            )
+        // Only scalar operations, source bookkeeping, frame-local operations
+        // and the checked field entries preserve the slots pointer. End the
+        // proof before any operation that can enter cleanup or collect.
+        if operation.unwind.is_some()
+            || (!native_scalar
+                && !local_operation
+                && records_source(operation)
+                && !matches!(
+                    operation.kind,
+                    OperationKind::Field { .. } | OperationKind::StoreField { .. }
+                ))
         {
             field_slots = None;
         }
@@ -1300,14 +1351,19 @@ fn lower_block_operations(
                 let entry = owner_helper(runtime, "store_field", runtime.store_field, owner_proven);
                 let args = [context_value, operand, ty, field, value];
                 if let Some((data, word)) = inline_field {
-                    let reused = field_slots
-                        .filter(|(owner, handle, _)| *owner == identity && *handle == operand)
-                        .map(|(_, _, slots)| slots);
+                    let reused =
+                        field_slots.and_then(|slots| slots.for_access(builder, identity, operand));
                     let (_, slots) =
                         word.lower(builder, data, operand, ty, Some(value), reused, |builder| {
                             emit_field_slow(builder, entry, &args)
                         });
-                    field_slots = Some((identity, operand, slots));
+                    if reused.is_none() {
+                        field_slots = Some(FieldSlots {
+                            state_type: identity,
+                            handle: operand,
+                            slots,
+                        });
+                    }
                 } else {
                     field_slots = None;
                     builder.ins().call(entry, &args);
@@ -1401,13 +1457,20 @@ fn lower_block_operations(
                     let args = [context_value, operand, ty, field];
                     if let Some((data, word)) = inline_field {
                         let reused = field_slots
-                            .filter(|(owner, handle, _)| *owner == identity && *handle == operand)
-                            .map(|(_, _, slots)| slots);
+                            .and_then(|slots| slots.for_access(builder, identity, operand));
                         let (result, slots) =
                             word.lower(builder, data, operand, ty, None, reused, |builder| {
                                 emit_field_slow(builder, entry, &args)
                             });
-                        field_slots = Some((identity, operand, slots));
+                        // The checked field fallback cannot move slots. Keep
+                        // a dominating validation available at branch joins.
+                        if reused.is_none() {
+                            field_slots = Some(FieldSlots {
+                                state_type: identity,
+                                handle: operand,
+                                slots,
+                            });
+                        }
                         result
                     } else {
                         field_slots = None;
@@ -2967,7 +3030,7 @@ fn lower_block_operations(
                         || !records_source(operation)
                         || matches!(operation.kind, OperationKind::CancellationPoll { .. })));
     }
-    Ok((indexed_tag, pending_clear))
+    Ok((indexed_tag, pending_clear, field_slots))
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -80,8 +80,8 @@ impl WordField {
         builder.append_block_param(done, types::I64);
         builder.append_block_param(done, types::I64);
 
-        // The previous access may have used its slow entry. Only its fast
-        // edge supplies slots and only within the same uninterrupted block.
+        // The caller carries slots from a validated access along edges
+        // without collection or reentry, and checks the handle still matches.
         if let Some(reused) = reused_slots {
             let check = builder.create_block();
             builder
