@@ -283,9 +283,18 @@ impl ManagedData {
             Ok((reference, list_slot_count(heap, reference, result)?))
         };
         let mut length = 0;
+        let mut sole_nonempty = None;
         for index in 0..parts {
-            let (_, count) = part(heap, index)?;
+            let (reference, count) = part(heap, index)?;
+            if count != 0 {
+                sole_nonempty = (length == 0).then_some(reference);
+            }
             length = added_length(DataOperation::ListConcatAll, length, count)?;
+        }
+        if let Some(reference) = sole_nonempty {
+            return self
+                .root(heap, reference, DataKind::Composite(result))
+                .map(ManagedSlot::Reference);
         }
         let output = allocate_collection(heap, result, length)?;
         let mut offset = HEADER;

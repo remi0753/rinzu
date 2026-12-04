@@ -599,9 +599,9 @@ static inline int rinzu_managed_value_hash(rinzu_managed_data_t *data, size_t ty
   rinzu_managed_value_t *sequence;
   return rinzu_managed_hash_key_owned(data, type, slot, output, &sequence);
 }
-static inline rinzu_managed_map_index_t *rinzu_managed_map_index_new(size_t pairs) {
+static inline size_t rinzu_managed_map_index_capacity(size_t pairs) {
   if (!pairs)
-    return NULL;
+    return 0;
   size_t capacity = 4;
   while (pairs > capacity / 2) {
     if (capacity > SIZE_MAX / 2)
@@ -611,10 +611,18 @@ static inline rinzu_managed_map_index_t *rinzu_managed_map_index_new(size_t pair
   if (capacity >
       (SIZE_MAX - sizeof(rinzu_managed_map_index_t)) / sizeof(rinzu_managed_map_bucket_t))
     rinzu_failure_fatal();
+  return capacity;
+}
+static inline rinzu_managed_map_index_t *rinzu_managed_map_index_allocate(size_t capacity) {
+  if (!capacity)
+    return NULL;
   rinzu_managed_map_index_t *index =
       rinzu_failure_allocate(sizeof(*index) + capacity * sizeof(*index->buckets));
   index->capacity = capacity;
   return index;
+}
+static inline rinzu_managed_map_index_t *rinzu_managed_map_index_new(size_t pairs) {
+  return rinzu_managed_map_index_allocate(rinzu_managed_map_index_capacity(pairs));
 }
 /* The caller has checked Owner and the complete operation cannot collect. */
 static inline int rinzu_managed_map_probe_owned(rinzu_managed_data_t *data, size_t key_type,
@@ -673,10 +681,10 @@ static inline int rinzu_managed_map_find_owned(rinzu_managed_data_t *data, size_
 /* The caller has resolved a completed Map on its Owner. Published Maps and
    sequence keys are immutable. A full, never-reused Map identity certifies a
    prior probe, even if GC has moved its slots. A miss is cacheable as well. */
-static inline int rinzu_managed_map_lookup_owned(rinzu_managed_data_t *data,
-                                                 const rinzu_managed_value_t *map,
-                                                 rinzu_managed_slot_t key, size_t *selected) {
-  size_t type = data->schema->types[map->type].key;
+static inline int rinzu_managed_map_lookup_typed_owned(rinzu_managed_data_t *data,
+                                                       const rinzu_managed_value_t *map,
+                                                       size_t type, rinzu_managed_slot_t key,
+                                                       size_t *selected) {
   unsigned kind = data->schema->types[type].kind;
   size_t bucket;
   if (kind != RINZU_VALUE_STRING && kind != RINZU_VALUE_BYTES &&
@@ -701,6 +709,12 @@ static inline int rinzu_managed_map_lookup_owned(rinzu_managed_data_t *data,
     sequence->sequence_map_slot = *selected;
   }
   return status;
+}
+static inline int rinzu_managed_map_lookup_owned(rinzu_managed_data_t *data,
+                                                 const rinzu_managed_value_t *map,
+                                                 rinzu_managed_slot_t key, size_t *selected) {
+  return rinzu_managed_map_lookup_typed_owned(data, map, data->schema->types[map->type].key, key,
+                                              selected);
 }
 static inline void rinzu_managed_map_index_add(rinzu_managed_map_index_t *index, uint64_t hash,
                                                size_t slot) {
@@ -985,8 +999,7 @@ rinzu_managed_list_update_owned(rinzu_managed_data_t *data, const rinzu_managed_
 }
 /* Only the validated immutable Map operation uses this path. Existing slots and
    hashes are already canonical; the caller validates the new typed arguments.
-   Copy once, preserve insertion order, and rebuild offsets without rehashing or
-   renormalizing the old keys. No yield/GC occurs before publishing the result. */
+   Offsets stay valid until a removal or a change in bucket capacity. */
 static inline uint64_t rinzu_managed_map_update_owned(rinzu_managed_data_t *data,
                                                       const rinzu_managed_value_t *source,
                                                       size_t selected, rinzu_managed_slot_t key,
@@ -1002,7 +1015,9 @@ static inline uint64_t rinzu_managed_map_update_owned(rinzu_managed_data_t *data
   }
   rinzu_managed_slot_t *slots = NULL;
   if (count) {
-    slots = rinzu_failure_allocate(count * sizeof(*slots));
+    slots = malloc(count * sizeof(*slots));
+    if (!slots)
+      rinzu_resource_fatal();
     if (remove && selected != SIZE_MAX) {
       if (selected)
         memcpy(slots, source->slots, selected * sizeof(*slots));
@@ -1019,19 +1034,30 @@ static inline uint64_t rinzu_managed_map_update_owned(rinzu_managed_data_t *data
       }
     }
   }
-  rinzu_managed_map_index_t *index = rinzu_managed_map_index_new(count / 2);
-  if (source->map_index)
-    for (size_t i = 0; i < source->map_index->capacity; ++i) {
-      rinzu_managed_map_bucket_t old = source->map_index->buckets[i];
-      if (!old.slot_plus_one)
-        continue;
-      size_t slot = old.slot_plus_one - 1;
-      if (remove && slot == selected)
-        continue;
-      if (remove && selected != SIZE_MAX && slot > selected)
-        slot -= 2;
-      rinzu_managed_map_index_add(index, old.hash, slot);
-    }
+  const rinzu_managed_map_index_t *previous = source->map_index;
+  size_t capacity = rinzu_managed_map_index_capacity(count / 2);
+  rinzu_managed_map_index_t *index;
+  if (previous && previous->capacity == capacity && (!remove || selected == SIZE_MAX)) {
+    size_t bytes = rinzu_managed_map_index_bytes(previous);
+    index = malloc(bytes);
+    if (!index)
+      rinzu_resource_fatal();
+    memcpy(index, previous, bytes);
+  } else {
+    index = rinzu_managed_map_index_allocate(capacity);
+    if (previous)
+      for (size_t i = 0; i < previous->capacity; ++i) {
+        rinzu_managed_map_bucket_t old = previous->buckets[i];
+        if (!old.slot_plus_one)
+          continue;
+        size_t slot = old.slot_plus_one - 1;
+        if (remove && slot == selected)
+          continue;
+        if (remove && selected != SIZE_MAX && slot > selected)
+          slot -= 2;
+        rinzu_managed_map_index_add(index, old.hash, slot);
+      }
+  }
   if (!remove && selected == SIZE_MAX)
     rinzu_managed_map_index_add(index, hash, count - 2);
   rinzu_managed_value_t *value = rinzu_managed_new_owned(data, RINZU_MANAGED_COMPOSITE);

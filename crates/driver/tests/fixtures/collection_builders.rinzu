@@ -115,6 +115,13 @@ fn main() {
             }
         );
         require(growList(20) == rinzu.list.concatAll([growList(20), empty]));
+        let expected = growList(20);
+        var parts: List<List<Int>> = [];
+        for value in expected {
+            parts = rinzu.list.append(parts, empty);
+            parts = rinzu.list.append(parts, [value]);
+        }
+        require(rinzu.list.concatAll(parts) == expected);
         let duplicate: List<{ key: String, value: Int }> = [
             { key = "日本", value = 1 },
             { key = "x", value = 2 },

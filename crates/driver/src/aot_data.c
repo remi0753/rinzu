@@ -739,10 +739,10 @@ static inline size_t rinzu_aot_map_probe_owned(rinzu_managed_data_t *data,
 }
 
 static inline size_t rinzu_aot_map_lookup_owned(rinzu_managed_data_t *data,
-                                                const rinzu_managed_value_t *map,
+                                                const rinzu_managed_value_t *map, size_t key_type,
                                                 rinzu_managed_slot_t key) {
   size_t selected;
-  if (rinzu_managed_map_lookup_owned(data, map, key, &selected))
+  if (rinzu_managed_map_lookup_typed_owned(data, map, key_type, key, &selected))
     rinzu_failure_fatal();
   return selected;
 }
@@ -863,7 +863,7 @@ static inline __attribute__((always_inline)) int64_t rinzu_aot_data_operation_ow
     rinzu_managed_slot_t wanted = {bits[1], rinzu_program_slot_references[types[1]]};
     uint64_t hash = 0, output = 0;
     if (operation == RINZU_DATA_MAP_GET) {
-      size_t selected = rinzu_aot_map_lookup_owned(data, value, wanted);
+      size_t selected = rinzu_aot_map_lookup_owned(data, value, layout->key, wanted);
       rinzu_managed_slot_t child =
           selected == SIZE_MAX ? (rinzu_managed_slot_t){0} : value->slots[selected + 1];
       if (rinzu_managed_composite_owned(data, result, selected != SIZE_MAX, &child,
@@ -921,39 +921,26 @@ static inline __attribute__((always_inline)) int64_t rinzu_aot_data_operation_ow
     }
     return (int64_t)output;
   }
-  if (value->count > SIZE_MAX / sizeof(rinzu_managed_slot_t) - 2)
-    rinzu_failure_fatal();
-  int reading = operation == RINZU_DATA_LIST_GET || operation == RINZU_DATA_MAP_GET;
-  /* Reads inspect the owned immutable slots directly; only updates copy them. */
-  rinzu_managed_slot_t *slots =
-      reading ? value->slots : rinzu_failure_allocate((value->count + 2) * sizeof *slots);
-  size_t used = value->count, selected = SIZE_MAX;
-  if (used && !reading)
-    memcpy(slots, value->slots, used * sizeof *slots);
-  if (operation == RINZU_DATA_LIST_GET) {
-    if ((int64_t)bits[1] >= 0 && bits[1] < length)
-      selected = (size_t)bits[1];
-  }
-  int64_t variant = -1;
-  uint64_t output = 0;
-  if (operation == RINZU_DATA_LIST_GET || operation == RINZU_DATA_MAP_GET) {
-    variant = selected != SIZE_MAX;
-    rinzu_managed_slot_t child = {0};
-    if (variant)
-      child = slots[selected + (operation == RINZU_DATA_MAP_GET)];
-    if (rinzu_managed_composite_owned(data, result, variant, &child, (size_t)variant, &output))
+  if (operation == RINZU_DATA_MAP_KEYS) {
+    const rinzu_value_type_t *list = &data->schema->types[result];
+    if (layout->kind != RINZU_VALUE_MAP || list->kind != RINZU_VALUE_LIST ||
+        list->element != layout->key || count != 1)
       rinzu_failure_fatal();
-    context->allocations++;
-    return (int64_t)output;
-  } else if (operation == RINZU_DATA_MAP_KEYS) {
+    rinzu_managed_value_t *output = rinzu_managed_collection_allocate_owned(data, result, length);
+    /* Keys were validated on insertion and the completed Map roots them. */
     for (size_t index = 0; index < length; index++)
-      slots[index] = slots[2 * index];
-    used = length;
-  } else
+      output->slots[index] = value->slots[2 * index];
+    output->count = length;
+    context->allocations++;
+    return (int64_t)output->identity;
+  }
+  if (operation != RINZU_DATA_LIST_GET || layout->kind != RINZU_VALUE_LIST || count != 2)
     rinzu_failure_fatal();
-  if (rinzu_managed_composite(data, result, variant, slots, used, &output))
+  int present = (int64_t)bits[1] >= 0 && bits[1] < length;
+  rinzu_managed_slot_t child = present ? value->slots[bits[1]] : (rinzu_managed_slot_t){0};
+  uint64_t output = 0;
+  if (rinzu_managed_composite_owned(data, result, present, &child, (size_t)present, &output))
     rinzu_failure_fatal();
-  free(slots);
   context->allocations++;
   return (int64_t)output;
 }
@@ -1247,13 +1234,12 @@ static inline __attribute__((always_inline)) int64_t rinzu_aot_map_get_option_ow
     rinzu_failure_fatal();
   if (!owner_proven)
     rinzu_managed_owner(data);
-  rinzu_managed_value_t *input;
-  if (rinzu_managed_slot_resolve_owned(data, input_type, (rinzu_managed_slot_t){(uint64_t)bits, 1},
-                                       &input) ||
-      input->collection_building)
+  rinzu_managed_value_t *input = rinzu_managed_lookup_owned(data, (uint64_t)bits);
+  if (!input || input->kind != RINZU_MANAGED_COMPOSITE || input->type != input_type ||
+      input->has_variant || input->count % 2 || input->collection_building)
     rinzu_failure_fatal();
   rinzu_managed_slot_t key = rinzu_data_slot(layout->key, (uint64_t)key_bits);
-  size_t selected = rinzu_aot_map_lookup_owned(data, input, key);
+  size_t selected = rinzu_aot_map_lookup_owned(data, input, layout->key, key);
   *payload = 0;
   if (selected != SIZE_MAX) {
     rinzu_managed_slot_t child = input->slots[selected + 1];

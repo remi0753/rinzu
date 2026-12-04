@@ -55,21 +55,46 @@ static int64_t rinzu_aot_collection_construction(RinzuContext *context, rinzu_ma
     if (count != 1 || map || layout->element != result || source->collection_building ||
         data->schema->types[result].kind != RINZU_VALUE_LIST)
       rinzu_failure_fatal();
-    size_t length = 0;
+    enum { SAVED_PARTS = 16 };
+    rinzu_managed_value_t *saved[SAVED_PARTS];
+    size_t length = 0, nonempty = 0, suffix = 0;
     for (size_t index = 0; index < source->count; ++index) {
       rinzu_managed_value_t *part = rinzu_aot_concat_part(data, result, source->slots[index]);
       if (!rinzu_collection_length_fits(length, part->count))
         return rinzu_aot_collection_overflow(context, rinzu_list_length_overflow, length,
                                              part->count);
       length += part->count;
+      if (part->count) {
+        if (nonempty < SAVED_PARTS) {
+          saved[nonempty] = part;
+          suffix = index + 1;
+        }
+        ++nonempty;
+      }
+    }
+    if (nonempty == 1) {
+      context->allocations++;
+      return (int64_t)saved[0]->identity;
     }
     rinzu_managed_value_t *output = rinzu_managed_collection_allocate_owned(data, result, length);
-    for (size_t index = 0; index < source->count; ++index) {
-      rinzu_managed_value_t *part = rinzu_aot_concat_part(data, result, source->slots[index]);
-      if (part->count)
-        memcpy(output->slots + output->count, part->slots, part->count * sizeof(*part->slots));
+    size_t prefix = nonempty < SAVED_PARTS ? nonempty : SAVED_PARTS;
+    for (size_t index = 0; index < prefix; ++index) {
+      const rinzu_managed_value_t *part = saved[index];
+      memcpy(output->slots + output->count, part->slots, part->count * sizeof(*part->slots));
       output->count += part->count;
     }
+    /* All parts were validated above. Allocating the output can resize the
+       identity index but cannot collect or reenter, so saved pointers and
+       the remaining children are still live on this Owner. */
+    if (nonempty > prefix)
+      for (size_t index = suffix; index < source->count; ++index) {
+        const rinzu_managed_value_t *part =
+            rinzu_managed_find_owned(data, source->slots[index].bits);
+        if (!part->count)
+          continue;
+        memcpy(output->slots + output->count, part->slots, part->count * sizeof(*part->slots));
+        output->count += part->count;
+      }
     if (length)
       rinzu_resource_accumulate(RINZU_RESOURCE_MANAGED_LIST_COPY, length * sizeof(*output->slots));
     context->allocations++;

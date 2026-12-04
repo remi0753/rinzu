@@ -82,17 +82,15 @@ static inline void *counted_calloc(size_t n, size_t size) {
 #define memcpy counted_memcpy
 #define calloc counted_calloc
 "#;
-    // The private constructor entry reuses the production hash function.
-    // Count calls at that entry independently from index relocation.
+    // Count each Int key hash, including any work done during index growth.
     let hash_probe = r#"
 #define RINZU_RUNTIME_IMPLEMENTATION
-#include "runtime.h"
-static inline int counted_hash(rinzu_managed_data_t *data, size_t type,
-                               rinzu_managed_slot_t slot, uint64_t *hash) {
+#include "rinzu/key.h"
+static inline int counted_hash(rinzu_key_hasher_t *hash, unsigned kind, uint64_t bits) {
   if (measuring) hashes++;
-  return rinzu_managed_value_hash(data, type, slot, hash);
+  return rinzu_key_integer(hash, kind, bits);
 }
-#define rinzu_managed_value_hash counted_hash
+#define rinzu_key_integer counted_hash
 "#;
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     fs::write(
