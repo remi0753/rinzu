@@ -101,6 +101,8 @@ typedef struct rinzu_managed_value {
       uint64_t sequence_key_hash;
       uint64_t sequence_map_identity;
       size_t sequence_map_slot;
+      /* One-based index of the weak slice entry, or zero for an uncached value. */
+      size_t sequence_slice_slot;
     };
   };
   struct rinzu_managed_value *mark_next;
@@ -138,7 +140,8 @@ typedef struct {
 #define RINZU_MANAGED_SLICE_CAPACITY 1024
 #define RINZU_MANAGED_SLICE_LENGTH 64
 typedef struct {
-  uint64_t fingerprint, identity;
+  uint64_t fingerprint;
+  rinzu_managed_value_t *value;
 } rinzu_managed_slice_entry_t;
 /* Private bounded weak enum hints; no roots or collectible pointers. */
 #ifndef RINZU_MANAGED_SMALL_ENUM_MODE
@@ -909,6 +912,12 @@ static inline void rinzu_managed_value_release(rinzu_managed_data_t *data,
     size_t slot = (size_t)value->identity & (RINZU_MANAGED_LOOKUP_CACHE_CAPACITY - 1);
     if (data->lookup_cache[slot].value == value)
       data->lookup_cache[slot] = (rinzu_managed_lookup_entry_t){0};
+  }
+  if (value->kind == RINZU_MANAGED_BYTES && value->sequence_slice_slot) {
+    rinzu_managed_slice_entry_t *entry = &data->byte_slices[value->sequence_slice_slot - 1];
+    /* A collision may have replaced this entry while the old slice was live. */
+    if (entry->value == value)
+      *entry = (rinzu_managed_slice_entry_t){0};
   }
   if (data->heap_bytes < value->gc_bytes)
     rinzu_failure_fatal();

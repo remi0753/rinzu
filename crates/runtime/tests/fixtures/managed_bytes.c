@@ -52,16 +52,34 @@ static void check_short_slices(void) {
   text[0] = 'A';
   assert(rinzu_managed_slice_bytes_owned(&data, text, length)->identity != handle);
   text[0] = 'a';
-  /* A matching fingerprint and a live weak identity still require equality. */
+  /* A matching fingerprint and a live weak reference still require equality. */
   uint64_t fingerprint = rinzu_managed_slice_fingerprint(text, length);
   size_t bucket = rinzu_managed_index_bucket(fingerprint, RINZU_MANAGED_SLICE_CAPACITY);
   text[0] = 'A';
   rinzu_managed_value_t *different = rinzu_managed_slice_bytes_owned(&data, text, length);
   text[0] = 'a';
-  data.byte_slices[bucket] = (rinzu_managed_slice_entry_t){fingerprint, different->identity};
-  assert(rinzu_managed_slice_bytes_owned(&data, text, length)->identity != different->identity);
+  data.byte_slices[bucket] = (rinzu_managed_slice_entry_t){fingerprint, different};
+  rinzu_managed_value_t *replacement = rinzu_managed_slice_bytes_owned(&data, text, length);
+  assert(replacement->identity != different->identity);
+  uint64_t replacement_handle = replacement->identity;
+  rinzu_managed_publish(&roots, &replacement_handle, 1);
+  rinzu_managed_collect(&data, &roots);
+  /* The old metadata remembers this bucket too. Its retirement must keep the
+     replacement weak entry, whose payload can move during the collection. */
+  assert(data.objects == 1 && !rinzu_managed_lookup_owned(&data, handle));
+  assert(data.byte_slices[bucket].value == replacement);
+  assert(rinzu_managed_slice_bytes_owned(&data, text, length) == replacement);
   for (size_t size = 0; size <= RINZU_MANAGED_SLICE_LENGTH; ++size) {
     unsigned char *bytes = size ? calloc(size, 1) : NULL;
+    unsigned char *storage = size ? calloc(size + 1, 1) : NULL;
+    const unsigned char *unaligned = size ? storage + 1 : NULL;
+    assert(rinzu_managed_sequence_equal(bytes, unaligned, size));
+    for (size_t index = 0; index < size; ++index) {
+      bytes[index] = 1;
+      assert(!rinzu_managed_sequence_equal(bytes, unaligned, size));
+      bytes[index] = 0;
+    }
+    free(storage);
     rinzu_managed_value_t *first = rinzu_managed_slice_bytes_owned(&data, bytes, size);
     assert(rinzu_managed_slice_bytes_owned(&data, bytes, size)->identity == first->identity);
     free(bytes);
@@ -75,12 +93,14 @@ static void check_short_slices(void) {
   }
   size_t occupied = 0;
   for (size_t index = 0; index < RINZU_MANAGED_SLICE_CAPACITY; ++index)
-    occupied += data.byte_slices[index].identity != 0;
+    occupied += data.byte_slices[index].value != NULL;
   assert(occupied >= 64);
   rinzu_managed_publish(&roots, NULL, 0);
   rinzu_managed_collect(&data, &roots);
-  assert(!data.objects && !rinzu_managed_lookup_owned(&data, handle));
-  assert(rinzu_managed_slice_bytes_owned(&data, text, length)->identity != handle);
+  assert(!data.objects && !rinzu_managed_lookup_owned(&data, replacement_handle));
+  for (size_t index = 0; index < RINZU_MANAGED_SLICE_CAPACITY; ++index)
+    assert(!data.byte_slices[index].value);
+  assert(rinzu_managed_slice_bytes_owned(&data, text, length)->identity != replacement_handle);
   rinzu_managed_leave(&roots);
   rinzu_managed_dispose(&roots);
   rinzu_managed_data_dispose(&data);

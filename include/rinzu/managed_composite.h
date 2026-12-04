@@ -149,7 +149,7 @@ static inline rinzu_managed_value_t *rinzu_managed_bytes_allocate_owned(rinzu_ma
 static __attribute__((noinline, cold)) rinzu_managed_slice_entry_t *
 rinzu_managed_slice_table(rinzu_managed_data_t *data) {
   /* Keep one-off slicing cheap. Repeated short slices share a bounded,
-     per-Domain table with weak identities. */
+     per-Domain table with weak references. */
   if (data->short_slice_requests >= 32 || ++data->short_slice_requests < 32)
     return NULL;
   size_t bytes = RINZU_MANAGED_SLICE_CAPACITY * sizeof(*data->byte_slices);
@@ -197,9 +197,24 @@ static inline uint64_t rinzu_managed_slice_fingerprint(const unsigned char *byte
   return hash * prime;
 }
 
-/* The owner and range were checked by the caller. Resolve a weak identity
-   before comparing contents. A moving collection can relocate the bytes
-   or retire the value, and this table is never visited by the collector. */
+/* Compare from both ends so short unaligned sequences need no library call.
+   Each load stays within the supplied range, even when the words overlap. */
+static inline int rinzu_managed_sequence_equal(const unsigned char *a, const unsigned char *b,
+                                               size_t length) {
+  if (length >= 8 && length <= 16) {
+    uint64_t a_first, b_first, a_last, b_last;
+    memcpy(&a_first, a, sizeof(a_first));
+    memcpy(&b_first, b, sizeof(b_first));
+    memcpy(&a_last, a + length - sizeof(a_last), sizeof(a_last));
+    memcpy(&b_last, b + length - sizeof(b_last), sizeof(b_last));
+    return ((a_first ^ b_first) | (a_last ^ b_last)) == 0;
+  }
+  return !length || !memcmp(a, b, length);
+}
+
+/* The caller checked the Owner and range. Compare against the current payload:
+   a collection can move the bytes, and releasing their metadata clears its
+   weak entry before the address can be reused. */
 static inline rinzu_managed_value_t *rinzu_managed_slice_bytes_owned(rinzu_managed_data_t *data,
                                                                      const unsigned char *bytes,
                                                                      size_t length) {
@@ -214,12 +229,10 @@ static inline rinzu_managed_value_t *rinzu_managed_slice_bytes_owned(rinzu_manag
          suffixes often put all of the varying bytes in the same word lanes. */
       size_t bucket = rinzu_managed_index_bucket(fingerprint, RINZU_MANAGED_SLICE_CAPACITY);
       entry = &table[bucket];
-      if (entry->identity && entry->fingerprint == fingerprint) {
-        rinzu_managed_value_t *previous = rinzu_managed_lookup_owned(data, entry->identity);
-        if (previous && previous->kind == RINZU_MANAGED_BYTES && previous->length == length &&
-            (!length || !memcmp(previous->bytes, bytes, length)))
-          return previous;
-      }
+      rinzu_managed_value_t *previous = entry->value;
+      if (previous && entry->fingerprint == fingerprint && previous->length == length &&
+          rinzu_managed_sequence_equal(previous->bytes, bytes, length))
+        return previous;
     }
   }
   rinzu_managed_value_t *value = rinzu_managed_bytes_allocate_owned(data, length);
@@ -229,7 +242,8 @@ static inline rinzu_managed_value_t *rinzu_managed_slice_bytes_owned(rinzu_manag
     rinzu_key_hasher_t hash = rinzu_key_init();
     rinzu_key_sequence(&hash, 0x21, bytes, length);
     value->sequence_key_hash = hash.hash;
-    *entry = (rinzu_managed_slice_entry_t){fingerprint, value->identity};
+    value->sequence_slice_slot = (size_t)(entry - data->byte_slices) + 1;
+    *entry = (rinzu_managed_slice_entry_t){fingerprint, value};
   }
   return value;
 }
@@ -483,7 +497,8 @@ static inline int rinzu_managed_values_equal_owned(rinzu_managed_data_t *data, s
     if (!status) {
       if (!a || !b)
         rinzu_failure_fatal();
-      *output = a->length == b->length && (!a->length || !memcmp(a->bytes, b->bytes, a->length));
+      *output =
+          a->length == b->length && rinzu_managed_sequence_equal(a->bytes, b->bytes, a->length);
     }
     return status;
   }
@@ -601,7 +616,7 @@ static inline int rinzu_managed_map_probe_owned(rinzu_managed_data_t *data, size
         if (!value)
           rinzu_failure_fatal();
         equal = value->length == sequence->length &&
-                (!value->length || !memcmp(value->bytes, sequence->bytes, value->length));
+                rinzu_managed_sequence_equal(value->bytes, sequence->bytes, value->length);
       } else if (!equal && !scalar) {
         int status = rinzu_managed_values_equal_owned(data, key_type, stored, key, &equal);
         if (status)
