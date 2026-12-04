@@ -363,7 +363,9 @@ RINZU_PROGRAM_API void rinzu_aot_future_sweep(void *raw) {
   }
   size_t records = state->runtime.records;
   size_t limit = records > SIZE_MAX / 2 ? SIZE_MAX : records * 2;
-  state->future_gc.limit = limit < RINZU_FUTURE_GC_MINIMUM ? RINZU_FUTURE_GC_MINIMUM : limit;
+  state->runtime.future_gc_limit =
+      limit < RINZU_FUTURE_GC_MINIMUM ? RINZU_FUTURE_GC_MINIMUM : limit;
+  rinzu_async_update_future_gc(&state->runtime);
 }
 static void rinzu_aot_async_hold_result(RinzuAsyncTask *task, uint64_t slot) {
   RinzuAsyncState *state = task->context.async;

@@ -54,12 +54,9 @@ static void owned_vectors(void) {
   context.data.schema = &cell_schema;
   rinzu_managed_enter(&context.roots);
   rinzu_baseline_set_source(&context, 9, 17, 29);
-  size_t records = RINZU_FUTURE_GC_MINIMUM - 1;
-  rinzu_future_gc_budget_t future_gc = {&records, RINZU_FUTURE_GC_MINIMUM};
-  context.data.future_gc = &future_gc;
   rinzu_managed_owner(&context.data);
   assert(rinzu_managed_gc_due(&context.data) == context.data.gc.stress);
-  ++records;
+  context.data.future_gc_due = 1;
   assert(rinzu_managed_gc_due(&context.data));
   for (unsigned round = 0; round < 128; ++round) {
     uint64_t text = rinzu_managed_string_literal(&context.data, (const unsigned char *)"owned", 5);
@@ -80,7 +77,7 @@ static void owned_vectors(void) {
     assert(!rinzu_managed_project(&context.data, cell, 1, -1, 0, &after));
     assert(after.bits == text && projected.bits == text);
   }
-  context.data.future_gc = NULL;
+  context.data.future_gc_due = 0;
   uint64_t old = context.roots.current->roots[0];
   rinzu_managed_publish(&context.roots, NULL, 0);
   rinzu_managed_collect(&context.data, &context.roots);

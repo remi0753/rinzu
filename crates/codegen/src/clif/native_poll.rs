@@ -17,14 +17,12 @@ const CANCEL_AFTER: i32 = 936;
 const SHUTDOWN_AFTER: i32 = 952;
 const REQUESTS: i32 = 976;
 const EXPLICIT_SHUTDOWN: i32 = 992;
-const FUTURE_GC: i32 = 32;
+const FUTURE_GC_DUE: i32 = 32;
 const LIVE_VIEWS: i32 = 168;
 const VIEW_ALLOCATIONS: i32 = 176;
 const HEAP_ALLOCATED: i32 = 264;
 const HEAP_BUDGET: i32 = 272;
 const HEAP_STRESS: i32 = 280;
-const FUTURE_RECORDS: i32 = 0;
-const FUTURE_LIMIT: i32 = 8;
 const FRAME_COUNT: i32 = 8;
 const FRAME_CAPACITY: i32 = 16;
 const FRAME_WRITING: i32 = 32;
@@ -94,9 +92,13 @@ impl Poll {
         let stress = builder
             .ins()
             .load(types::I32, flags, self.data, HEAP_STRESS);
-        let stress_or_shutdown = builder.ins().bor(stress, flag);
-        let stress_or_shutdown = builder.ins().uextend(types::I64, stress_or_shutdown);
-        let busy = builder.ins().bor(requests, stress_or_shutdown);
+        let future = builder
+            .ins()
+            .load(types::I32, flags, self.data, FUTURE_GC_DUE);
+        let flags_to_check = builder.ins().bor(stress, flag);
+        let flags_to_check = builder.ins().bor(flags_to_check, future);
+        let flags_to_check = builder.ins().uextend(types::I64, flags_to_check);
+        let busy = builder.ins().bor(requests, flags_to_check);
         let busy = if pending_clear {
             busy
         } else {
@@ -124,27 +126,7 @@ impl Poll {
                 .ins()
                 .icmp(IntCC::UnsignedGreaterThanOrEqual, previous, self.control_at);
         continue_unless(builder, at_deadline, slow);
-        let next = builder.ins().iadd_imm_s(previous, 1);
-
-        let future = builder.ins().load(types::I64, flags, self.data, FUTURE_GC);
-        let has_future = builder.create_block();
-        let ready = builder.create_block();
-        builder.ins().brif(future, has_future, &[], ready, &[]);
-        builder.switch_to_block(has_future);
-        builder.seal_block(has_future);
-        let flags = MemFlagsData::new().with_aligned();
-        let counter = builder
-            .ins()
-            .load(types::I64, flags, future, FUTURE_RECORDS);
-        let limit = builder.ins().load(types::I64, flags, future, FUTURE_LIMIT);
-        let records = builder.ins().load(types::I64, flags, counter, 0);
-        let due = builder
-            .ins()
-            .icmp(IntCC::UnsignedGreaterThanOrEqual, records, limit);
-        builder.ins().brif(due, slow, &[], ready, &[]);
-        builder.switch_to_block(ready);
-        builder.seal_block(ready);
-        next
+        builder.ins().iadd_imm_s(previous, 1)
     }
 
     pub(super) fn finish(self, builder: &mut FunctionBuilder<'_>, next: Value) {

@@ -37,8 +37,7 @@ static void ledger_case(unsigned failure, unsigned consume_after) {
   data->future_begin = rinzu_aot_future_begin;
   data->future_mark = rinzu_aot_future_mark;
   data->future_sweep = rinzu_aot_future_sweep;
-  async.future_gc = (rinzu_future_gc_budget_t){&async.runtime.records, RINZU_FUTURE_GC_MINIMUM};
-  data->future_gc = &async.future_gc;
+  rinzu_async_track_future_gc(&async.runtime, &data->future_gc_due, RINZU_FUTURE_GC_MINIMUM);
   rinzu_async_future_t *future = rinzu_async_new(&async.runtime, RINZU_ASYNC_TASK,
                                                  failure ? RINZU_SCALAR_I64 : RINZU_ASYNC_MANAGED,
                                                  (rinzu_source_position_t){9, 10, 12, 1});
@@ -110,6 +109,7 @@ static void ledger_case(unsigned failure, unsigned consume_after) {
   rinzu_managed_leave(&context.roots);
   rinzu_managed_detach_roots(data, &context.domain_roots);
   rinzu_managed_dispose(&context.roots);
+  rinzu_async_track_future_gc(&async.runtime, NULL, 0);
   rinzu_managed_data_dispose(data);
   rinzu_failure_dispose(&context.pending);
   rinzu_async_dispose(&async.runtime);

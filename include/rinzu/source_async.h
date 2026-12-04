@@ -76,6 +76,8 @@ typedef struct rinzu_async_runtime {
   void (*admission_hook)(rinzu_async_future_t *, void *);
   void *admission_context;
   size_t records, domains, peak_domains, in_flight, peak_in_flight;
+  size_t future_gc_limit;
+  int *future_gc_request;
   size_t live_main_tasks, main_task_limit, pending_operations, pending_operation_limit;
   size_t transport_bytes, peak_transport_bytes;
   /* Private target profile; production initialization uses the fixed caps. */
@@ -157,6 +159,21 @@ struct rinzu_async_future {
 static inline void rinzu_async_owner(rinzu_async_runtime_t *runtime) {
   if (!rinzu_thread_equal(runtime->owner, pthread_self()))
     rinzu_failure_fatal();
+}
+/* Future admission, retirement and collector pacing are all Owner operations.
+   The collector can read the result at a poll without inspecting the table. */
+static inline void rinzu_async_update_future_gc(rinzu_async_runtime_t *runtime) {
+  if (runtime->future_gc_request)
+    *runtime->future_gc_request = runtime->records >= runtime->future_gc_limit;
+}
+static inline void rinzu_async_track_future_gc(rinzu_async_runtime_t *runtime, int *request,
+                                               size_t limit) {
+  rinzu_async_owner(runtime);
+  if (runtime->future_gc_request && runtime->future_gc_request != request)
+    *runtime->future_gc_request = 0;
+  runtime->future_gc_request = request;
+  runtime->future_gc_limit = limit;
+  rinzu_async_update_future_gc(runtime);
 }
 /* Private calls below follow the existing public admission/release Owner checks.
    All identity, roots, publisher and cleanup obligations precede release. */
@@ -511,6 +528,7 @@ static inline rinzu_async_future_t *rinzu_async_new(rinzu_async_runtime_t *runti
   future->index_next = runtime->future_index[bucket];
   runtime->future_index[bucket] = future;
   runtime->records += 1;
+  rinzu_async_update_future_gc(runtime);
   rinzu_resource_acquire(RINZU_RESOURCE_FUTURE, 1);
   if (operation == RINZU_ASYNC_FILE || operation == RINZU_ASYNC_TIMER ||
       operation == RINZU_ASYNC_COMPLETION) {
@@ -1246,6 +1264,7 @@ static inline void rinzu_async_release(rinzu_async_future_t *future) {
   if (future->next)
     future->next->previous = future->previous;
   runtime->records -= 1;
+  rinzu_async_update_future_gc(runtime);
   if (runtime->future_capacity > 32 && runtime->records < runtime->future_capacity / 8)
     rinzu_async_index_resize(runtime, runtime->future_capacity / 2);
   rinzu_failure_state_t observed = {0};

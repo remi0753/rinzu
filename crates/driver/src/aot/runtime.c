@@ -62,13 +62,11 @@ RINZU_FIELD_OFFSET(RinzuContext, shutdown_after, 952);
 RINZU_FIELD_OFFSET(RinzuContext, cancel_requested, 976);
 RINZU_FIELD_OFFSET(RinzuContext, shutdown_requested, 980);
 RINZU_FIELD_OFFSET(RinzuContext, explicit_shutdown, 992);
-RINZU_FIELD_OFFSET(rinzu_managed_data_t, future_gc, 32);
+RINZU_FIELD_OFFSET(rinzu_managed_data_t, future_gc_due, 32);
 RINZU_FIELD_OFFSET(rinzu_managed_data_t, gc, 264);
 RINZU_FIELD_OFFSET(rinzu_gc_policy_t, allocated, 0);
 RINZU_FIELD_OFFSET(rinzu_gc_policy_t, budget, 8);
 RINZU_FIELD_OFFSET(rinzu_gc_policy_t, stress, 16);
-RINZU_FIELD_OFFSET(rinzu_future_gc_budget_t, records, 0);
-RINZU_FIELD_OFFSET(rinzu_future_gc_budget_t, limit, 8);
 RINZU_FIELD_OFFSET(rinzu_managed_value_t, length, 32);
 RINZU_FIELD_OFFSET(rinzu_managed_value_t, bytes, 48);
 _Static_assert(offsetof(RinzuContext, roots) + offsetof(rinzu_managed_roots_t, publications) == 408,

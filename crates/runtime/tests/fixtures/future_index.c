@@ -31,6 +31,9 @@ int main(int argc, char **argv) {
     return 3;
   }
   enum { COUNT = 4096 };
+  int collect_futures = -1;
+  rinzu_async_track_future_gc(&runtime, &collect_futures, COUNT / 2);
+  assert(!collect_futures);
   uint64_t last = 0;
   for (int batch = 0; batch < 3; ++batch) {
     rinzu_async_future_t *futures[COUNT];
@@ -43,7 +46,12 @@ int main(int argc, char **argv) {
       last = handles[i];
       assert(rinzu_async_find(&runtime, handles[i]) == futures[i]);
       assert(rinzu_child_find(&scope, futures[i]->identity));
+      assert(collect_futures == (i + 1 >= COUNT / 2));
     }
+    rinzu_async_track_future_gc(&runtime, &collect_futures, COUNT + 1);
+    assert(!collect_futures);
+    rinzu_async_track_future_gc(&runtime, &collect_futures, COUNT / 2);
+    assert(collect_futures);
     for (unsigned i = 0; i < COUNT; ++i) {
       unsigned slot = (i * 661) & (COUNT - 1);
       rinzu_async_future_t *future = rinzu_async_find(&runtime, handles[slot]);
@@ -52,12 +60,17 @@ int main(int argc, char **argv) {
       assert(!rinzu_child_find(&scope, future->identity));
       rinzu_async_release(future);
       assert(!rinzu_async_lookup(&runtime, handles[slot]));
+      assert(collect_futures == (COUNT - i - 1 >= COUNT / 2));
     }
     assert(!runtime.futures && !runtime.records && runtime.future_capacity == 32);
     assert(!scope.children && !scope.children_tail && !scope.child_count);
     assert(!rinzu_async_lookup(&runtime, RINZU_ASYNC_HANDLE_BASE));
     assert(!rinzu_async_lookup(&runtime, UINT64_MAX));
   }
+  rinzu_async_track_future_gc(&runtime, &collect_futures, 0);
+  assert(collect_futures);
+  rinzu_async_track_future_gc(&runtime, NULL, 0);
+  assert(!collect_futures);
   rinzu_async_dispose(&runtime);
   assert(!runtime.future_index && !runtime.future_capacity);
   assert(!rinzu_child_begin_close(&scope, NULL));

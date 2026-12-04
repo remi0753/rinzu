@@ -43,8 +43,7 @@ static int rinzu_aot_async_run(int argc, char **argv, int64_t (*entry)(void *), 
   context.data.future_begin = rinzu_aot_future_begin;
   context.data.future_mark = rinzu_aot_future_mark;
   context.data.future_sweep = rinzu_aot_future_sweep;
-  async.future_gc = (rinzu_future_gc_budget_t){&async.runtime.records, RINZU_FUTURE_GC_MINIMUM};
-  context.data.future_gc = &async.future_gc;
+  rinzu_async_track_future_gc(&async.runtime, &context.data.future_gc_due, RINZU_FUTURE_GC_MINIMUM);
   rinzu_child_init(&async.children);
   async.runtime.scope = &async.children;
 #ifdef RINZU_PRECOMPILED_JIT
@@ -85,7 +84,7 @@ static int rinzu_aot_async_run(int argc, char **argv, int64_t (*entry)(void *), 
   context.data.future_begin = NULL;
   context.data.future_mark = NULL;
   context.data.future_sweep = NULL;
-  context.data.future_gc = NULL;
+  rinzu_async_track_future_gc(&async.runtime, NULL, 0);
   RINZU_NATIVE_LIFETIME_EVENT("shutdown", 0, 0, 0);
   rinzu_async_dispose(&async.runtime);
   RINZU_NATIVE_LIFETIME_EVENT("env_free", 0, 0, 0);
