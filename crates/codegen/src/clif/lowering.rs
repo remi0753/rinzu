@@ -941,30 +941,39 @@ fn lower_block_operations(
                 .is_some_and(|next| {
                     next.range == source && matches!(next.kind, OperationKind::GcSafepoint { .. })
                 });
-        if option_roots.is_none() && !source_at_safepoint && records_source(operation) {
+        let replaced = last_source.is_some_and(|last| operation_index < last);
+        // Local bookkeeping cannot capture a trace. The trace stack only
+        // keeps the current position, which another operation in this
+        // block supplies before the next observer.
+        let local_source_overwritten = runtime.direct_source
+            && replaced
+            && operation.unwind.is_none()
+            && matches!(
+                operation.kind,
+                OperationKind::DeclareLocal { .. }
+                    | OperationKind::LoadLocal { .. }
+                    | OperationKind::StoreLocal { .. }
+            );
+        if option_roots.is_none()
+            && !source_at_safepoint
+            && !local_source_overwritten
+            && records_source(operation)
+        {
             let file = runtime.number(builder, LinkValue::SourceFile(identity as i64));
             let span = u64::from(source.start_byte) | (u64::from(source.end_byte) << 32);
             let span = runtime.number(builder, LinkValue::SourceSpan(span as i64));
             if runtime.direct_source {
                 // A later source update in the same block replaces the position before
                 // any normal effect. Materialize a native scalar's position on failure.
-                let replaced = last_source.is_some_and(|last| operation_index < last);
-                let bookkeeping = operation.unwind.is_none()
-                    && matches!(
-                        operation.kind,
-                        OperationKind::DeclareLocal { .. }
-                            | OperationKind::LoadLocal { .. }
-                            | OperationKind::StoreLocal { .. }
-                    );
                 let position = NativeSource {
                     region: source_region,
                     file,
                     span,
                 };
-                let trace_only = replaced && (bookkeeping || native_scalar);
+                let trace_only = replaced && native_scalar;
                 if !trace_only {
                     position.store(builder);
-                } else if native_scalar {
+                } else {
                     deferred_source = Some(position);
                 }
                 let traced = builder.create_block();
@@ -2820,9 +2829,22 @@ fn lower_terminator(
             cases,
         } => {
             let bits = value_of(values, *value)?;
+            let virtual_option = runtime.virtual_options.values.contains(value);
+            if let [(0, none), (1, some)] | [(1, some), (0, none)] = cases.as_slice()
+                && virtual_option
+            {
+                // A verified virtual Option is either a nullable managed
+                // payload or a separate 0/1 tag. A fused poll's failure has
+                // already branched away before this terminator.
+                let present = indexed_tag.unwrap_or(bits);
+                builder
+                    .ins()
+                    .brif(present, blocks[some], &[], blocks[none], &[]);
+                return Ok(());
+            }
             let variant = if let Some(tag) = indexed_tag {
                 tag
-            } else if runtime.virtual_options.values.contains(value) {
+            } else if virtual_option {
                 let present = builder.ins().icmp_imm_s(IntCC::NotEqual, bits, 0);
                 builder.ins().uextend(types::I64, present)
             } else {

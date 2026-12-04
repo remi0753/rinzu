@@ -79,7 +79,7 @@ fn compiled_source_traces_preserve_frontend_ranges_without_source_files() {
             .expect("one caught primary trace");
         assert_eq!(frames.len(), 3, "{packet}");
         for (frame, (function, token, semicolon)) in frames.iter().zip([
-            ("leaf", "throw Problem(message:\"original\");", true),
+            ("leaf", "throw Problem(message:message);", true),
             ("relay", "leaf();", false),
             ("main", "relay();", false),
         ]) {
@@ -105,7 +105,7 @@ fn compiled_source_traces_preserve_frontend_ranges_without_source_files() {
     let entry = root.join("位置.rinzu");
     // An ordinary native declaration forces the compiled C JIT. Pure source
     // async and closed stdio/timer services can use the Rust reference engine.
-    let text = "import rinzu.io;\nerror Problem {}\nfn leaf(){throw Problem(message:\"original\");}\nfn relay(){leaf();}\nasync fn main(){try{let mark=rinzu.io.monotonicMillis();relay();}catch problems{}}\n";
+    let text = "import rinzu.io;\nerror Problem {}\nfn leaf(){let original=\"original\";var message=original;message=original;throw Problem(message:message);}\nfn relay(){leaf();}\nasync fn main(){try{let mark=rinzu.io.monotonicMillis();relay();}catch problems{}}\n";
     fs::write(&entry, text).unwrap();
     let file = SourceFile::new(FileId(0), entry.to_string_lossy().as_ref(), text);
     for stress in ["0", "1"] {
