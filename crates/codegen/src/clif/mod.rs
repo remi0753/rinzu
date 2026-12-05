@@ -15,6 +15,8 @@ mod jit;
 ))]
 mod jit_runtime;
 mod link_values;
+mod list_access;
+mod list_bounds;
 mod lowering;
 pub mod native_abi;
 mod native_bytes;
@@ -142,6 +144,7 @@ struct AsyncRuntimeFunctions {
 
 struct RuntimeFunctions {
     options: options::NativeOptions,
+    list_accessors: HashMap<String, rinzu_compiler::SourceRange>,
     link_values: bool,
     direct_c_context: bool,
     fixed_dispatch: bool,
@@ -319,12 +322,19 @@ fn declare_runtime_functions<M: Module>(
     } else {
         None
     };
+    let options = if c_runtime {
+        options::declare(module, ir, fixed_dispatch)?
+    } else {
+        options::NativeOptions::default()
+    };
+    let list_accessors = if direct_c_context && fixed_dispatch && source_async.is_none() {
+        list_access::success_paths(ir, &options)
+    } else {
+        HashMap::new()
+    };
     Ok(RuntimeFunctions {
-        options: if c_runtime {
-            options::declare(module, ir, fixed_dispatch)?
-        } else {
-            options::NativeOptions::default()
-        },
+        options,
+        list_accessors,
         link_values: false,
         direct_c_context,
         fixed_dispatch,

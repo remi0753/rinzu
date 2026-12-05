@@ -1,0 +1,124 @@
+import rinzu.list as list;
+
+error BadIndex {}
+
+class Cell {
+    value: Int
+}
+
+fn readSlot<T>(items: List<T>, slot: Int) throws(BadIndex) -> T {
+    switch list.get(items, slot) {
+        case Option.Some(value): {
+            return value;
+        }
+        case Option.None: {
+            throw BadIndex(message: "slot out of bounds");
+        }
+    }
+}
+
+fn pairs(items: List<Cell>) -> Int {
+    let length = list.length(items);
+    let alias = items;
+    var total = 0;
+    var first = 0;
+    while first < length - 1 {
+        let left = readSlot(items, first);
+        var second = first + 1;
+        while second < length {
+            let right = readSlot(alias, second);
+            let added = Cell(value: left.value + right.value);
+            total = total + added.value;
+            second = second + 1;
+        }
+        first = first + 1;
+    }
+    for cell in items {
+        total = total + cell.value;
+    }
+    return total;
+}
+
+fn negative(items: List<Int>) -> Int {
+    let length = list.length(items);
+    var slot = -1;
+    while slot < length {
+        let value = readSlot(items, slot);
+        if value != 0 {
+            return value;
+        }
+        slot = slot + 1;
+    }
+    return 0;
+}
+
+fn otherList(items: List<Int>, longer: List<Int>) -> Int {
+    let length = list.length(longer);
+    var slot = 0;
+    var total = 0;
+    while slot < length {
+        total = total + readSlot(items, slot);
+        slot = slot + 1;
+    }
+    return total;
+}
+
+fn reassigned(items: List<Int>, replace: Bool) -> Int {
+    let length = list.length(items);
+    var slot = 0;
+    if slot < length {
+        if replace {
+            slot = length;
+        }
+        return readSlot(items, slot);
+    }
+    return 0;
+}
+
+fn requireBoundsError(problem: BadIndex, rest: List<Error>) {
+    if problem.message != "slot out of bounds" || list.length(rest) != 0 {
+        panic("unexpected list bounds error");
+    }
+}
+
+fn main() {
+    let items = [Cell(value: 1), Cell(value: 2), Cell(value: 4)];
+    let empty: List<Cell> = [];
+    let numbers = [10];
+    try {
+        if pairs(items) != 21 || pairs(empty) != 0 {
+            panic("wrong managed list values");
+        }
+        if reassigned(numbers, false) != 10 {
+            panic("wrong scalar list value");
+        }
+    }
+    catch unexpected {
+        panic("valid slot raised an error");
+    }
+    var failures = 0;
+    try {
+        let negativeResult = negative(numbers);
+    }
+    catch [problem: BadIndex, ...rest] {
+        requireBoundsError(problem, rest);
+        failures = failures + 1;
+    }
+    try {
+        let otherResult = otherList(numbers, [1, 2]);
+    }
+    catch [problem: BadIndex, ...rest] {
+        requireBoundsError(problem, rest);
+        failures = failures + 1;
+    }
+    try {
+        let reassignedResult = reassigned(numbers, true);
+    }
+    catch [problem: BadIndex, ...rest] {
+        requireBoundsError(problem, rest);
+        failures = failures + 1;
+    }
+    if failures != 3 {
+        panic("missing list bounds error");
+    }
+}

@@ -53,7 +53,7 @@ fn lookup(
     identity: Value,
     expected_type: Value,
     slow: Block,
-) -> (Value, Value) {
+) -> Value {
     let cache = native_lookup::cache(builder, data);
     let absent = builder.ins().icmp_imm_s(IntCC::Equal, cache, 0);
     continue_unless(builder, absent, slow);
@@ -73,12 +73,17 @@ fn lookup(
     let different_type = builder.ins().bxor(ty, expected_type);
     let invalid = builder.ins().bor(bad_layout, different_type);
     continue_unless(builder, invalid, slow);
-    let count = builder.ins().load(types::I64, flags, list, COUNT);
-    (list, count)
+    list
+}
+
+fn count(builder: &mut FunctionBuilder<'_>, list: Value) -> Value {
+    builder
+        .ins()
+        .load(types::I64, MemFlagsData::new().with_aligned(), list, COUNT)
 }
 
 fn element(builder: &mut FunctionBuilder<'_>, list: Value, index: Value) -> Value {
-    // A completed List owns the typed slots. A checked index addresses one
+    // A completed List owns the typed slots. A valid index addresses one
     // allocated slot, and no calls or collection intervene before the read.
     let flags = MemFlagsData::new().with_aligned();
     let slots = builder.ins().load(types::I64, flags, list, SLOTS);
@@ -87,12 +92,42 @@ fn element(builder: &mut FunctionBuilder<'_>, list: Value, index: Value) -> Valu
     builder.ins().load(types::I64, flags, slot, 0)
 }
 
+fn checked_element(
+    builder: &mut FunctionBuilder<'_>,
+    list: Value,
+    index: Value,
+    proven: bool,
+    slow: Block,
+) -> Value {
+    if !proven {
+        let count = count(builder, list);
+        let outside = builder
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThanOrEqual, index, count);
+        continue_unless(builder, outside, slow);
+    }
+    element(builder, list, index)
+}
+
+pub(super) fn inline_element(
+    builder: &mut FunctionBuilder<'_>,
+    poll: Poll,
+    operands: [Value; 2],
+    expected_type: Value,
+    proven: bool,
+    slow: Block,
+) -> Value {
+    let [identity, index] = operands;
+    let list = lookup(builder, poll.data, identity, expected_type, slow);
+    checked_element(builder, list, index, proven, slow)
+}
+
 pub(super) fn read(
     builder: &mut FunctionBuilder<'_>,
     data: Value,
     identity: Value,
     expected_type: Value,
-    index: Option<Value>,
+    index: Option<(Value, bool)>,
     slow_entry: FuncRef,
     slow_arguments: &[Value],
 ) -> Value {
@@ -100,15 +135,11 @@ pub(super) fn read(
     builder.set_cold_block(slow);
     let done = builder.create_block();
     let result = builder.append_block_param(done, types::I64);
-    let (list, count) = lookup(builder, data, identity, expected_type, slow);
-    let value = if let Some(index) = index {
-        let outside = builder
-            .ins()
-            .icmp(IntCC::UnsignedGreaterThanOrEqual, index, count);
-        continue_unless(builder, outside, slow);
-        element(builder, list, index)
+    let list = lookup(builder, data, identity, expected_type, slow);
+    let value = if let Some((index, proven)) = index {
+        checked_element(builder, list, index, proven, slow)
     } else {
-        count
+        count(builder, list)
     };
     builder.ins().jump(done, &[value.into()]);
 
@@ -142,7 +173,8 @@ pub(super) fn get_option(
     let payload = builder.append_block_param(done, types::I64);
     let zero = builder.ins().iconst(types::I64, 0);
     let next = poll.guard(builder, slow, pending_clear);
-    let (list, count) = lookup(builder, poll.data, operands[0], expected_type, slow);
+    let list = lookup(builder, poll.data, operands[0], expected_type, slow);
+    let count = count(builder, list);
     if let Some((frame, count)) = roots {
         poll.publish_stored_roots(builder, frame, count, slow);
     }

@@ -419,6 +419,24 @@ fn repeated_state_access_preserves_rebinding_and_relocating_gc() {
 }
 
 #[test]
+fn list_accessor_preserves_bounds_errors_and_gc_roots() {
+    let source = "tests/fixtures/list_accessor.rinzu";
+    verify(source, &[], "outcome=success");
+    for cache in ["0", "1"] {
+        verify_with_env(
+            source,
+            &[],
+            "outcome=success",
+            &[
+                ("RINZU_MANAGED_LOOKUP_CACHE", cache),
+                ("RINZU_GC_STRESS", "1"),
+                ("RINZU_ERROR_TRACE", "1"),
+            ],
+        );
+    }
+}
+
+#[test]
 fn cpu_poll_reports_cancellation() {
     verify(
         "tests/fixtures/aot_cancel",

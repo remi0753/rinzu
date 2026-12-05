@@ -43,6 +43,7 @@ pub(super) struct Poll {
     pub(super) data: Value,
     polls: Value,
     shutdown: Value,
+    explicit_shutdown: Value,
     worker: Value,
     control_at: Value,
 }
@@ -80,6 +81,7 @@ impl Poll {
             data,
             polls,
             shutdown,
+            explicit_shutdown: explicit,
             worker,
             control_at,
         }
@@ -88,6 +90,75 @@ impl Poll {
     /// Before `slow`, neither the logical poll nor a read has taken effect.
     /// A successful guard permits the caller to update both counters inline.
     pub(super) fn guard(
+        self,
+        builder: &mut FunctionBuilder<'_>,
+        slow: Block,
+        pending_clear: bool,
+    ) -> Value {
+        let previous = self.guard_state(builder, slow, pending_clear);
+        let at_deadline =
+            builder
+                .ins()
+                .icmp(IntCC::UnsignedGreaterThanOrEqual, previous, self.control_at);
+        continue_unless(builder, at_deadline, slow);
+
+        // The Worker record lives through this activation. Requests from
+        // another Domain use a release store. Read the flag with acquire
+        // semantics before committing the poll, like the C entry does.
+        let check_worker = builder.create_block();
+        let ready = builder.create_block();
+        builder
+            .ins()
+            .brif(self.worker, check_worker, &[], ready, &[]);
+        builder.switch_to_block(check_worker);
+        builder.seal_block(check_worker);
+        let request = builder
+            .ins()
+            .iadd_imm_s(self.worker, WORKER_CANCEL_REQUESTED);
+        let cancelled = builder
+            .ins()
+            .atomic_load(types::I32, MemFlagsData::trusted(), request);
+        builder.ins().brif(cancelled, slow, &[], ready, &[]);
+        builder.switch_to_block(ready);
+        builder.seal_block(ready);
+        builder.ins().iadd_imm_s(previous, 1)
+    }
+
+    /// An inlined leaf has no effects between its two logical polls. Both
+    /// must fit before any control deadline, with no external requester.
+    pub(super) fn guard_pair(
+        self,
+        builder: &mut FunctionBuilder<'_>,
+        frame: Value,
+        slow: Block,
+        pending_clear: bool,
+        preceding_poll: Option<Value>,
+    ) -> Value {
+        let external = builder.ins().bor(self.worker, self.explicit_shutdown);
+        continue_unless(builder, external, slow);
+        let previous = if let Some(next) = preceding_poll {
+            // The caller just published its roots and passed the heap and
+            // control guards. Nothing has allocated, reentered or changed
+            // those conditions. A caller that ran the C poll supplies zero.
+            let unknown = builder.ins().icmp_imm_s(IntCC::Equal, next, 0);
+            continue_unless(builder, unknown, slow);
+            next
+        } else {
+            self.guard_state(builder, slow, pending_clear)
+        };
+        let one = builder.ins().iconst(types::I64, 1);
+        let (second, overflow) = builder.ins().uadd_overflow(previous, one);
+        let at_deadline =
+            builder
+                .ins()
+                .icmp(IntCC::UnsignedGreaterThanOrEqual, second, self.control_at);
+        let invalid = builder.ins().bor(overflow, at_deadline);
+        continue_unless(builder, invalid, slow);
+        self.guard_frame_access(builder, frame, slow);
+        builder.ins().iadd_imm_s(second, 1)
+    }
+
+    fn guard_state(
         self,
         builder: &mut FunctionBuilder<'_>,
         slow: Block,
@@ -129,38 +200,23 @@ impl Poll {
             .icmp(IntCC::UnsignedGreaterThanOrEqual, allocated, budget);
         continue_unless(builder, heap_due, slow);
 
-        let previous = builder.ins().load(types::I64, flags, self.polls, 0);
-        let at_deadline =
-            builder
-                .ins()
-                .icmp(IntCC::UnsignedGreaterThanOrEqual, previous, self.control_at);
-        continue_unless(builder, at_deadline, slow);
-
-        // The Worker record lives through this activation. Requests from
-        // another Domain use a release store. Read the flag with acquire
-        // semantics before committing the poll, like the C entry does.
-        let check_worker = builder.create_block();
-        let ready = builder.create_block();
-        builder
-            .ins()
-            .brif(self.worker, check_worker, &[], ready, &[]);
-        builder.switch_to_block(check_worker);
-        builder.seal_block(check_worker);
-        let request = builder
-            .ins()
-            .iadd_imm_s(self.worker, WORKER_CANCEL_REQUESTED);
-        let cancelled = builder.ins().atomic_load(types::I32, flags, request);
-        builder.ins().brif(cancelled, slow, &[], ready, &[]);
-        builder.switch_to_block(ready);
-        builder.seal_block(ready);
-        builder.ins().iadd_imm_s(previous, 1)
+        builder.ins().load(types::I64, flags, self.polls, 0)
     }
 
     pub(super) fn finish(self, builder: &mut FunctionBuilder<'_>, next: Value) {
+        self.finish_polls(builder, next, 1);
+    }
+
+    pub(super) fn finish_polls(
+        self,
+        builder: &mut FunctionBuilder<'_>,
+        next: Value,
+        publications: i64,
+    ) {
         builder
             .ins()
             .store(MemFlagsData::trusted(), next, self.polls, 0);
-        increment(builder, self.context, PUBLICATIONS, 1);
+        increment(builder, self.context, PUBLICATIONS, publications);
     }
 
     pub(super) fn begin_option(
@@ -178,15 +234,7 @@ impl Poll {
         increment(builder, self.context, ALLOCATIONS, allocations);
     }
 
-    /// Commit a fully proven vector whose words have already been stored.
-    /// All edges to the C entry precede either count store.
-    pub(super) fn publish_stored_roots(
-        self,
-        builder: &mut FunctionBuilder<'_>,
-        frame: Value,
-        count: Value,
-        slow: Block,
-    ) {
+    fn guard_frame_access(self, builder: &mut FunctionBuilder<'_>, frame: Value, slow: Block) {
         let flags = MemFlagsData::trusted();
         let writing = builder.ins().load(types::I32, flags, frame, FRAME_WRITING);
         let borrowed = builder.ins().load(types::I64, flags, self.data, LIVE_VIEWS);
@@ -197,7 +245,19 @@ impl Poll {
         let invalid = builder.ins().bor(borrowed, views);
         let invalid = builder.ins().bor(invalid, writing);
         continue_unless(builder, invalid, slow);
+    }
 
+    /// Commit a fully proven vector whose words have already been stored.
+    /// All edges to the C entry precede either count store.
+    pub(super) fn publish_stored_roots(
+        self,
+        builder: &mut FunctionBuilder<'_>,
+        frame: Value,
+        count: Value,
+        slow: Block,
+    ) {
+        self.guard_frame_access(builder, frame, slow);
+        let flags = MemFlagsData::trusted();
         let old = builder.ins().load(types::I64, flags, frame, FRAME_COUNT);
         let capacity = builder.ins().load(types::I64, flags, frame, FRAME_CAPACITY);
         let invalid = builder
@@ -244,11 +304,13 @@ impl Poll {
         fresh: Option<(Value, Value)>,
         reuse_if_count: Option<Value>,
         pending_clear: bool,
-    ) -> Value {
+    ) -> (Value, Value) {
         let slow = builder.create_block();
         builder.set_cold_block(slow);
         let done = builder.create_block();
         let status = builder.append_block_param(done, types::I64);
+        let fast_counter = builder.append_block_param(done, types::I64);
+        let zero = builder.ins().iconst(types::I64, 0);
         let next = self.guard(builder, slow, pending_clear);
         if let Some((frame, count)) = fresh {
             if let Some(already_published) = reuse_if_count {
@@ -269,17 +331,16 @@ impl Poll {
             }
         }
         self.finish(builder, next);
-        let zero = builder.ins().iconst(types::I64, 0);
-        builder.ins().jump(done, &[zero.into()]);
+        builder.ins().jump(done, &[zero.into(), next.into()]);
 
         builder.switch_to_block(slow);
         builder.seal_block(slow);
         let call = builder.ins().call(slow_entry, arguments);
         let failed = builder.inst_results(call)[0];
-        builder.ins().jump(done, &[failed.into()]);
+        builder.ins().jump(done, &[failed.into(), zero.into()]);
         builder.switch_to_block(done);
         builder.seal_block(done);
-        status
+        (status, fast_counter)
     }
 }
 

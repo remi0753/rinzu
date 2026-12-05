@@ -143,6 +143,12 @@ pub(super) fn define_function<M: Module>(
             option_switch_projections: runtime_functions.options.projections.get(&function.name),
             option_calls,
             direct_calls,
+            list_accessors: &runtime_functions.list_accessors,
+            proven_list_indices: if use_frame_proofs {
+                list_bounds::proven_indices(function, &runtime_functions.list_accessors)
+            } else {
+                HashSet::new()
+            },
             dead_temporary_roots: HashSet::new(),
             dead_local_roots: HashSet::new(),
             proven_frame_roots: use_frame_proofs
@@ -416,6 +422,8 @@ struct RuntimeFunctionRefs<'a> {
     option_switch_projections: Option<&'a HashMap<ValueId, ValueId>>,
     option_calls: HashMap<String, cranelift_codegen::ir::FuncRef>,
     direct_calls: HashMap<String, cranelift_codegen::ir::FuncRef>,
+    list_accessors: &'a HashMap<String, rinzu_compiler::SourceRange>,
+    proven_list_indices: HashSet<ValueId>,
     dead_temporary_roots: HashSet<(BlockId, usize, ValueId)>,
     dead_local_roots: HashSet<(BlockId, usize, String)>,
     proven_frame_roots: HashSet<(BlockId, usize)>,
@@ -1116,17 +1124,21 @@ struct NativeSource {
 }
 
 impl NativeSource {
+    fn store(self, builder: &mut FunctionBuilder<'_>) {
+        let flags = cranelift_codegen::ir::MemFlagsData::new();
+        builder.ins().store(flags, self.file, self.region, 0);
+        builder.ins().store(flags, self.span, self.region, 8);
+        let present = builder.ins().iconst(types::I32, 1);
+        builder.ins().store(flags, present, self.region, 16);
+    }
+
     fn record(
         self,
         builder: &mut FunctionBuilder<'_>,
         runtime: &RuntimeFunctionRefs<'_>,
         context: Value,
     ) {
-        let flags = cranelift_codegen::ir::MemFlagsData::new();
-        builder.ins().store(flags, self.file, self.region, 0);
-        builder.ins().store(flags, self.span, self.region, 8);
-        let present = builder.ins().iconst(types::I32, 1);
-        builder.ins().store(flags, present, self.region, 16);
+        self.store(builder);
 
         let observe = builder.create_block();
         let next = builder.create_block();
@@ -1272,8 +1284,10 @@ fn lower_block_operations(
     let mut indexed_tag = None;
     let mut option_roots = None;
     let mut published_entry = None;
+    let mut next_call_poll = None;
     let last_source = block.operations.iter().rposition(records_source);
     for (operation_index, operation) in block.operations.iter().enumerate() {
+        let preceding_poll = next_call_poll.take();
         let fused_entry = entry_poll == Some(operation_index);
         let fused_cancellation = entry_poll == Some(operation_index + 1);
         // Retain the entry vector only through straight-line operations that
@@ -1657,7 +1671,18 @@ fn lower_block_operations(
                 let result = if let Some(data) = field_data.filter(|_| owner_proven)
                     && native_list::has_stable_elements(runtime.data_schema, input_type)
                 {
-                    native_list::read(builder, data, operand, ty, Some(index), entry, &args)
+                    let proven = runtime
+                        .proven_list_indices
+                        .contains(&operation.result.as_ref().unwrap().id);
+                    native_list::read(
+                        builder,
+                        data,
+                        operand,
+                        ty,
+                        Some((index, proven)),
+                        entry,
+                        &args,
+                    )
                 } else {
                     let call = builder.ins().call(entry, &args);
                     builder.inst_results(call)[0]
@@ -1964,6 +1989,67 @@ fn lower_block_operations(
                         .map(|argument| value_of(values, *argument))
                         .collect::<Result<Vec<_>>>()?,
                 );
+                let inlined = if let OperationKind::ManagedCall { .. } = &operation.kind
+                    && let Some(range) = runtime.list_accessors.get(target)
+                    && let [list_id, _] = arguments.as_slice()
+                    && let [_, list, index] = call_arguments.as_slice()
+                    && let (Some(poll), Some(frame)) = (inline_poll, root_frame)
+                    && operation_index.checked_sub(1).is_some_and(|prev| {
+                        matches!(
+                            block.operations[prev].kind,
+                            OperationKind::GcSafepoint {
+                                reason: rinzu_compiler::PollReason::ManagedCall,
+                                ..
+                            }
+                        )
+                    })
+                    && native_list::has_stable_elements(runtime.data_schema, &value_types[list_id])
+                {
+                    let slow = builder.create_block();
+                    builder.set_cold_block(slow);
+                    let done = builder.create_block();
+                    let result = builder.append_block_param(done, types::I64);
+                    native_poll::continue_unless(builder, source_traced, slow);
+                    // This is immediately after the caller's Owner-checked
+                    // safepoint. The leaf runs without a frame only if neither of
+                    // its polls can collect or observe a control request.
+                    let next = poll.guard_pair(builder, frame, slow, pending_clear, preceding_poll);
+                    let ty = runtime.type_number(builder, &value_types[list_id])?;
+                    let proven = runtime
+                        .proven_list_indices
+                        .contains(&operation.result.as_ref().unwrap().id);
+                    let element = native_list::inline_element(
+                        builder,
+                        poll,
+                        [*list, *index],
+                        ty,
+                        proven,
+                        slow,
+                    );
+                    poll.finish_polls(builder, next, 2);
+                    poll.begin_option(builder, false, 1);
+                    let file = runtime
+                        .source_ids
+                        .get(&range.file_id.0)
+                        .copied()
+                        .unwrap_or(u64::from(range.file_id.0));
+                    let file = runtime.number(builder, LinkValue::SourceFile(file as i64));
+                    let span = u64::from(range.start_byte) | (u64::from(range.end_byte) << 32);
+                    let span = runtime.number(builder, LinkValue::SourceSpan(span as i64));
+                    NativeSource {
+                        region: source_region,
+                        file,
+                        span,
+                        traced: source_traced,
+                    }
+                    .store(builder);
+                    builder.ins().jump(done, &[element.into()]);
+                    builder.switch_to_block(slow);
+                    builder.seal_block(slow);
+                    Some((done, result))
+                } else {
+                    None
+                };
                 let value = if operation
                     .result
                     .as_ref()
@@ -2013,7 +2099,14 @@ fn lower_block_operations(
                         operation_cleanup,
                     );
                 }
-                Some(value)
+                if let Some((done, result)) = inlined {
+                    builder.ins().jump(done, &[value.into()]);
+                    builder.switch_to_block(done);
+                    builder.seal_block(done);
+                    Some(result)
+                } else {
+                    Some(value)
+                }
             }
             OperationKind::TaskControl { kind, future } => {
                 let kind = builder.ins().iconst(types::I64, *kind as i64);
@@ -2608,14 +2701,18 @@ fn lower_block_operations(
                         if (reuse || fresh.is_some())
                             && let Some(poll) = inline_poll
                         {
-                            poll.lower(
+                            let (status, fast_counter) = poll.lower(
                                 builder,
                                 entry,
                                 &args,
                                 fresh.map(|frame| (frame, count)),
                                 reuse_if_count,
                                 pending_clear,
-                            )
+                            );
+                            if *reason == rinzu_compiler::PollReason::ManagedCall {
+                                next_call_poll = Some(fast_counter);
+                            }
+                            status
                         } else {
                             let call = builder.ins().call(entry, &args);
                             builder.inst_results(call)[0]
