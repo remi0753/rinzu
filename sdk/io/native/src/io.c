@@ -529,10 +529,16 @@ static int32_t start(void *value, enum Operation operation, const uint8_t *data,
   else if (slots == QUEUE)
     status = RINZU_IO_SATURATED;
   else {
-    if (operation == READ || operation == WRITE || operation == WRITE_ALL) {
+    if (operation == READ) {
+      /* Only the bytes written by read() become visible in the result. */
+      file->buffer = malloc(length);
+      if (!file->buffer)
+        _Exit(70);
+      buffers++;
+    } else if (operation == WRITE || operation == WRITE_ALL) {
       file->buffer = allocate(RINZU_IO_CHUNK);
       buffers++;
-      if (operation != READ && length)
+      if (length)
         memcpy(file->buffer, data, length);
     }
     file->length = length;

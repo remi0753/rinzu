@@ -212,12 +212,14 @@ async fn read(file: File, maximum: Int) -> ReadChunk {
     if ready != 0 {
         throw problem(ready, "io.read");
     }
+    var completed = false;
     try {
         let started = Int(rawRead(file, maximum));
         if started != 0 {
             throw problem(started, "io.read");
         }
         await wait(file);
+        completed = true;
         let resultValue4 = bridge.checkStatus(Int(rawStatus(file)), "io.read");
         let valid = rawLength(file);
         if valid < 0 || valid > 65536 {
@@ -226,7 +228,11 @@ async fn read(file: File, maximum: Int) -> ReadChunk {
         return ReadChunk(data: rawReadBytes(file), eof: valid == 0);
     }
     finally {
-        if rawPending(file) {
+        if completed {
+            // wait already received the native completion.
+            rawFinish(file);
+        }
+        else if rawPending(file) {
             await settle(file);
         }
     }
