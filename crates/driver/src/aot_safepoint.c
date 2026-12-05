@@ -32,11 +32,11 @@ void rinzu_baseline_observe_source(void *raw) {
 
 /* Keep the unchanged control suffix out of ordinary root publication. */
 static __attribute__((noinline, cold)) int64_t rinzu_aot_poll_control(RinzuContext *context,
-                                                                      uint64_t *polls) {
+                                                                      uint64_t *polls,
+                                                                      int cancelled) {
   if (context->shutdown_after && *polls >= context->shutdown_after)
     context->shutdown_requested = 1;
-  if (rinzu_aot_async_cancelled(context) ||
-      (context->cancel_after && *polls >= context->cancel_after))
+  if (cancelled || (context->cancel_after && *polls >= context->cancel_after))
     context->cancel_requested = 1;
   if (context->shutdown_requested || context->cancel_requested)
     rinzu_owner_request_shutdown(rinzu_context_transitions(context));
@@ -57,16 +57,16 @@ static inline int64_t rinzu_aot_poll_context(RinzuContext *context) {
   *polls += 1;
   if (rinzu_aot_async_root_shutdown(context))
     context->shutdown_requested = 1;
-  /* No Worker observation or configured control event can fire here. Keep
-     the original masked/deferred result, even with a pending primary. */
-  if (!context->worker && !(context->cancel_after | context->shutdown_after |
-                            (uint64_t)(unsigned)context->cancel_requested |
-                            (uint64_t)(unsigned)context->shutdown_requested)) {
+  /* Sample Worker cancellation once, including when entering the slow path.
+     A poll with no control request preserves the masked/deferred result. */
+  int cancelled = rinzu_aot_async_cancelled(context);
+  if (!(context->cancel_after | context->shutdown_after | (uint64_t)(unsigned)cancelled |
+        (uint64_t)(unsigned)context->shutdown_requested)) {
     if (context->pending.depth || context->cancel_masked)
       return 0;
     return context->pending.current.primary != 0;
   }
-  return rinzu_aot_poll_control(context, polls);
+  return rinzu_aot_poll_control(context, polls, cancelled);
 }
 
 int64_t rinzu_baseline_poll(void *raw, int64_t site) {

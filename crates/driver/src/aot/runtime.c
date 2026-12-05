@@ -62,6 +62,9 @@ RINZU_FIELD_OFFSET(RinzuContext, shutdown_after, 952);
 RINZU_FIELD_OFFSET(RinzuContext, cancel_requested, 976);
 RINZU_FIELD_OFFSET(RinzuContext, shutdown_requested, 980);
 RINZU_FIELD_OFFSET(RinzuContext, explicit_shutdown, 992);
+RINZU_FIELD_OFFSET(rinzu_async_future_t, cancel_requested, 524);
+_Static_assert(sizeof(((rinzu_async_future_t *)0)->cancel_requested) == 4,
+               "private Worker cancellation flag width");
 RINZU_FIELD_OFFSET(rinzu_managed_data_t, future_gc_due, 32);
 RINZU_FIELD_OFFSET(rinzu_managed_data_t, gc, 264);
 RINZU_FIELD_OFFSET(rinzu_gc_policy_t, allocated, 0);

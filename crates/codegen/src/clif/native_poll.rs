@@ -17,6 +17,7 @@ const CANCEL_AFTER: i32 = 936;
 const SHUTDOWN_AFTER: i32 = 952;
 const REQUESTS: i32 = 976;
 const EXPLICIT_SHUTDOWN: i32 = 992;
+const WORKER_CANCEL_REQUESTED: i64 = 524;
 const FUTURE_GC_DUE: i32 = 32;
 const LIVE_VIEWS: i32 = 168;
 const VIEW_ALLOCATIONS: i32 = 176;
@@ -33,6 +34,7 @@ pub(super) struct Poll {
     pub(super) data: Value,
     polls: Value,
     shutdown: Value,
+    worker: Value,
     control_at: Value,
 }
 
@@ -63,15 +65,13 @@ impl Poll {
         let stop = builder.ins().select(stop, stop, maximum);
         let cancel_first = builder.ins().icmp(IntCC::UnsignedLessThan, cancel, stop);
         let earliest = builder.ins().select(cancel_first, cancel, stop);
-        let before_deadline = builder.ins().iadd_imm_s(earliest, -1);
-        let zero = builder.ins().iconst(types::I64, 0);
-        // Worker cancellation is published atomically by another Domain.
-        let control_at = builder.ins().select(worker, zero, before_deadline);
+        let control_at = builder.ins().iadd_imm_s(earliest, -1);
         Self {
             context,
             data,
             polls,
             shutdown,
+            worker,
             control_at,
         }
     }
@@ -126,6 +126,24 @@ impl Poll {
                 .ins()
                 .icmp(IntCC::UnsignedGreaterThanOrEqual, previous, self.control_at);
         continue_unless(builder, at_deadline, slow);
+
+        // The Worker record lives through this activation. Requests from
+        // another Domain use a release store. Read the flag with acquire
+        // semantics before committing the poll, like the C entry does.
+        let check_worker = builder.create_block();
+        let ready = builder.create_block();
+        builder
+            .ins()
+            .brif(self.worker, check_worker, &[], ready, &[]);
+        builder.switch_to_block(check_worker);
+        builder.seal_block(check_worker);
+        let request = builder
+            .ins()
+            .iadd_imm_s(self.worker, WORKER_CANCEL_REQUESTED);
+        let cancelled = builder.ins().atomic_load(types::I32, flags, request);
+        builder.ins().brif(cancelled, slow, &[], ready, &[]);
+        builder.switch_to_block(ready);
+        builder.seal_block(ready);
         builder.ins().iadd_imm_s(previous, 1)
     }
 
