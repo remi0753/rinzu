@@ -38,7 +38,7 @@ RINZU_FIELD_OFFSET(rinzu_managed_slice_entry_t, tail, 8);
 RINZU_FIELD_OFFSET(rinzu_managed_slice_entry_t, length, 16);
 RINZU_FIELD_OFFSET(rinzu_managed_slice_entry_t, value, 24);
 RINZU_FIELD_OFFSET(rinzu_managed_value_t, identity, 0);
-_Static_assert(sizeof(rinzu_managed_slice_entry_t) == 32 && RINZU_MANAGED_SLICE_CAPACITY == 1024 &&
+_Static_assert(sizeof(rinzu_managed_slice_entry_t) == 32 && RINZU_MANAGED_SLICE_CAPACITY == 4096 &&
                    RINZU_MANAGED_SLICE_PROBES == 4 && RINZU_MANAGED_SLICE_WORD_ROTATION == 31 &&
                    RINZU_MANAGED_SLICE_WORD_MIX == UINT64_C(0x9e3779b185ebca87),
                "private short-slice cache layout and key");

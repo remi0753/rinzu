@@ -137,7 +137,7 @@ typedef struct {
   size_t length;
   uint64_t identity;
 } rinzu_managed_literal_t;
-#define RINZU_MANAGED_SLICE_CAPACITY 1024
+#define RINZU_MANAGED_SLICE_CAPACITY 4096
 #define RINZU_MANAGED_SLICE_LENGTH 64
 #define RINZU_MANAGED_SLICE_PROBES 4
 #define RINZU_MANAGED_SLICE_WORD_ROTATION 31
