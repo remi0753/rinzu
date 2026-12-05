@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 ))]
 use anyhow::Context;
 use anyhow::{Result, anyhow, ensure};
-use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Signature, Value, types};
+use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Opcode, Signature, Value, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
@@ -49,13 +49,51 @@ fn physical_type(ty: &SourceAbiType) -> Result<AbiParam> {
     })
 }
 
+pub(super) fn decode_float(
+    builder: &mut FunctionBuilder,
+    ty: cranelift_codegen::ir::Type,
+    bits: Value,
+) -> Value {
+    // Reuse a floating-point producer when the word never crossed an ABI
+    // boundary. The canonical binary32 word includes a zero extension.
+    let bits = if ty == types::F32 {
+        unary_operand(builder, bits, Opcode::Uextend)
+            .filter(|value| builder.func.dfg.value_type(*value) == types::I32)
+            .unwrap_or_else(|| builder.ins().ireduce(types::I32, bits))
+    } else {
+        bits
+    };
+    if let Some(value) = unary_operand(builder, bits, Opcode::Bitcast)
+        && builder.func.dfg.value_type(value) == ty
+    {
+        return value;
+    }
+    builder.ins().bitcast(ty, MemFlagsData::new(), bits)
+}
+
+fn unary_operand(builder: &FunctionBuilder, value: Value, opcode: Opcode) -> Option<Value> {
+    let dfg = &builder.func.dfg;
+    let inst = dfg.value_def(value).inst()?;
+    (dfg.insts[inst].opcode() == opcode).then(|| dfg.inst_args(inst)[0])
+}
+
+pub(super) fn encode_float(builder: &mut FunctionBuilder, value: Value) -> Value {
+    if builder.func.dfg.value_type(value) == types::F32 {
+        let bits = builder
+            .ins()
+            .bitcast(types::I32, MemFlagsData::new(), value);
+        builder.ins().uextend(types::I64, bits)
+    } else {
+        builder
+            .ins()
+            .bitcast(types::I64, MemFlagsData::new(), value)
+    }
+}
+
 fn decode(builder: &mut FunctionBuilder, ty: &SourceAbiType, bits: Value) -> Result<Value> {
     let physical = physical_type(ty)?.value_type;
-    Ok(if physical == types::F64 {
-        builder.ins().bitcast(types::F64, MemFlagsData::new(), bits)
-    } else if physical == types::F32 {
-        let bits = builder.ins().ireduce(types::I32, bits);
-        builder.ins().bitcast(types::F32, MemFlagsData::new(), bits)
+    Ok(if physical.is_float() {
+        decode_float(builder, physical, bits)
     } else if physical == types::I64 {
         bits
     } else {
@@ -65,15 +103,8 @@ fn decode(builder: &mut FunctionBuilder, ty: &SourceAbiType, bits: Value) -> Res
 
 fn encode(builder: &mut FunctionBuilder, ty: &SourceAbiType, value: Value) -> Result<Value> {
     let physical = physical_type(ty)?.value_type;
-    Ok(if physical == types::F64 {
-        builder
-            .ins()
-            .bitcast(types::I64, MemFlagsData::new(), value)
-    } else if physical == types::F32 {
-        let bits = builder
-            .ins()
-            .bitcast(types::I32, MemFlagsData::new(), value);
-        builder.ins().uextend(types::I64, bits)
+    Ok(if physical.is_float() {
+        encode_float(builder, value)
     } else if physical == types::I64 {
         value
     } else if matches!(

@@ -38,20 +38,29 @@ static inline void rinzu_owner_transition_require(rinzu_owner_transition_t *owne
   if (!owner || owner->initialized != 1 || !rinzu_thread_equal(owner->owner, pthread_self()))
     _Exit(86);
 }
-static inline void rinzu_owner_transition_init(rinzu_owner_transition_t *owner) {
+static inline void rinzu_owner_transition_init_on(rinzu_owner_transition_t *owner,
+                                                  pthread_t thread) {
   if (!owner)
     _Exit(86);
   if (!owner->initialized) {
-    owner->owner = pthread_self();
+    owner->owner = thread;
     owner->initialized = 1;
     owner->state = RINZU_OWNER_MANAGED;
   }
-  rinzu_owner_transition_require(owner);
+  if (owner->initialized != 1 || !rinzu_thread_equal(owner->owner, thread))
+    _Exit(86);
 }
-static inline void rinzu_owner_transition_managed(rinzu_owner_transition_t *owner) {
-  rinzu_owner_transition_init(owner);
+static inline void rinzu_owner_transition_init(rinzu_owner_transition_t *owner) {
+  rinzu_owner_transition_init_on(owner, pthread_self());
+}
+static inline void rinzu_owner_transition_managed_on(rinzu_owner_transition_t *owner,
+                                                     pthread_t thread) {
+  rinzu_owner_transition_init_on(owner, thread);
   if (owner->state != RINZU_OWNER_MANAGED && owner->state != RINZU_OWNER_CALLBACK_MANAGED)
     _Exit(86);
+}
+static inline void rinzu_owner_transition_managed(rinzu_owner_transition_t *owner) {
+  rinzu_owner_transition_managed_on(owner, pthread_self());
 }
 static inline uint64_t rinzu_owner_activity_depth(rinzu_owner_transition_t *owner) {
   rinzu_owner_transition_init(owner);

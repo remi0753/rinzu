@@ -248,9 +248,10 @@ static __attribute__((noinline, cold)) void rinzu_managed_metadata_cache_charge(
   rinzu_resource_acquire(RINZU_RESOURCE_RUNTIME_CONTROL, bytes);
 }
 #endif
-static __attribute__((noinline,
-                      cold)) void rinzu_managed_owner_initialize(rinzu_managed_data_t *data) {
-  data->owner = pthread_self();
+static
+    __attribute__((noinline, cold)) void rinzu_managed_owner_initialize(rinzu_managed_data_t *data,
+                                                                        pthread_t thread) {
+  data->owner = thread;
   data->owner_initialized = 1;
   const char *cache = getenv("RINZU_MANAGED_LOOKUP_CACHE");
   data->lookup_cache_enabled = !cache || strcmp(cache, "0") != 0;
@@ -259,18 +260,22 @@ static __attribute__((noinline,
   const char *stress = getenv("RINZU_GC_STRESS");
   data->gc = rinzu_gc_policy_init(stress && strcmp(stress, "1") == 0);
 }
-static inline void rinzu_managed_owner(rinzu_managed_data_t *data) {
+static inline void rinzu_managed_owner_on(rinzu_managed_data_t *data, pthread_t thread) {
   if (!data->owner_initialized)
-    rinzu_managed_owner_initialize(data);
-  if (!rinzu_thread_equal(data->owner, pthread_self()))
+    rinzu_managed_owner_initialize(data, thread);
+  if (!rinzu_thread_equal(data->owner, thread))
     rinzu_failure_fatal();
+}
+static inline void rinzu_managed_owner(rinzu_managed_data_t *data) {
+  rinzu_managed_owner_on(data, pthread_self());
 }
 static inline void rinzu_managed_native_owner(rinzu_managed_data_t *data) {
   if (!data)
     rinzu_interop_fatal();
+  pthread_t thread = pthread_self();
   if (!data->owner_initialized)
-    rinzu_managed_owner_initialize(data);
-  if (!rinzu_thread_equal(data->owner, pthread_self()))
+    rinzu_managed_owner_initialize(data, thread);
+  if (!rinzu_thread_equal(data->owner, thread))
     rinzu_interop_fatal();
 }
 static inline void rinzu_managed_attach_roots(rinzu_managed_data_t *data,
@@ -1173,17 +1178,34 @@ rinzu_managed_validate_frame_owned(rinzu_managed_data_t *data, const rinzu_manag
 static inline int rinzu_managed_gc_due(const rinzu_managed_data_t *data) {
   return data->future_gc_due || rinzu_gc_due(&data->gc);
 }
-static inline void rinzu_managed_safepoint(rinzu_managed_data_t *data,
-                                           const rinzu_managed_roots_t *roots) {
-  rinzu_managed_owner(data);
+static inline void rinzu_managed_validate_root_owned(rinzu_managed_data_t *data,
+                                                     uint64_t identity) {
+  if (identity <= RINZU_MANAGED_HANDLE_BASE || identity > INT64_MAX)
+    return;
+  const rinzu_managed_lookup_entry_t *cache = data->lookup_cache;
+  if (cache &&
+      cache[(size_t)identity & (RINZU_MANAGED_LOOKUP_CACHE_CAPACITY - 1)].identity == identity)
+    return;
+  if (!rinzu_managed_lookup_uncached_owned(data, identity))
+    rinzu_failure_fatal();
+}
+static inline void rinzu_managed_safepoint_owned(rinzu_managed_data_t *data,
+                                                 const rinzu_managed_roots_t *roots) {
   if (data->live_views || data->view_allocations)
     rinzu_failure_fatal();
   if (roots->current && roots->current->writing)
     rinzu_failure_fatal();
-  if (roots->current && roots->current->count)
+  if (roots->current && roots->current->count == 1)
+    rinzu_managed_validate_root_owned(data, roots->current->roots[0]);
+  else if (roots->current && roots->current->count)
     rinzu_managed_validate_frame_owned(data, roots->current);
   if (rinzu_managed_gc_due(data))
     rinzu_managed_collect(data, roots);
+}
+static inline void rinzu_managed_safepoint(rinzu_managed_data_t *data,
+                                           const rinzu_managed_roots_t *roots) {
+  rinzu_managed_owner(data);
+  rinzu_managed_safepoint_owned(data, roots);
 }
 static inline void rinzu_managed_data_dispose(rinzu_managed_data_t *data) {
   rinzu_managed_owner(data);

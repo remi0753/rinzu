@@ -314,6 +314,7 @@ fn runtime_symbol_names(aot: &BaselineAotObject) -> Vec<String> {
         "observe_source",
         "has_failure",
         "function_entry",
+        "function_entry_roots",
         "publish_roots",
         "prepare_roots",
         "root_frame",

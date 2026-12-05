@@ -1,7 +1,9 @@
 //! Lower typed IR functions, control flow and runtime calls into Cranelift IR.
 use super::link_values::{LinkValue, LinkValues};
 use super::*;
-use rinzu_compiler::{AbiScalar, RootFrameReuse};
+use cranelift_codegen::ir::{Block, Type as ClifType, condcodes::FloatCC};
+use rinzu_compiler::{AbiScalar, DataOperation, RootFrameReuse};
+use rinzu_runtime::scalar::{Arithmetic, ScalarKind};
 
 // Private publication argument shared with aot_safepoint.c.
 const REUSE_ROOT_WORDS: i64 = i64::MIN;
@@ -98,6 +100,20 @@ pub(super) fn define_function<M: Module>(
                 ))
             })
             .collect();
+        // Fixed AOT images have no dispatch table replacement. References
+        // chosen at run time and lazily installed JIT bodies still resolve.
+        let mut direct_calls = HashMap::new();
+        if runtime_functions.fixed_dispatch {
+            for operation in function.blocks.iter().flat_map(|block| &block.operations) {
+                if let OperationKind::ManagedCall { target, .. } = &operation.kind
+                    && let Some(info) = functions.get(target).filter(|info| !info.is_async)
+                {
+                    direct_calls
+                        .entry(target.clone())
+                        .or_insert_with(|| module.declare_func_in_func(info.id, &mut context.func));
+                }
+            }
+        }
         // Frame proofs refer to indices in the pruned root vector. Targets
         // emitting the complete vector retain checked membership validation.
         let use_frame_proofs = runtime_functions.direct_c_context;
@@ -126,6 +142,7 @@ pub(super) fn define_function<M: Module>(
             option_switch_slots: HashMap::new(),
             option_switch_projections: runtime_functions.options.projections.get(&function.name),
             option_calls,
+            direct_calls,
             dead_temporary_roots: HashSet::new(),
             dead_local_roots: HashSet::new(),
             proven_frame_roots: use_frame_proofs
@@ -172,6 +189,9 @@ pub(super) fn define_function<M: Module>(
                 .declare_func_in_func(runtime_functions.observe_source, &mut context.func),
             failure: module.declare_func_in_func(runtime_functions.failure, &mut context.func),
             entry: module.declare_func_in_func(runtime_functions.entry, &mut context.func),
+            entry_roots: runtime_functions
+                .entry_roots
+                .map(|id| module.declare_func_in_func(id, &mut context.func)),
             publish_roots: module
                 .declare_func_in_func(runtime_functions.publish_roots, &mut context.func),
             prepare_roots: module
@@ -395,6 +415,7 @@ struct RuntimeFunctionRefs<'a> {
     option_switch_slots: HashMap<ValueId, cranelift_codegen::ir::StackSlot>,
     option_switch_projections: Option<&'a HashMap<ValueId, ValueId>>,
     option_calls: HashMap<String, cranelift_codegen::ir::FuncRef>,
+    direct_calls: HashMap<String, cranelift_codegen::ir::FuncRef>,
     dead_temporary_roots: HashSet<(BlockId, usize, ValueId)>,
     dead_local_roots: HashSet<(BlockId, usize, String)>,
     proven_frame_roots: HashSet<(BlockId, usize)>,
@@ -415,6 +436,7 @@ struct RuntimeFunctionRefs<'a> {
     observe_source: cranelift_codegen::ir::FuncRef,
     failure: cranelift_codegen::ir::FuncRef,
     entry: cranelift_codegen::ir::FuncRef,
+    entry_roots: Option<cranelift_codegen::ir::FuncRef>,
     publish_roots: cranelift_codegen::ir::FuncRef,
     prepare_roots: cranelift_codegen::ir::FuncRef,
     root_frame: Option<cranelift_codegen::ir::FuncRef>,
@@ -476,6 +498,26 @@ impl RuntimeFunctionRefs<'_> {
     fn type_number(&self, builder: &mut FunctionBuilder<'_>, ty: &Type) -> Result<Value> {
         let index = i64::try_from(self.data_schema.index(ty)?)?;
         Ok(self.number(builder, LinkValue::Type(index)))
+    }
+
+    fn live_root(&self, block: BlockId, operation: usize, root: &StackRoot) -> bool {
+        match root {
+            StackRoot::Value { value, .. } => !self
+                .dead_temporary_roots
+                .contains(&(block, operation, *value)),
+            StackRoot::Local { name, .. } => {
+                !self
+                    .dead_local_roots
+                    .contains(&(block, operation, name.clone()))
+            }
+        }
+    }
+
+    fn virtual_scalar_root(&self, root: &StackRoot) -> bool {
+        match root {
+            StackRoot::Value { value, .. } => self.virtual_options.scalar_values.contains(value),
+            StackRoot::Local { name, .. } => self.virtual_options.scalar_locals.contains(name),
+        }
     }
 }
 
@@ -779,9 +821,55 @@ fn lower_function(
         builder.def_var(*variable, zero);
     }
     let function_id = runtime.number(builder, LinkValue::Function(i64::try_from(function_index)?));
-    let entered = builder
-        .ins()
-        .call(runtime.entry, &[context_value, function_id]);
+    let fused_entry = runtime
+        .entry_roots
+        .and_then(|call| entry_root_poll(function, &runtime).map(|poll| (call, poll)));
+    let entered = if let Some((call, poll)) = &fused_entry {
+        let range = poll.range;
+        let file = runtime
+            .source_ids
+            .get(&range.file_id.0)
+            .copied()
+            .unwrap_or(u64::from(range.file_id.0));
+        ensure!(
+            file <= u64::from(u32::MAX) && range.start_byte <= range.end_byte,
+            "invalid entry poll source position"
+        );
+        let file = runtime.number(builder, LinkValue::SourceFile(file as i64));
+        let span = u64::from(range.start_byte) | (u64::from(range.end_byte) << 32);
+        let span = runtime.number(builder, LinkValue::SourceSpan(span as i64));
+        let roots: Vec<_> = poll
+            .parameters
+            .iter()
+            .map(|index| index.map_or(zero, |index| builder.block_params(entry)[index + 1]))
+            .collect();
+        let words = match roots.as_slice() {
+            [word] => *word,
+            _ => stack_array(builder, &roots)?,
+        };
+        let count = builder
+            .ins()
+            .iconst(types::I64, i64::try_from(roots.len())?);
+        let reset_origin = builder
+            .ins()
+            .iconst(types::I64, i64::from(poll.reset_origin));
+        builder.ins().call(
+            *call,
+            &[
+                context_value,
+                function_id,
+                file,
+                span,
+                words,
+                count,
+                reset_origin,
+            ],
+        )
+    } else {
+        builder
+            .ins()
+            .call(runtime.entry, &[context_value, function_id])
+    };
     // The C runtime returns a context-owned source address with its immutable
     // trace mode in the low bit. No pointer into JIT data is retained.
     let descriptor = builder.inst_results(entered)[0];
@@ -799,8 +887,12 @@ fn lower_function(
             })
         });
         needs_frame.then(|| {
-            let call = builder.ins().call(entry, &[context_value]);
-            builder.inst_results(call)[0]
+            if runtime.direct_source {
+                native_poll::current_frame(builder, context_value)
+            } else {
+                let call = builder.ins().call(entry, &[context_value]);
+                builder.inst_results(call)[0]
+            }
         })
     });
 
@@ -845,7 +937,7 @@ fn lower_function(
         &runtime.virtual_options,
     );
     let inline_poll = field_data
-        .filter(|_| root_frame.is_some() && !root_publications.is_empty())
+        .filter(|_| root_frame.is_some())
         .map(|data| native_poll::Poll::new(builder, context_value, data));
     let mut native_flow = runtime.direct_source.then(|| NativeFlow::new(function));
     for block in &function.blocks {
@@ -931,6 +1023,9 @@ fn lower_function(
             &value_types,
             &mut integer_ranges,
             &root_publications,
+            fused_entry
+                .as_ref()
+                .and_then(|(_, poll)| (block.id == function.entry).then_some(poll.index)),
             is_cleanup,
             next_source,
             clear_entry,
@@ -1022,6 +1117,82 @@ impl NativeSource {
     }
 }
 
+struct EntryRootPoll {
+    index: usize,
+    range: rinzu_compiler::SourceRange,
+    parameters: Vec<Option<usize>>,
+    reset_origin: bool,
+}
+
+fn entry_root_poll(
+    function: &IrFunction,
+    runtime: &RuntimeFunctionRefs<'_>,
+) -> Option<EntryRootPoll> {
+    if function.is_async {
+        return None;
+    }
+    let entry = function
+        .blocks
+        .iter()
+        .find(|block| block.id == function.entry)?;
+    let index = entry.operations.windows(2).position(|pair| {
+        matches!(&pair[0].kind, OperationKind::CancellationPoll { cleanup_chain } if cleanup_chain.is_empty())
+            && matches!(&pair[1].kind, OperationKind::GcSafepoint { reason: rinzu_compiler::PollReason::FunctionEntry, .. })
+            && pair[0].range == pair[1].range
+    })? + 1;
+    let (prefix, polling) = entry.operations.split_at(index - 1);
+    let cancellation = polling[0].unwind.as_ref();
+    if prefix.iter().any(|op| op.unwind.is_some())
+        || polling[1].unwind.is_some()
+        || cancellation
+            .is_some_and(|plan| !plan.finally.is_empty() || !plan.release_native_calls.is_empty())
+    {
+        return None;
+    }
+    let cleanup_scopes = &runtime.unwind.as_ref()?.cleanup_scopes;
+    let mut values = HashMap::new();
+    let mut locals = HashMap::new();
+    // Only parameter binding can precede the fused entry poll. None of these
+    // operations observes the source or can change the published words.
+    for op in prefix {
+        match &op.kind {
+            OperationKind::EnterScope { scope } if !cleanup_scopes.contains(scope) => {}
+            OperationKind::Parameter { index } => {
+                values.insert(op.result.as_ref()?.id, *index as usize);
+            }
+            OperationKind::StoreLocal { name, value } => {
+                locals.insert(name, *values.get(value)?);
+            }
+            _ => return None,
+        }
+    }
+    let poll = &entry.operations[index];
+    let OperationKind::GcSafepoint { stack_map, .. } = &poll.kind else {
+        return None;
+    };
+    let parameters = stack_map
+        .roots
+        .iter()
+        .filter(|root| runtime.live_root(entry.id, index, root))
+        .map(|root| {
+            if runtime.virtual_scalar_root(root) {
+                return Some(None);
+            }
+            let parameter = match root {
+                StackRoot::Value { value, .. } => values.get(value),
+                StackRoot::Local { name, .. } => locals.get(name),
+            }?;
+            Some(Some(*parameter))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(EntryRootPoll {
+        index,
+        range: poll.range,
+        parameters,
+        reset_origin: runtime.source_async.is_some() && cancellation.is_some(),
+    })
+}
+
 fn records_source(operation: &rinzu_compiler::Operation) -> bool {
     // These operations only select an SSA input or materialize bits:
     // no failure, allocation, callback or trace observation can occur.
@@ -1061,6 +1232,7 @@ fn lower_block_operations<'a>(
     value_types: &HashMap<ValueId, rinzu_compiler::Type>,
     integer_ranges: &mut integer_ranges::IntegerRanges<'_>,
     root_publications: &HashMap<(BlockId, usize), RootFrameReuse>,
+    entry_poll: Option<usize>,
     is_cleanup: bool,
     next_source: bool,
     mut pending_clear: bool,
@@ -1076,8 +1248,31 @@ fn lower_block_operations<'a>(
     let mut cleanup_chain = Vec::new();
     let mut indexed_tag = None;
     let mut option_roots = None;
+    let mut published_entry = None;
     let last_source = block.operations.iter().rposition(records_source);
     for (operation_index, operation) in block.operations.iter().enumerate() {
+        let fused_entry = entry_poll == Some(operation_index);
+        let fused_cancellation = entry_poll == Some(operation_index + 1);
+        // Retain the entry vector only through straight-line operations that
+        // cannot collect, reenter, or write the physical root frame.
+        if !matches!(
+            operation.kind,
+            OperationKind::EnterScope { .. }
+                | OperationKind::Parameter { .. }
+                | OperationKind::DeclareLocal { .. }
+                | OperationKind::LoadLocal { .. }
+                | OperationKind::StoreLocal { .. }
+                | OperationKind::Constant(
+                    ConstantValue::Unit
+                        | ConstantValue::Int(_)
+                        | ConstantValue::Bool(_)
+                        | ConstantValue::Float(_)
+                )
+                | OperationKind::CancellationPoll { .. }
+                | OperationKind::GcSafepoint { .. }
+        ) {
+            published_entry = None;
+        }
         let owner_proven = runtime
             .proven_owner_operations
             .contains(&(block.id, operation_index));
@@ -1132,11 +1327,29 @@ fn lower_block_operations<'a>(
                 operator: UnaryOperator::Negate,
                 operand,
                 ..
-            } if value_types[operand].scalar() == Some(AbiScalar::I64) => {
-                Some(NativeScalar::Negate {
-                    overflow_check: !integer_ranges.proves_negation(*operand),
-                })
-            }
+            } => value_types[operand].scalar().and_then(|scalar| {
+                let kind = crate::scalar_backend::kind(scalar);
+                if kind.signed() {
+                    Some(NativeScalar::Integer {
+                        kind,
+                        operation: Arithmetic::Negate,
+                        overflow_check: kind != ScalarKind::I64
+                            || !integer_ranges.proves_negation(*operand),
+                    })
+                } else {
+                    float_type(scalar).map(|ty| NativeScalar::FloatUnary(ty, FloatUnary::Negate))
+                }
+            }),
+            OperationKind::DataOperation {
+                kind,
+                argument_types,
+                ..
+            } if kind.is_infallible_numeric() => Some(NativeScalar::intrinsic(
+                *kind,
+                argument_types[0]
+                    .scalar()
+                    .expect("checked numeric intrinsic"),
+            )),
             _ => None,
         };
         let native_scalar = native_operation.is_some();
@@ -1205,6 +1418,7 @@ fn lower_block_operations<'a>(
         let pure_source_overwritten =
             runtime.direct_source && replaced && operation.unwind.is_none() && local_operation;
         if option_roots.is_none()
+            && !fused_entry
             && !source_at_safepoint
             && !pure_source_overwritten
             && records_source(operation)
@@ -1248,6 +1462,7 @@ fn lower_block_operations<'a>(
         if let Some(async_runtime) = &runtime.source_async
             && operation.unwind.is_some()
             && option_roots.is_none()
+            && !fused_cancellation
         {
             let future = if let OperationKind::Await { future, .. } = operation.kind {
                 Some(value_of(values, future)?)
@@ -1411,15 +1626,21 @@ fn lower_block_operations<'a>(
                 Some(value)
             }
             OperationKind::ListElement { operand, index } => {
-                let ty = runtime.type_number(builder, &value_types[operand])?;
+                let input_type = &value_types[operand];
+                let ty = runtime.type_number(builder, input_type)?;
                 let operand = value_of(values, *operand)?;
                 let index = value_of(values, *index)?;
                 let variant = builder.ins().iconst(types::I64, -1);
-                let call = builder.ins().call(
-                    owner_helper(runtime, "project", runtime.project, owner_proven),
-                    &[context_value, operand, ty, variant, index],
-                );
-                let result = builder.inst_results(call)[0];
+                let entry = owner_helper(runtime, "project", runtime.project, owner_proven);
+                let args = [context_value, operand, ty, variant, index];
+                let result = if let Some(data) = field_data.filter(|_| owner_proven)
+                    && native_list::has_stable_elements(runtime.data_schema, input_type)
+                {
+                    native_list::read(builder, data, operand, ty, Some(index), entry, &args)
+                } else {
+                    let call = builder.ins().call(entry, &args);
+                    builder.inst_results(call)[0]
+                };
                 branch_after_runtime_call(
                     builder,
                     runtime,
@@ -1732,6 +1953,9 @@ fn lower_block_operations<'a>(
                     let call = builder.ins().call(entry, &call_arguments);
                     indexed_tag = Some(builder.inst_results(call)[0]);
                     builder.inst_results(call)[1]
+                } else if let Some(&entry) = runtime.direct_calls.get(target) {
+                    let call = builder.ins().call(entry, &call_arguments);
+                    builder.inst_results(call)[0]
                 } else {
                     let function_index = runtime.number(
                         builder,
@@ -1759,15 +1983,16 @@ fn lower_block_operations<'a>(
                         function.failure,
                         operation_cleanup,
                     )?;
+                } else {
+                    branch_after_runtime_call(
+                        builder,
+                        runtime,
+                        context_value,
+                        blocks,
+                        function.failure,
+                        operation_cleanup,
+                    );
                 }
-                branch_after_runtime_call(
-                    builder,
-                    runtime,
-                    context_value,
-                    blocks,
-                    function.failure,
-                    operation_cleanup,
-                );
                 Some(value)
             }
             OperationKind::TaskControl { kind, future } => {
@@ -1783,6 +2008,30 @@ fn lower_block_operations<'a>(
                 Some(builder.inst_results(call)[0])
             }
             OperationKind::DataOperation {
+                arguments,
+                cleanup_chain: operation_cleanup,
+                ..
+            } if native_scalar => {
+                let operand = value_of(values, arguments[0])?;
+                let right = if let Some(right) = arguments.get(1) {
+                    value_of(values, *right)?
+                } else {
+                    operand
+                };
+                Some(native_operation.unwrap().lower(
+                    builder,
+                    operand,
+                    right,
+                    runtime,
+                    context_value,
+                    blocks,
+                    function.failure,
+                    operation_cleanup,
+                    deferred_source,
+                    pending_clear,
+                ))
+            }
+            OperationKind::DataOperation {
                 kind,
                 arguments,
                 argument_types,
@@ -1794,7 +2043,6 @@ fn lower_block_operations<'a>(
                     .map(|id| value_of(values, *id))
                     .collect::<Result<Vec<_>>>()?;
                 // Keep roots and failure routing at the same IR site.
-                use rinzu_compiler::DataOperation;
                 let reset_origin = runtime.source_async.is_some() && operation.unwind.is_some();
                 let mut reused_roots = false;
                 let mut fresh_roots = None;
@@ -1909,6 +2157,28 @@ fn lower_block_operations<'a>(
                             );
                             inline_payload = Some(payload);
                             tag
+                        } else if *kind == DataOperation::ListGet
+                            && publication.is_some()
+                            && let Some(poll) = inline_poll
+                            && native_list::has_stable_elements(
+                                runtime.data_schema,
+                                &argument_types[0],
+                            )
+                        {
+                            let (tag, payload) = native_list::get_option(
+                                builder,
+                                poll,
+                                fresh_roots,
+                                pending_clear,
+                                reset_origin,
+                                selector,
+                                &argument_values,
+                                entry,
+                                &arguments,
+                                slot,
+                            );
+                            inline_payload = Some(payload);
+                            tag
                         } else if *kind == DataOperation::MapGet
                             && publication.is_some()
                             && let (Some(poll), Some(key_kind)) =
@@ -1991,18 +2261,47 @@ fn lower_block_operations<'a>(
                     }
                     DataOperation::ListLength | DataOperation::MapLength => {
                         let ty = runtime.type_number(builder, &argument_types[0])?;
-                        let call = builder.ins().call(
-                            owner_helper(
-                                runtime,
-                                "collection_length",
-                                runtime.collection_length,
-                                owner_proven,
-                            ),
-                            &[context_value, argument_values[0], ty],
+                        let entry = owner_helper(
+                            runtime,
+                            "collection_length",
+                            runtime.collection_length,
+                            owner_proven,
                         );
-                        builder.inst_results(call)[0]
+                        let args = [context_value, argument_values[0], ty];
+                        if *kind == DataOperation::ListLength
+                            && let Some(data) = field_data.filter(|_| owner_proven)
+                        {
+                            native_list::read(
+                                builder,
+                                data,
+                                argument_values[0],
+                                ty,
+                                None,
+                                entry,
+                                &args,
+                            )
+                        } else {
+                            let call = builder.ins().call(entry, &args);
+                            builder.inst_results(call)[0]
+                        }
                     }
                     _ => {
+                        let guarded = if owner_proven
+                            && let [left, right] = argument_values.as_slice()
+                            && let Some(scalar) = argument_types[0].scalar()
+                        {
+                            native_number::checked_intrinsic(
+                                builder,
+                                crate::scalar_backend::kind(scalar),
+                                *kind,
+                                *left,
+                                *right,
+                            )
+                        } else {
+                            None
+                        };
+                        let ready = guarded
+                            .map(|(value, invalid)| guard_native_value(builder, value, invalid));
                         let result =
                             runtime.type_number(builder, &operation.result.as_ref().unwrap().ty)?;
                         let op = builder.ins().iconst(types::I64, *kind as i64);
@@ -2022,7 +2321,8 @@ fn lower_block_operations<'a>(
                             ),
                             &[context_value, op, result, type_array, argument_array, count],
                         );
-                        builder.inst_results(call)[0]
+                        let value = builder.inst_results(call)[0];
+                        join_native_value(builder, value, ready)
                     }
                 };
                 if publication.is_some() {
@@ -2171,36 +2471,15 @@ fn lower_block_operations<'a>(
                 // temporary aliases. Other sites retain the original mask order.
                 let mut live = Vec::new();
                 for root in &stack_map.roots {
-                    if let StackRoot::Value { value, .. } = root
-                        && (publication.is_some()
-                            || runtime.dead_temporary_roots.contains(&(
-                                block.id,
-                                operation_index,
-                                *value,
-                            )))
-                    {
-                        continue;
-                    }
-                    if let StackRoot::Local { name, .. } = root
-                        && runtime.dead_local_roots.contains(&(
-                            block.id,
-                            operation_index,
-                            name.clone(),
-                        ))
+                    if !runtime.live_root(block.id, operation_index, root)
+                        || (publication.is_some() && matches!(root, StackRoot::Value { .. }))
                     {
                         continue;
                     }
                     let root = match root {
                         // Keep the verified root vector's membership mask
                         // aligned. A virtual scalar contributes an empty root.
-                        StackRoot::Value { value, .. }
-                            if runtime.virtual_options.scalar_values.contains(value) =>
-                        {
-                            builder.ins().iconst(types::I64, 0)
-                        }
-                        StackRoot::Local { name, .. }
-                            if runtime.virtual_options.scalar_locals.contains(name) =>
-                        {
+                        root if runtime.virtual_scalar_root(root) => {
                             builder.ins().iconst(types::I64, 0)
                         }
                         StackRoot::Value { value, .. } => value_of(values, *value)?,
@@ -2209,12 +2488,17 @@ fn lower_block_operations<'a>(
                     builder.declare_value_needs_stack_map(root);
                     live.push(root);
                 }
-                let unchecked = if publication.is_some() {
+                let entry_matches = published_entry.take().is_some_and(|roots| roots == live)
+                    && owner_proven
+                    && !is_cleanup
+                    && !live.is_empty();
+                let unchecked = if publication.is_some() || entry_matches {
                     0
                 } else {
                     unchecked_frame_roots(runtime, block.id, operation_index, live.len())
                 };
-                let reuse = publication == Some(&RootFrameReuse::Reuse) && owner_proven;
+                let reuse =
+                    owner_proven && (publication == Some(&RootFrameReuse::Reuse) || entry_matches);
                 if root_frame.is_some()
                     && owner_proven
                     && !is_cleanup
@@ -2238,7 +2522,11 @@ fn lower_block_operations<'a>(
                             && publication == Some(&RootFrameReuse::ReuseIfCountMatches)
                     })
                     .map(|frame| native_poll::frame_count_matches(builder, frame, count));
-                let status = if live.is_empty() {
+                let status = if fused_entry {
+                    // The prologue completed this same publication and poll.
+                    published_entry = Some(live);
+                    failure_status(builder, runtime, context_value)
+                } else if live.is_empty() {
                     // The compiler knows there is nothing to store. Keep the
                     // safepoint checks/GC without a prepare/commit round trip.
                     let empty = builder.ins().iconst(types::I64, 0);
@@ -2281,7 +2569,7 @@ fn lower_block_operations<'a>(
                         }
                     }
                     if let Some(publish) = runtime.publish_root_frame {
-                        let unchecked = builder.ins().iconst(types::I64, unchecked as i64);
+                        let mask = builder.ins().iconst(types::I64, unchecked as i64);
                         let encoded = if reuse {
                             builder.ins().bor_imm_s(count, REUSE_ROOT_WORDS)
                         } else if let Some(reused) = reuse_if_count {
@@ -2292,16 +2580,11 @@ fn lower_block_operations<'a>(
                         };
                         let entry =
                             owner_helper(runtime, "publish_root_frame", publish, owner_proven);
-                        let args = [context_value, encoded, unchecked];
-                        // A proven backedge can commit the new count inline
+                        let args = [context_value, encoded, mask];
+                        // A proven publication can commit the new count inline
                         // after the root words have been stored in its frame.
-                        let fresh = root_frame.filter(|_| {
-                            !reuse
-                                && owner_proven
-                                && publication.is_some()
-                                && *reason == rinzu_compiler::PollReason::LoopBackedge
-                                && !is_cleanup
-                        });
+                        let fresh = root_frame
+                            .filter(|_| !reuse && owner_proven && !is_cleanup && unchecked == 0);
                         if (reuse || fresh.is_some())
                             && let Some(poll) = inline_poll
                         {
@@ -2929,51 +3212,25 @@ fn lower_block_operations<'a>(
                 cleanup_chain,
                 ..
             } => {
-                let source = source.scalar().unwrap();
-                let target = operation.result.as_ref().unwrap().ty.scalar().unwrap();
+                let source = crate::scalar_backend::kind(source.scalar().unwrap());
+                let target = crate::scalar_backend::kind(
+                    operation.result.as_ref().unwrap().ty.scalar().unwrap(),
+                );
                 let operand = value_of(values, *operand)?;
-                // A nonnegative U8 word already has the I64 representation.
-                // Keep the generic conversion on out-of-range words and route
-                // pending errors at this same operation on either path.
-                let widened =
-                    if runtime.direct_source && source == AbiScalar::U8 && target == AbiScalar::I64
-                    {
-                        let ready = builder.create_block();
-                        builder.append_block_param(ready, types::I64);
-                        let fallback = builder.create_block();
-                        builder.set_cold_block(fallback);
-                        let fits =
-                            builder
-                                .ins()
-                                .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, operand, 0);
-                        builder
-                            .ins()
-                            .brif(fits, ready, &[operand.into()], fallback, &[]);
-                        builder.switch_to_block(fallback);
-                        builder.seal_block(fallback);
-                        Some(ready)
-                    } else {
-                        None
-                    };
-                let source = builder.ins().iconst(
-                    types::I64,
-                    i64::from(crate::scalar_backend::kind(source) as u32),
-                );
-                let target = builder.ins().iconst(
-                    types::I64,
-                    i64::from(crate::scalar_backend::kind(target) as u32),
-                );
-                let call = builder.ins().call(
-                    runtime.scalar_convert,
-                    &[context_value, source, target, operand],
-                );
-                let mut value = builder.inst_results(call)[0];
-                if let Some(ready) = widened {
-                    builder.ins().jump(ready, &[value.into()]);
-                    builder.switch_to_block(ready);
-                    builder.seal_block(ready);
-                    value = builder.block_params(ready)[0];
-                }
+                let (word, invalid) = native_number::convert(builder, source, target, operand);
+                let value = if let Some(invalid) = invalid {
+                    let ready = guard_native_value(builder, word, invalid);
+                    let source = builder.ins().iconst(types::I64, i64::from(source as u32));
+                    let target = builder.ins().iconst(types::I64, i64::from(target as u32));
+                    let call = builder.ins().call(
+                        runtime.scalar_convert,
+                        &[context_value, source, target, operand],
+                    );
+                    let value = builder.inst_results(call)[0];
+                    join_native_value(builder, value, Some(ready))
+                } else {
+                    word
+                };
                 branch_after_error_call(
                     builder,
                     runtime,
@@ -3066,11 +3323,14 @@ fn lower_block_operations<'a>(
         // the pending slot on every continuation.
         pending_clear = runtime.direct_source
             && (native_scalar
+                || fused_entry
                 || matches!(
                     operation.kind,
                     OperationKind::Field { .. }
                         | OperationKind::StoreField { .. }
+                        | OperationKind::ListElement { .. }
                         | OperationKind::DataOperation { .. }
+                        | OperationKind::ManagedCall { .. }
                         | OperationKind::EnumPayload { .. }
                         | OperationKind::CheckLocal { .. }
                 )
@@ -3440,20 +3700,121 @@ fn lower_constant(
     }
 }
 
+fn float_type(scalar: AbiScalar) -> Option<ClifType> {
+    match scalar {
+        AbiScalar::F32 => Some(types::F32),
+        AbiScalar::F64 => Some(types::F64),
+        _ => None,
+    }
+}
+
+/// Start the cold runtime path while carrying the native word on success.
+fn guard_native_value(builder: &mut FunctionBuilder<'_>, word: Value, invalid: Value) -> Block {
+    let slow = builder.create_block();
+    let ready = builder.create_block();
+    builder.set_cold_block(slow);
+    builder.append_block_param(ready, types::I64);
+    builder
+        .ins()
+        .brif(invalid, slow, &[], ready, &[word.into()]);
+    builder.switch_to_block(slow);
+    builder.seal_block(slow);
+    ready
+}
+
+fn join_native_value(
+    builder: &mut FunctionBuilder<'_>,
+    value: Value,
+    ready: Option<Block>,
+) -> Value {
+    let Some(ready) = ready else { return value };
+    builder.ins().jump(ready, &[value.into()]);
+    builder.switch_to_block(ready);
+    builder.seal_block(ready);
+    builder.block_params(ready)[0]
+}
+
+enum FloatUnary {
+    Negate,
+    Abs,
+    Sqrt,
+    IsNan,
+}
+
+impl FloatUnary {
+    fn lower(self, builder: &mut FunctionBuilder<'_>, ty: ClifType, operand: Value) -> Value {
+        let operand = native_abi::decode_float(builder, ty, operand);
+        let value = match self {
+            Self::Negate => builder.ins().fneg(operand),
+            Self::Abs => builder.ins().fabs(operand),
+            Self::Sqrt => builder.ins().sqrt(operand),
+            Self::IsNan => {
+                let unordered = builder.ins().fcmp(FloatCC::Unordered, operand, operand);
+                return builder.ins().uextend(types::I64, unordered);
+            }
+        };
+        native_abi::encode_float(builder, value)
+    }
+}
+
+enum FloatBinary {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Compare(FloatCC),
+}
+
+impl FloatBinary {
+    fn new(operator: BinaryOperator) -> Option<Self> {
+        Some(match operator {
+            BinaryOperator::Add => Self::Add,
+            BinaryOperator::Subtract => Self::Subtract,
+            BinaryOperator::Multiply => Self::Multiply,
+            BinaryOperator::Divide => Self::Divide,
+            BinaryOperator::Equal => Self::Compare(FloatCC::Equal),
+            BinaryOperator::NotEqual => Self::Compare(FloatCC::NotEqual),
+            BinaryOperator::Less => Self::Compare(FloatCC::LessThan),
+            BinaryOperator::LessEqual => Self::Compare(FloatCC::LessThanOrEqual),
+            BinaryOperator::Greater => Self::Compare(FloatCC::GreaterThan),
+            BinaryOperator::GreaterEqual => Self::Compare(FloatCC::GreaterThanOrEqual),
+            BinaryOperator::Remainder | BinaryOperator::And | BinaryOperator::Or => return None,
+        })
+    }
+
+    fn lower(
+        self,
+        builder: &mut FunctionBuilder<'_>,
+        ty: ClifType,
+        left: Value,
+        right: Value,
+    ) -> Value {
+        let left = native_abi::decode_float(builder, ty, left);
+        let right = native_abi::decode_float(builder, ty, right);
+        let value = match self {
+            Self::Add => builder.ins().fadd(left, right),
+            Self::Subtract => builder.ins().fsub(left, right),
+            Self::Multiply => builder.ins().fmul(left, right),
+            Self::Divide => builder.ins().fdiv(left, right),
+            Self::Compare(condition) => {
+                let compared = builder.ins().fcmp(condition, left, right);
+                return builder.ins().uextend(types::I64, compared);
+            }
+        };
+        native_abi::encode_float(builder, value)
+    }
+}
+
 enum NativeScalar {
     Compare(IntCC),
-    Add {
+    FloatBinary(ClifType, FloatBinary),
+    FloatUnary(ClifType, FloatUnary),
+    Integer {
+        kind: ScalarKind,
+        operation: Arithmetic,
         overflow_check: bool,
     },
-    Subtract {
-        overflow_check: bool,
-    },
-    Multiply {
-        overflow_check: bool,
-    },
-    Negate {
-        overflow_check: bool,
-    },
+    Bitwise(ScalarKind, DataOperation),
     DivideConstant,
     RemainderConstant,
     DivideByPowerOfTwo {
@@ -3468,6 +3829,16 @@ enum NativeScalar {
 }
 
 impl NativeScalar {
+    fn intrinsic(kind: DataOperation, scalar: AbiScalar) -> Self {
+        let float = match kind {
+            DataOperation::MathAbs => FloatUnary::Abs,
+            DataOperation::MathSqrt => FloatUnary::Sqrt,
+            DataOperation::FloatIsNan => FloatUnary::IsNan,
+            _ => return Self::Bitwise(crate::scalar_backend::kind(scalar), kind),
+        };
+        Self::FloatUnary(float_type(scalar).expect("checked float intrinsic"), float)
+    }
+
     fn new(
         builder: &FunctionBuilder<'_>,
         operator: BinaryOperator,
@@ -3478,10 +3849,11 @@ impl NativeScalar {
         dividend: Option<(Value, i64)>,
     ) -> Option<Self> {
         let scalar = ty.scalar()?;
-        let signed = matches!(
-            scalar,
-            AbiScalar::I8 | AbiScalar::I16 | AbiScalar::I32 | AbiScalar::I64
-        );
+        if let Some(ty) = float_type(scalar) {
+            return FloatBinary::new(operator).map(|operator| Self::FloatBinary(ty, operator));
+        }
+        let kind = crate::scalar_backend::kind(scalar);
+        let signed = kind.signed();
         // Typed scalar values are sign/zero extended at ingress and on conversion.
         let condition = match operator {
             BinaryOperator::Equal if ty.is_integer() || scalar == AbiScalar::Bool => {
@@ -3505,49 +3877,47 @@ impl NativeScalar {
         if let Some(condition) = condition {
             return Some(Self::Compare(condition));
         }
-        if scalar != AbiScalar::I64 {
+        if !kind.integer() {
             return None;
         }
-        match operator {
-            BinaryOperator::Add => Some(Self::Add {
-                overflow_check: !bounded,
-            }),
-            BinaryOperator::Subtract => Some(Self::Subtract {
-                overflow_check: !bounded,
-            }),
-            BinaryOperator::Multiply => Some(Self::Multiply {
-                overflow_check: !bounded,
-            }),
-            BinaryOperator::Divide | BinaryOperator::Remainder => {
-                let inst = builder.func.dfg.value_def(right).inst()?;
-                let cranelift_codegen::ir::InstructionData::UnaryImm {
-                    opcode: cranelift_codegen::ir::Opcode::Iconst,
-                    imm,
-                } = builder.func.dfg.insts[inst]
-                else {
-                    return None;
-                };
-                let divisor = imm.bits();
-                if divisor == 0 || divisor == -1 {
-                    return None;
-                }
-                let power_of_two = divisor > 0 && (divisor as u64).is_power_of_two();
-                Some(match (operator, power_of_two) {
-                    (BinaryOperator::Divide, true) => Self::DivideByPowerOfTwo {
-                        divisor,
-                        nonnegative,
-                    },
-                    (BinaryOperator::Remainder, true) => Self::RemainderByPowerOfTwo {
-                        divisor,
-                        dividend,
-                        nonnegative,
-                    },
-                    (BinaryOperator::Divide, false) => Self::DivideConstant,
-                    _ => Self::RemainderConstant,
-                })
-            }
-            _ => None,
+        let operation = match operator {
+            BinaryOperator::Add => Arithmetic::Add,
+            BinaryOperator::Subtract => Arithmetic::Subtract,
+            BinaryOperator::Multiply => Arithmetic::Multiply,
+            BinaryOperator::Divide => Arithmetic::Divide,
+            BinaryOperator::Remainder => Arithmetic::Remainder,
+            _ => return None,
+        };
+        if kind == ScalarKind::I64
+            && matches!(operation, Arithmetic::Divide | Arithmetic::Remainder)
+            && let Some(inst) = builder.func.dfg.value_def(right).inst()
+            && let cranelift_codegen::ir::InstructionData::UnaryImm {
+                opcode: cranelift_codegen::ir::Opcode::Iconst,
+                imm,
+            } = builder.func.dfg.insts[inst]
+            && !matches!(imm.bits(), 0 | -1)
+        {
+            let divisor = imm.bits();
+            let power_of_two = divisor > 0 && (divisor as u64).is_power_of_two();
+            return Some(match (operation, power_of_two) {
+                (Arithmetic::Divide, true) => Self::DivideByPowerOfTwo {
+                    divisor,
+                    nonnegative,
+                },
+                (Arithmetic::Remainder, true) => Self::RemainderByPowerOfTwo {
+                    divisor,
+                    dividend,
+                    nonnegative,
+                },
+                (Arithmetic::Divide, false) => Self::DivideConstant,
+                _ => Self::RemainderConstant,
+            });
         }
+        Some(Self::Integer {
+            kind,
+            operation,
+            overflow_check: !bounded,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3570,6 +3940,12 @@ impl NativeScalar {
                 let value = builder.ins().uextend(types::I64, compared);
                 (value, None)
             }
+            Self::FloatBinary(ty, operator) => (operator.lower(builder, ty, left, right), None),
+            Self::FloatUnary(ty, operator) => (operator.lower(builder, ty, left), None),
+            Self::Bitwise(kind, operation) => (
+                native_number::bitwise(builder, kind, operation, left, right),
+                None,
+            ),
             Self::DivideConstant => (builder.ins().sdiv(left, right), None),
             Self::RemainderConstant => (builder.ins().srem(left, right), None),
             Self::DivideByPowerOfTwo {
@@ -3613,63 +3989,32 @@ impl NativeScalar {
                 };
                 (value, None)
             }
-            Self::Add {
-                overflow_check: false,
-            } => (builder.ins().iadd(left, right), None),
-            Self::Subtract {
-                overflow_check: false,
-            } => (builder.ins().isub(left, right), None),
-            Self::Multiply {
-                overflow_check: false,
-            } => (builder.ins().imul(left, right), None),
-            Self::Negate {
-                overflow_check: false,
-            } => (builder.ins().ineg(left), None),
-            Self::Add { .. }
-            | Self::Subtract { .. }
-            | Self::Multiply { .. }
-            | Self::Negate { .. } => {
-                let (value, overflow, code) = match self {
-                    Self::Add { .. } => {
-                        let (value, overflow) = builder.ins().sadd_overflow(left, right);
-                        (value, overflow, OP_ADD)
-                    }
-                    Self::Subtract { .. } => {
-                        let (value, overflow) = builder.ins().ssub_overflow(left, right);
-                        (value, overflow, OP_SUBTRACT)
-                    }
-                    Self::Negate { .. } => {
-                        let (value, overflow) = builder.ins().ssub_overflow(right, left);
-                        (value, overflow, OP_NEGATE)
-                    }
-                    Self::Multiply { .. } => {
-                        let (value, overflow) = builder.ins().smul_overflow(left, right);
-                        (value, overflow, OP_MULTIPLY)
-                    }
-                    _ => unreachable!(),
-                };
-                (value, Some((overflow, code)))
+            Self::Integer {
+                kind,
+                operation,
+                overflow_check,
+            } => {
+                let (value, fault) = native_number::arithmetic(
+                    builder,
+                    kind,
+                    operation,
+                    left,
+                    right,
+                    overflow_check,
+                );
+                (value, fault.map(|condition| (condition, kind, operation)))
             }
         };
-        let (value, overflow) = checked;
-        let value = if let Some((overflow, code)) = overflow {
-            let slow = builder.create_block();
-            let result = builder.create_block();
-            builder.set_cold_block(slow);
-            builder.append_block_param(result, types::I64);
-            builder
-                .ins()
-                .brif(overflow, slow, &[], result, &[value.into()]);
-            builder.switch_to_block(slow);
-            builder.seal_block(slow);
+        let (value, fault) = checked;
+        let value = if let Some((condition, kind, operation)) = fault {
+            let ready = guard_native_value(builder, value, condition);
             if let Some(source) = source {
                 source.record(builder, runtime, context);
             }
-            let kind = builder.ins().iconst(
-                types::I64,
-                i64::from(crate::scalar_backend::kind(AbiScalar::I64) as u32),
-            );
-            let code = builder.ins().iconst(types::I64, code);
+            let kind = builder.ins().iconst(types::I64, i64::from(kind as u32));
+            let code = builder
+                .ins()
+                .iconst(types::I64, i64::from(operation as u32));
             let call = builder.ins().call(
                 runtime.scalar_arithmetic,
                 &[context, kind, code, left, right],
@@ -3678,10 +4023,7 @@ impl NativeScalar {
             if pending_clear {
                 branch_after_runtime_call(builder, runtime, context, blocks, failure, cleanup);
             }
-            builder.ins().jump(result, &[value.into()]);
-            builder.switch_to_block(result);
-            builder.seal_block(result);
-            builder.block_params(result)[0]
+            join_native_value(builder, value, Some(ready))
         } else {
             value
         };

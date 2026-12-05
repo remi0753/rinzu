@@ -206,6 +206,7 @@ impl<'a> Function<'a> {
             O::Construct { .. }
             | O::UpdateRecordField { .. }
             | O::Field { .. }
+            | O::ListElement { .. }
             | O::EnumPayload { .. }
             | O::DataOperation { .. }
             | O::BytesPad { .. }
@@ -596,7 +597,10 @@ pub fn frame_root_reuse(
                     loads.retain(|_, local| *local != name);
                 }
                 O::GcSafepoint {
-                    reason: super::PollReason::Allocation | super::PollReason::LoopBackedge,
+                    reason:
+                        super::PollReason::Allocation
+                        | super::PollReason::LoopBackedge
+                        | super::PollReason::ManagedCall,
                     ..
                 } => {
                     let site = (block.id, index);
@@ -750,17 +754,21 @@ fn keeps_root_frame(op: &Operation, previous: Option<&[String]>) -> bool {
         O::DeclareLocal { name } | O::StoreLocal { name, .. } => {
             previous.is_some_and(|locals| !locals.contains(name))
         }
-        O::DataOperation { kind, .. } => matches!(
-            kind,
-            DataOperation::BytesFindAny
-                | DataOperation::BytesFindNotAny
-                | DataOperation::BytesGet
-                | DataOperation::BytesReadInt64LE
-                | DataOperation::BytesLength
-                | DataOperation::BytesSlice
-                | DataOperation::ListGet
-                | DataOperation::MapGet
-        ),
+        O::DataOperation { kind, .. } => {
+            kind.is_infallible_numeric()
+                || matches!(
+                    kind,
+                    DataOperation::BytesFindAny
+                        | DataOperation::BytesFindNotAny
+                        | DataOperation::BytesGet
+                        | DataOperation::BytesReadInt64LE
+                        | DataOperation::BytesLength
+                        | DataOperation::BytesSlice
+                        | DataOperation::ListGet
+                        | DataOperation::ListLength
+                        | DataOperation::MapGet
+                )
+        }
         O::CancellationPoll { .. }
         | O::Parameter { .. }
         | O::CheckLocal { .. }
@@ -777,6 +785,7 @@ fn keeps_root_frame(op: &Operation, previous: Option<&[String]>) -> bool {
         | O::Unary { .. }
         | O::EnumPayload { .. }
         | O::Field { .. }
+        | O::ListElement { .. }
         | O::StoreField { .. } => true,
         _ => false,
     }

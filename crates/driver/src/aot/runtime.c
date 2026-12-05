@@ -31,6 +31,8 @@ _Static_assert(offsetof(RinzuContext, roots) +
                        offsetof(rinzu_managed_roots_t, domain_published_count) ==
                    360,
                "private Domain root count pointer offset");
+_Static_assert(offsetof(RinzuContext, roots) + offsetof(rinzu_managed_roots_t, current) == 376,
+               "private current managed frame pointer offset");
 RINZU_FIELD_OFFSET(rinzu_managed_data_t, lookup_cache, 232);
 RINZU_FIELD_OFFSET(rinzu_managed_data_t, byte_slices, 336);
 RINZU_FIELD_OFFSET(rinzu_managed_slice_entry_t, key, 0);
@@ -46,6 +48,7 @@ RINZU_FIELD_OFFSET(rinzu_managed_data_t, native_record_loans, 56);
 RINZU_FIELD_OFFSET(rinzu_managed_lookup_entry_t, identity, 0);
 RINZU_FIELD_OFFSET(rinzu_managed_lookup_entry_t, value, 8);
 RINZU_FIELD_OFFSET(rinzu_managed_value_t, kind, 8);
+RINZU_FIELD_OFFSET(rinzu_managed_value_t, collection_building, 40);
 RINZU_FIELD_OFFSET(rinzu_managed_value_t, type, 72);
 RINZU_FIELD_OFFSET(rinzu_managed_value_t, count, 80);
 RINZU_FIELD_OFFSET(rinzu_managed_value_t, has_variant, 92);

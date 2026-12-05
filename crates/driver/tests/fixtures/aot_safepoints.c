@@ -21,6 +21,7 @@ typedef struct {
   rinzu_managed_roots_t roots;
   rinzu_managed_data_t data;
   rinzu_source_position_t source;
+  uint64_t failure_origin;
   uint64_t polls, *domain_polls, cancel_after, shutdown_after, callback_depth;
   int cancel_requested, shutdown_requested, cancel_masked;
   unsigned shutdown_checks, cancel_checks;
@@ -387,12 +388,69 @@ static void check_root_frame_publication(void) {
   rinzu_managed_dispose(&context.roots);
   rinzu_managed_data_dispose(&context.data);
 }
+static void *entry_with_wrong_data_owner(void *raw) {
+  rinzu_baseline_function_entry_roots(raw, 0, 0, 0, 0, 0, 0);
+  return NULL;
+}
+static void check_function_entry_roots(void) {
+  for (int64_t count = 0; count <= 2; ++count) {
+    RinzuContext context = {0};
+    rinzu_managed_root_set_t attached = {0};
+    rinzu_managed_attach_roots(&context.data, &attached, &context.roots);
+    uint64_t roots[2] = {0};
+    for (int64_t index = 0; index < count; ++index)
+      roots[index] = rinzu_managed_string(&context.data, (const unsigned char *)"parameter", 9);
+    context.data.gc.stress = 1;
+    context.cancel_after = 1;
+    context.error_trace_stack.initialized = 1;
+    context.error_trace_stack.enabled = 1;
+    context.failure_origin = 19;
+    uint64_t words = count == 1 ? roots[0] : (uintptr_t)roots;
+    uint64_t descriptor = (uint64_t)rinzu_baseline_function_entry_roots(
+        &context, 0, 3, 7 | (UINT64_C(11) << 32), words, count, count != 0);
+    assert(descriptor == ((uintptr_t)&context.source | 1));
+    const rinzu_source_position_t expected = {3, 7, 11, 1};
+    same_source(context.source, expected);
+    same_source(context.error_trace_stack.frames[0].source, expected);
+    same_source(context.pending.current.primary_source, expected);
+    assert(context.pending.current.primary == 2 && context.error_trace_stack.count == 1);
+    assert(context.failure_origin == (count ? 0 : 19));
+    assert(context.polls == 1 && context.roots.publications == 1 && context.roots.depth == 1);
+    assert(context.data.collections == 1 && context.data.published_root_count == (size_t)count);
+    for (int64_t index = 0; index < count; ++index)
+      assert(rinzu_managed_find(&context.data, roots[index])->length == 9);
+    rinzu_managed_leave(&context.roots);
+    assert(context.data.published_root_count == 0);
+    rinzu_managed_detach_roots(&context.data, &attached);
+    rinzu_failure_dispose(&context.pending);
+    rinzu_error_trace_stack_leave(&context.error_trace_stack);
+    rinzu_error_trace_stack_dispose(&context.error_trace_stack);
+    rinzu_managed_dispose(&context.roots);
+    rinzu_managed_data_dispose(&context.data);
+  }
+
+  /* A valid transition Owner does not authorize a different managed Data Owner. */
+  RinzuContext context = {0};
+  rinzu_managed_owner(&context.data);
+  pid_t child = fork();
+  assert(child >= 0);
+  if (!child) {
+    pthread_t thread;
+    assert(!pthread_create(&thread, NULL, entry_with_wrong_data_owner, &context));
+    assert(!pthread_join(thread, NULL));
+    _Exit(1);
+  }
+  int status;
+  assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 70);
+  rinzu_managed_data_dispose(&context.data);
+}
 int main(void) {
   check_source();
   check_source_region();
   check_empty_roots();
   check_fused_publication_poll();
   check_root_frame_publication();
+  check_function_entry_roots();
   puts("PASS poll reference, per-poll cancellation, source ranges, empty roots, Owner, views and "
        "GC");
   return 0;

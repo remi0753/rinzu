@@ -77,19 +77,23 @@ int64_t rinzu_baseline_has_failure(void *raw) {
   RinzuContext *context = raw;
   return context->pending.current.primary != 0;
 }
-int64_t rinzu_baseline_function_entry(void *raw, int64_t function) {
-  RinzuContext *context = raw;
+static __attribute__((noinline, cold)) void rinzu_aot_trace_entry(RinzuContext *context,
+                                                                  int64_t function) {
+  const char *name = rinzu_error_trace_function_name(function);
+  rinzu_error_trace_stack_enter(&context->error_trace_stack, name, strlen(name));
+}
+static inline __attribute__((always_inline)) int64_t rinzu_aot_function_entry(RinzuContext *context,
+                                                                              int64_t function,
+                                                                              pthread_t thread) {
   rinzu_error_trace_stack_init(&context->error_trace_stack);
   context->pending.trace_stack = &context->error_trace_stack;
-  if (context->error_trace_stack.enabled) {
-    const char *name = rinzu_error_trace_function_name(function);
-    rinzu_error_trace_stack_enter(&context->error_trace_stack, name, strlen(name));
-  }
+  if (context->error_trace_stack.enabled)
+    rinzu_aot_trace_entry(context, function);
   /* managed initializes and checks the selected Owner itself. The general
      context getter also initializes it, duplicating that work on every call. */
-  rinzu_owner_transition_managed(context->shared_transitions ? context->shared_transitions
-                                                             : &context->transitions);
-  rinzu_managed_enter(&((RinzuContext *)raw)->roots);
+  rinzu_owner_transition_managed_on(
+      context->shared_transitions ? context->shared_transitions : &context->transitions, thread);
+  rinzu_managed_enter(&context->roots);
   /* Private direct-store contract. The region is owned by this live context;
      tracing mode is initialized once and cannot change during a body. */
   _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "source span byte order");
@@ -101,6 +105,41 @@ int64_t rinzu_baseline_function_entry(void *raw, int64_t function) {
   _Static_assert(sizeof(context->source.present) == 4, "source present width");
   _Static_assert(_Alignof(rinzu_source_position_t) >= 2, "source descriptor tag alignment");
   return (int64_t)((uintptr_t)&context->source | (context->error_trace_stack.enabled ? 1 : 0));
+}
+
+int64_t rinzu_baseline_function_entry(void *raw, int64_t function) {
+  return rinzu_aot_function_entry(raw, function, pthread_self());
+}
+
+/* The verified prologue has no effects before its first poll. Carry one
+   root in a register, or read the compiler's contiguous vector for more. */
+int64_t rinzu_baseline_function_entry_roots(void *raw, int64_t function, uint64_t file,
+                                            uint64_t span, uint64_t words, int64_t count,
+                                            uint64_t reset_origin) {
+  RinzuContext *context = raw;
+  pthread_t thread = pthread_self();
+  int64_t descriptor = rinzu_aot_function_entry(context, function, thread);
+  if (reset_origin)
+    context->failure_origin = 0;
+  rinzu_baseline_set_source_packed(context, file, span);
+  if (count == 1) {
+    /* The new frame is empty and its cached storage is ready to write. */
+    rinzu_managed_frame_t *frame = context->roots.current;
+    uint64_t *slot =
+        frame->capacity ? frame->roots : rinzu_managed_reserve_roots(&context->roots, 1);
+    *slot = words;
+    rinzu_managed_set_count(&context->roots, 1);
+    context->roots.publications += 1;
+  } else if (!count) {
+    context->roots.publications += 1;
+  } else {
+    rinzu_managed_publish(&context->roots, (const uint64_t *)(uintptr_t)words, count);
+  }
+  rinzu_managed_data_t *data = rinzu_context_data(context);
+  rinzu_managed_owner_on(data, thread);
+  rinzu_managed_safepoint_owned(data, &context->roots);
+  (void)rinzu_aot_poll_context(context);
+  return descriptor;
 }
 
 int64_t rinzu_baseline_publish_roots(void *raw, const uint64_t *roots, int64_t count) {
@@ -174,15 +213,7 @@ int64_t rinzu_baseline_commit_proven_roots_poll(void *raw, int64_t count) {
 
 /* Owner only is compiler-proven; validate every published root as before. */
 static inline void rinzu_aot_safepoint_owner_proven(RinzuContext *context) {
-  rinzu_managed_data_t *data = rinzu_context_data(context);
-  if (data->live_views || data->view_allocations)
-    rinzu_failure_fatal();
-  if (context->roots.current && context->roots.current->writing)
-    rinzu_failure_fatal();
-  if (context->roots.current && context->roots.current->count)
-    rinzu_managed_validate_frame_owned(data, context->roots.current);
-  if (rinzu_managed_gc_due(data))
-    rinzu_managed_collect(data, &context->roots);
+  rinzu_managed_safepoint_owned(rinzu_context_data(context), &context->roots);
 }
 int64_t rinzu_baseline_commit_roots_poll_owner_proven(void *raw, int64_t count) {
   RinzuContext *context = raw;

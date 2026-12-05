@@ -1872,7 +1872,9 @@ impl<'a> Builder<'a> {
                         );
                     }
                     let arguments = values.iter().map(|v| self.lower_expression(v)).collect();
-                    self.emit_poll(PollReason::Allocation, expression.range);
+                    if !kind.is_infallible_numeric() {
+                        self.emit_poll(PollReason::Allocation, expression.range);
+                    }
                     let argument_types = values.iter().map(|v| self.type_of(v)).collect();
                     if self.buffered_updates.contains(&expression.range) {
                         kind = match kind {
@@ -3310,6 +3312,7 @@ fn verify_function(module: &IrModule, function: &IrFunction, diagnostics: &mut V
                     if actual.as_ref() != Some(argument_types)
                         || !valid
                         || (*kind != crate::DataOperation::CollectionFinish
+                            && !kind.is_infallible_numeric()
                             && !has_poll_before(block, index, PollReason::Allocation))
                     {
                         diagnostics.push(ir_error(
@@ -4503,6 +4506,9 @@ fn reference_signature(module: &IrModule, target: &str) -> Option<crate::Functio
 
 fn operation_error_edge(kind: &OperationKind) -> Option<&ErrorEdge> {
     match kind {
+        OperationKind::DataOperation { kind, error, .. } => {
+            (!kind.is_infallible_numeric()).then_some(error)
+        }
         OperationKind::Field { error, .. } | OperationKind::FormatString { error, .. } => {
             error.as_ref()
         }
@@ -4517,7 +4523,6 @@ fn operation_error_edge(kind: &OperationKind) -> Option<&ErrorEdge> {
         | OperationKind::ManagedCall { error, .. }
         | OperationKind::IndirectCall { error, .. }
         | OperationKind::SettleSupplant { error, .. }
-        | OperationKind::DataOperation { error, .. }
         | OperationKind::SourceNativeCall { error, .. }
         | OperationKind::Await { error, .. } => Some(error),
         _ => None,
@@ -4526,6 +4531,9 @@ fn operation_error_edge(kind: &OperationKind) -> Option<&ErrorEdge> {
 
 fn operation_failure_target(kind: &OperationKind) -> Option<BlockId> {
     match kind {
+        OperationKind::DataOperation { kind, failure, .. } => {
+            (!kind.is_infallible_numeric()).then_some(*failure)
+        }
         OperationKind::Field { failure, .. } | OperationKind::FormatString { failure, .. } => {
             *failure
         }
@@ -4541,7 +4549,6 @@ fn operation_failure_target(kind: &OperationKind) -> Option<BlockId> {
         | OperationKind::ManagedCall { failure, .. }
         | OperationKind::IndirectCall { failure, .. }
         | OperationKind::SettleSupplant { failure, .. }
-        | OperationKind::DataOperation { failure, .. }
         | OperationKind::SourceNativeCall { failure, .. }
         | OperationKind::Await { failure, .. }
         | OperationKind::Construct { failure, .. }

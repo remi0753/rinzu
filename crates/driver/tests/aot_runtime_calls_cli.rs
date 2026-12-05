@@ -63,13 +63,17 @@ async fn main(){try {
     let bytes = std::fs::read(directory.0.join("app.o")).unwrap();
     let object = object::File::parse(bytes.as_slice()).unwrap();
     let mut calls = 0;
+    let mut entry_with_roots = false;
     for section in object.sections() {
         for (_, relocation) in section.relocations() {
             let RelocationTarget::Symbol(symbol) = relocation.target() else {
                 continue;
             };
             let symbol = object.symbol_by_index(symbol).unwrap();
-            if symbol.name().unwrap().starts_with("_rinzu_baseline_") {
+            let name = symbol.name().unwrap();
+            assert_ne!(name, "_rinzu_baseline_resolve_dispatch");
+            entry_with_roots |= name == "_rinzu_baseline_function_entry_roots";
+            if name.starts_with("_rinzu_baseline_") {
                 assert!(
                     matches!(
                         relocation.flags(),
@@ -86,6 +90,10 @@ async fn main(){try {
         }
     }
     assert!(calls > 20, "expected substantive runtime call coverage");
+    assert!(
+        entry_with_roots,
+        "expected a fused entry and root publication"
+    );
     for sanitized in [false, true] {
         if sanitized {
             let mut build = Command::new("clang");

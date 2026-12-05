@@ -175,6 +175,113 @@ fn main() {
 }
 
 #[test]
+fn native_integer_arithmetic_preserves_typed_results_and_failures() {
+    let fixtures = scratch::Scratch::new("rinzu-native-integer");
+    let source = fixtures.path().join("integer-operators.rinzu");
+    let shared = r#"
+fn signedDivision(left: CInt8, right: CInt8) -> CInt8 {
+    return left / right;
+}
+
+fn signedRemainder(left: CInt8, right: CInt8) -> CInt8 {
+    return left % right;
+}
+
+fn multiply(left: CUInt32, right: CUInt32) -> CUInt32 {
+    return left * right;
+}
+
+fn checkUnsigned(left: CUInt64, right: CUInt64, quotient: CUInt64, one: CUInt64) {
+    if left / right != quotient || left % right != one {
+        panic("unsigned division");
+    }
+}
+"#;
+    for (body, expected) in [
+        (
+            r#"
+    let x: CInt8 = -127;
+    let y: CInt8 = 10;
+    let q: CInt8 = -12;
+    let r: CInt8 = -7;
+    let upper: CUInt32 = 4294967295;
+    let one: CUInt32 = 1;
+    if signedDivision(x, y) != q || signedRemainder(x, y) != r || multiply(upper, one) != upper {
+        panic("narrow arithmetic");
+    }
+    checkUnsigned(18446744073709551615, 2, 9223372036854775807, 1);
+"#,
+            "outcome=success",
+        ),
+        (
+            "    let result = signedDivision(-128, -1);",
+            "outcome=failure",
+        ),
+        (
+            "    let result = signedRemainder(-128, -1);",
+            "outcome=failure",
+        ),
+        (
+            "    let result = multiply(4294967295, 4294967295);",
+            "outcome=failure",
+        ),
+    ] {
+        std::fs::write(&source, format!("{shared}\nfn main() {{\n{body}\n}}\n")).unwrap();
+        verify(source.to_str().unwrap(), &[], expected);
+    }
+}
+
+#[test]
+fn floating_point_operators_preserve_precision_and_ieee_comparisons() {
+    let fixtures = scratch::Scratch::new("rinzu-float-operators");
+    let source = fixtures.path().join("float-operators.rinzu");
+    std::fs::write(
+        &source,
+        r#"
+import rinzu.number as number;
+
+fn check32(large: CFloat, one: CFloat, zero: CFloat) {
+    if large + one != large || (large - one) * one >= large {
+        panic("binary32 arithmetic changed precision");
+    }
+    let nan = number.sqrt(-one);
+    if !number.isNaN(nan) || number.isNaN(zero) || nan == nan || !(nan != nan) ||
+        nan < one || nan <= one || nan > one || nan >= one {
+        panic("binary32 NaN is unordered");
+    }
+    if !(one / number.sqrt(-zero) < zero) || !(one / number.abs(-zero) > zero) || -zero != zero {
+        panic("binary32 math changed signed zero");
+    }
+}
+
+fn check64(large: Float, one: Float, zero: Float) {
+    if large + one != large || (large - one) * one >= large {
+        panic("binary64 arithmetic changed precision");
+    }
+    let nan = number.sqrt(-one);
+    if !number.isNaN(nan) || number.isNaN(zero) || nan == nan || !(nan != nan) ||
+        nan < one || nan <= one || nan > one || nan >= one {
+        panic("binary64 NaN is unordered");
+    }
+    if !(one / number.sqrt(-zero) < zero) || !(one / number.abs(-zero) > zero) || -zero != zero {
+        panic("binary64 math changed signed zero");
+    }
+}
+
+fn main() {
+    let large32: CFloat = 16777216.0;
+    let one32: CFloat = 1.0;
+    let zero32: CFloat = 0.0;
+    check32(large32, one32, zero32);
+    check64(9007199254740992.0, 1.0, 0.0);
+}
+"#,
+    )
+    .unwrap();
+    verify(source.to_str().unwrap(), &[], "outcome=success");
+}
+
+#[test]
 fn state_word_fields_survive_gc_with_and_without_the_lookup_cache() {
     let fixtures = scratch::Scratch::new("rinzu-state-word-fields");
     let source = fixtures.path().join("words.rinzu");
@@ -182,22 +289,30 @@ fn state_word_fields_survive_gc_with_and_without_the_lookup_cache() {
         &source,
         r#"
 import rinzu.bytes;
+import rinzu.number as number;
 import rinzu.string;
 
 class Cell {
     signed: Int,
     const label: String,
-    unsigned: CUInt64
+    unsigned: CUInt64,
+    value: Float
 }
 
 fn main() {
-    let cell = Cell(signed: 0, label: "word", unsigned: 0);
+    let cell = Cell(signed: 0, label: "word", unsigned: 0, value: 0.0);
+    let alias = cell;
     let high: CUInt64 = 18446744073709551615;
     cell.signed = -9223372036854775808;
     cell.unsigned = high;
+    alias.value = -0.0;
     let bytes = rinzu.string.encodeUtf8(cell.label);
-    if cell.signed != -9223372036854775808 || cell.unsigned != high {
+    if cell.signed != -9223372036854775808 || cell.unsigned != high || !(1.0 / cell.value < 0.0) {
         panic("wrong full-width field");
+    }
+    cell.value = number.sqrt(-1.0);
+    if !number.isNaN(alias.value) {
+        panic("floating-point field changed through an alias");
     }
     if rinzu.bytes.length(bytes) != 4 || cell.label != "word" {
         panic("wrong managed field");

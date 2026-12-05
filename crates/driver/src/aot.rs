@@ -405,6 +405,7 @@ fn write_metadata_with_native_inputs(
             "rinzu_baseline_observe_source",
             "rinzu_baseline_has_failure",
             "rinzu_baseline_function_entry",
+            "rinzu_baseline_function_entry_roots",
             "rinzu_baseline_publish_roots",
             "rinzu_baseline_prepare_roots",
             "rinzu_baseline_root_frame",

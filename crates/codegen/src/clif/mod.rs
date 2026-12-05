@@ -19,8 +19,10 @@ mod lowering;
 pub mod native_abi;
 mod native_bytes;
 mod native_field;
+mod native_list;
 mod native_lookup;
 mod native_map;
+mod native_number;
 mod native_poll;
 mod object;
 mod options;
@@ -142,6 +144,7 @@ struct RuntimeFunctions {
     options: options::NativeOptions,
     link_values: bool,
     direct_c_context: bool,
+    fixed_dispatch: bool,
     owned_imports: HashSet<FuncId>,
     proven_owner_operations: HashMap<String, HashSet<(BlockId, usize)>>,
     owner_helpers: BTreeMap<&'static str, FuncId>,
@@ -158,6 +161,7 @@ struct RuntimeFunctions {
     observe_source: FuncId,
     failure: FuncId,
     entry: FuncId,
+    entry_roots: Option<FuncId>,
     publish_roots: FuncId,
     prepare_roots: FuncId,
     root_frame: Option<FuncId>,
@@ -323,6 +327,7 @@ fn declare_runtime_functions<M: Module>(
         },
         link_values: false,
         direct_c_context,
+        fixed_dispatch,
         proven_owner_operations: if c_runtime {
             rinzu_compiler::proven_data_owner_operations(ir)
         } else {
@@ -412,6 +417,9 @@ fn declare_runtime_functions<M: Module>(
         observe_source: declare(module, OBSERVE_SOURCE_SYMBOL, 1, false)?,
         failure: declare(module, FAILURE_SYMBOL, 1, true)?,
         entry: declare(module, ENTRY_SYMBOL, 2, true)?,
+        entry_roots: direct_c_context
+            .then(|| declare(module, "rinzu_baseline_function_entry_roots", 7, true))
+            .transpose()?,
         publish_roots: declare(module, ROOTS_SYMBOL, 3, true)?,
         prepare_roots: declare(module, PREPARE_ROOTS_SYMBOL, 2, true)?,
         root_frame: c_runtime

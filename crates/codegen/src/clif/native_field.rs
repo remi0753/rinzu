@@ -1,4 +1,4 @@
-//! A guarded weak-cache hit for full-width integer fields of native State values.
+//! A guarded weak-cache hit for full-width scalar fields of native State values.
 use super::native_poll::continue_unless;
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value, condcodes::IntCC, types};
 use cranelift_frontend::FunctionBuilder;
@@ -46,7 +46,11 @@ impl WordField {
     pub(super) fn new(schema: &DataSchema, owner: &Type, field: u32, value: &Type) -> Option<Self> {
         if !matches!(
             value.scalar(),
-            Some(rinzu_compiler::AbiScalar::I64 | rinzu_compiler::AbiScalar::U64)
+            Some(
+                rinzu_compiler::AbiScalar::I64
+                    | rinzu_compiler::AbiScalar::U64
+                    | rinzu_compiler::AbiScalar::F64
+            )
         ) {
             return None;
         }

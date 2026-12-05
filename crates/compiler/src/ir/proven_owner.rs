@@ -23,6 +23,7 @@ fn runtime_only(kind: &O) -> bool {
             | O::UpdateRecordField { .. }
             | O::DataOperation { .. }
             | O::Field { .. }
+            | O::ListElement { .. }
             | O::EnumPayload { .. }
             | O::BytesPad { .. }
             | O::StoreField { .. }
@@ -83,13 +84,16 @@ fn checked(kind: &O, virtuals: &HashSet<ValueId>) -> bool {
     if matches!(kind, O::EnumPayload { operand, .. } if virtuals.contains(operand)) {
         return false;
     }
+    if let O::DataOperation { kind, .. } = kind {
+        return !kind.is_infallible_numeric();
+    }
     matches!(
         kind,
         O::GcSafepoint { .. }
             | O::Construct { .. }
             | O::UpdateRecordField { .. }
-            | O::DataOperation { .. }
             | O::Field { .. }
+            | O::ListElement { .. }
             | O::StoreField { .. }
             | O::EnumPayload { .. }
     )
@@ -106,6 +110,7 @@ fn transfer(
         return true;
     }
     match kind {
+        O::DataOperation { kind, .. } if kind.is_infallible_numeric() => known,
         O::Constant(ConstantValue::String(_) | ConstantValue::Bytes(_)) | O::BytesPad { .. } => {
             true
         }

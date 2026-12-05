@@ -204,6 +204,24 @@ impl DataOperation {
         self as u32 >= Self::JsonParse as u32 && self as u32 <= Self::JsonFloatValue as u32
     }
 
+    pub const fn is_float_math(self) -> bool {
+        matches!(self, Self::MathAbs | Self::MathSqrt | Self::FloatIsNan)
+    }
+
+    pub const fn is_infallible_numeric(self) -> bool {
+        self.is_float_math()
+            || matches!(
+                self,
+                Self::BitAnd
+                    | Self::BitOr
+                    | Self::BitXor
+                    | Self::BitNot
+                    | Self::WrappingAdd
+                    | Self::WrappingSub
+                    | Self::WrappingMul
+            )
+    }
+
     pub const fn is_optional_error_metadata(self) -> bool {
         matches!(
             self,

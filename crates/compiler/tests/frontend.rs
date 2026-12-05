@@ -77,6 +77,55 @@ fn emits_typed_stack_maps_and_required_poll_sites() {
 }
 
 #[test]
+fn float_math_preserves_the_loop_poll_without_allocation_polls() {
+    let source = SourceFile::new(
+        FileId(1),
+        "float-math.rinzu",
+        r#"
+import rinzu.number as number;
+
+fn floatMath(value: Float) -> Bool {
+    var current = value;
+    while current > 1.0 {
+        current = number.sqrt(number.abs(current));
+    }
+    return number.isNaN(current);
+}
+
+fn main() {
+    if floatMath(4.0) {
+        panic("unexpected NaN");
+    }
+}
+"#,
+    );
+    let artifact = compile_source(&source).expect("float math must compile");
+    let function = artifact
+        .ir
+        .functions
+        .iter()
+        .find(|function| function.name == "floatMath")
+        .unwrap();
+    let mut math_operations = 0;
+    let mut loop_poll = false;
+    for operation in function.blocks.iter().flat_map(|block| &block.operations) {
+        match operation.kind {
+            OperationKind::DataOperation { kind, .. } if kind.is_float_math() => {
+                math_operations += 1;
+                assert!(operation.error_edge().is_none() && operation.unwind.is_none());
+            }
+            OperationKind::GcSafepoint { reason, .. } => {
+                assert_ne!(reason, PollReason::Allocation);
+                loop_poll |= reason == PollReason::LoopBackedge;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(math_operations, 3);
+    assert!(loop_poll);
+}
+
+#[test]
 fn verifier_rejects_an_incomplete_stack_map() {
     let path = Path::new("tests/fixtures/valid/core.rinzu");
     let source = SourceFile::new(

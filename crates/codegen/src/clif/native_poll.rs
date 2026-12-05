@@ -8,6 +8,7 @@ use cranelift_frontend::FunctionBuilder;
 const WORKER: i32 = 88;
 const PENDING_PRIMARY: i32 = 200;
 const DOMAIN_ROOT_COUNT: i32 = 360;
+const CURRENT_FRAME: i32 = 376;
 const PUBLICATIONS: i32 = 408;
 const FAILURE_ORIGIN: i32 = 904;
 const LOCAL_POLLS: i64 = 912;
@@ -27,6 +28,14 @@ const HEAP_STRESS: i32 = 280;
 const FRAME_COUNT: i32 = 8;
 const FRAME_CAPACITY: i32 = 16;
 const FRAME_WRITING: i32 = 32;
+
+/// The runtime has just pushed this frame. Its address is stable throughout
+/// the generated activation, including across calls that replace its buffer.
+pub(super) fn current_frame(builder: &mut FunctionBuilder<'_>, context: Value) -> Value {
+    builder
+        .ins()
+        .load(types::I64, MemFlagsData::trusted(), context, CURRENT_FRAME)
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Poll {

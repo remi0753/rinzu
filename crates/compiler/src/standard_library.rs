@@ -11,7 +11,7 @@ use rinzu_abi::target::Target;
 pub const TARGET: &str = Target::Aarch64AppleDarwin.triple();
 pub const REVISION: u32 = 7;
 /// Shared by the embedded registry and its distribution fingerprint.
-pub const RUNTIME_CODEGEN_REVISION: u32 = 192;
+pub const RUNTIME_CODEGEN_REVISION: u32 = 193;
 pub const SOURCE_PACKAGES: [&str; 10] = [
     "rinzu.option",
     "rinzu.io",
