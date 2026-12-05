@@ -1189,18 +1189,23 @@ static inline void rinzu_managed_validate_root_owned(rinzu_managed_data_t *data,
   if (!rinzu_managed_lookup_uncached_owned(data, identity))
     rinzu_failure_fatal();
 }
-static inline void rinzu_managed_safepoint_owned(rinzu_managed_data_t *data,
-                                                 const rinzu_managed_roots_t *roots) {
+static inline __attribute__((always_inline)) void
+rinzu_managed_safepoint_frame_owned(rinzu_managed_data_t *data, const rinzu_managed_roots_t *roots,
+                                    const rinzu_managed_frame_t *frame) {
   if (data->live_views || data->view_allocations)
     rinzu_failure_fatal();
-  if (roots->current && roots->current->writing)
+  if (frame && frame->writing)
     rinzu_failure_fatal();
-  if (roots->current && roots->current->count == 1)
-    rinzu_managed_validate_root_owned(data, roots->current->roots[0]);
-  else if (roots->current && roots->current->count)
-    rinzu_managed_validate_frame_owned(data, roots->current);
+  if (frame && frame->count == 1)
+    rinzu_managed_validate_root_owned(data, frame->roots[0]);
+  else if (frame && frame->count)
+    rinzu_managed_validate_frame_owned(data, frame);
   if (rinzu_managed_gc_due(data))
     rinzu_managed_collect(data, roots);
+}
+static inline void rinzu_managed_safepoint_owned(rinzu_managed_data_t *data,
+                                                 const rinzu_managed_roots_t *roots) {
+  rinzu_managed_safepoint_frame_owned(data, roots, roots->current);
 }
 static inline void rinzu_managed_safepoint(rinzu_managed_data_t *data,
                                            const rinzu_managed_roots_t *roots) {

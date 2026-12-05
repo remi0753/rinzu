@@ -139,22 +139,32 @@ static inline size_t rinzu_managed_frame_chain_count(const rinzu_managed_roots_t
   }
   return count;
 }
-static inline void rinzu_managed_enter(rinzu_managed_roots_t *state) {
+/* Keep the Domain-cache and allocation paths out of a chain-local push. */
+static __attribute__((unused, noinline)) rinzu_managed_frame_t *
+rinzu_managed_acquire_frame(rinzu_managed_roots_t *state) {
+  if (state->frame_cache)
+    return rinzu_managed_frame_cache_take(state->frame_cache);
+  return rinzu_failure_allocate(sizeof(rinzu_managed_frame_t));
+}
+static inline __attribute__((always_inline)) rinzu_managed_frame_t *
+rinzu_managed_enter_frame(rinzu_managed_roots_t *state) {
   if (state->current && state->current->writing)
     rinzu_failure_fatal();
   rinzu_managed_frame_t *frame = state->free_frames;
   if (frame)
     state->free_frames = frame->previous;
-  else if (state->frame_cache)
-    frame = rinzu_managed_frame_cache_take(state->frame_cache);
   else
-    frame = rinzu_failure_allocate(sizeof(*frame));
+    frame = rinzu_managed_acquire_frame(state);
   frame->count = 0;
   frame->previous = state->current;
   state->current = frame;
   state->depth += 1;
   if (state->depth > state->peak_depth)
     state->peak_depth = state->depth;
+  return frame;
+}
+static inline void rinzu_managed_enter(rinzu_managed_roots_t *state) {
+  (void)rinzu_managed_enter_frame(state);
 }
 /* Keep storage until Domain/task disposal. Only count entries are GC roots;
    inactive frames and unused capacity never keep managed objects alive. */
@@ -218,23 +228,28 @@ static inline void rinzu_managed_publish(rinzu_managed_roots_t *state, const uin
   rinzu_managed_set_count(state, (size_t)count);
   state->publications += 1;
 }
-static inline void rinzu_managed_leave(rinzu_managed_roots_t *state) {
-  rinzu_managed_frame_t *frame = state->current;
-  if (!frame || frame->writing || !state->depth)
+static __attribute__((unused, noinline)) void
+rinzu_managed_recycle_domain_frame(rinzu_managed_roots_t *state, rinzu_managed_frame_t *frame) {
+  if (frame->allocation != 2 || !state->frame_cache)
     rinzu_failure_fatal();
-  rinzu_managed_set_count(state, 0);
+  rinzu_managed_frame_cache_put(state->frame_cache, frame);
+}
+static inline __attribute__((always_inline)) void
+rinzu_managed_leave(rinzu_managed_roots_t *state) {
+  rinzu_managed_frame_t *frame = state->current;
+  if (!frame || frame->writing || !state->depth || frame->count > frame->capacity)
+    rinzu_failure_fatal();
+  if (state->domain_published_count)
+    rinzu_managed_set_count(state, 0);
+  else
+    frame->count = 0;
   state->current = frame->previous;
   state->depth -= 1;
-  frame->count = 0;
-  if (frame->allocation == 2) {
-    if (!state->frame_cache)
-      rinzu_failure_fatal();
-    rinzu_managed_frame_cache_put(state->frame_cache, frame);
-  } else {
-    if (frame->allocation > 1)
-      rinzu_failure_fatal();
+  if (frame->allocation <= 1) {
     frame->previous = state->free_frames;
     state->free_frames = frame;
+  } else {
+    rinzu_managed_recycle_domain_frame(state, frame);
   }
 }
 static inline void rinzu_managed_dispose(rinzu_managed_roots_t *state) {

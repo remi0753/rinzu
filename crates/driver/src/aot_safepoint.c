@@ -82,9 +82,8 @@ static __attribute__((noinline, cold)) void rinzu_aot_trace_entry(RinzuContext *
   const char *name = rinzu_error_trace_function_name(function);
   rinzu_error_trace_stack_enter(&context->error_trace_stack, name, strlen(name));
 }
-static inline __attribute__((always_inline)) int64_t rinzu_aot_function_entry(RinzuContext *context,
-                                                                              int64_t function,
-                                                                              pthread_t thread) {
+static inline __attribute__((always_inline)) rinzu_managed_frame_t *
+rinzu_aot_function_entry(RinzuContext *context, int64_t function, pthread_t thread) {
   rinzu_error_trace_stack_init(&context->error_trace_stack);
   context->pending.trace_stack = &context->error_trace_stack;
   if (context->error_trace_stack.enabled)
@@ -93,7 +92,10 @@ static inline __attribute__((always_inline)) int64_t rinzu_aot_function_entry(Ri
      context getter also initializes it, duplicating that work on every call. */
   rinzu_owner_transition_managed_on(
       context->shared_transitions ? context->shared_transitions : &context->transitions, thread);
-  rinzu_managed_enter(&context->roots);
+  return rinzu_managed_enter_frame(&context->roots);
+}
+
+static inline int64_t rinzu_aot_source_descriptor(RinzuContext *context) {
   /* Private direct-store contract. The region is owned by this live context;
      tracing mode is initialized once and cannot change during a body. */
   _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "source span byte order");
@@ -108,7 +110,8 @@ static inline __attribute__((always_inline)) int64_t rinzu_aot_function_entry(Ri
 }
 
 int64_t rinzu_baseline_function_entry(void *raw, int64_t function) {
-  return rinzu_aot_function_entry(raw, function, pthread_self());
+  (void)rinzu_aot_function_entry(raw, function, pthread_self());
+  return rinzu_aot_source_descriptor(raw);
 }
 
 /* The verified prologue has no effects before its first poll. Carry one
@@ -118,17 +121,19 @@ int64_t rinzu_baseline_function_entry_roots(void *raw, int64_t function, uint64_
                                             uint64_t reset_origin) {
   RinzuContext *context = raw;
   pthread_t thread = pthread_self();
-  int64_t descriptor = rinzu_aot_function_entry(context, function, thread);
+  rinzu_managed_frame_t *frame = rinzu_aot_function_entry(context, function, thread);
   if (reset_origin)
     context->failure_origin = 0;
   rinzu_baseline_set_source_packed(context, file, span);
   if (count == 1) {
     /* The new frame is empty and its cached storage is ready to write. */
-    rinzu_managed_frame_t *frame = context->roots.current;
     uint64_t *slot =
         frame->capacity ? frame->roots : rinzu_managed_reserve_roots(&context->roots, 1);
     *slot = words;
-    rinzu_managed_set_count(&context->roots, 1);
+    if (context->roots.domain_published_count)
+      rinzu_managed_set_count(&context->roots, 1);
+    else
+      frame->count = 1;
     context->roots.publications += 1;
   } else if (!count) {
     context->roots.publications += 1;
@@ -137,9 +142,9 @@ int64_t rinzu_baseline_function_entry_roots(void *raw, int64_t function, uint64_
   }
   rinzu_managed_data_t *data = rinzu_context_data(context);
   rinzu_managed_owner_on(data, thread);
-  rinzu_managed_safepoint_owned(data, &context->roots);
+  rinzu_managed_safepoint_frame_owned(data, &context->roots, frame);
   (void)rinzu_aot_poll_context(context);
-  return descriptor;
+  return rinzu_aot_source_descriptor(context);
 }
 
 int64_t rinzu_baseline_publish_roots(void *raw, const uint64_t *roots, int64_t count) {

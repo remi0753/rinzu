@@ -6,10 +6,14 @@ void rinzu_baseline_end_cleanup(void *raw, int64_t region) {
   RinzuContext *context = raw;
   rinzu_failure_end_scoped(&context->pending, context->roots.depth, (uint64_t)region);
 }
-void rinzu_baseline_leave_dispatch(void *raw) {
-  RinzuContext *context = raw;
+static __attribute__((noinline, cold)) void rinzu_aot_leave_details(RinzuContext *context) {
   rinzu_baseline_release_return(context);
   rinzu_error_trace_stack_leave(&context->error_trace_stack);
+}
+void rinzu_baseline_leave_dispatch(void *raw) {
+  RinzuContext *context = raw;
+  if (context->return_roots || context->error_trace_stack.enabled)
+    rinzu_aot_leave_details(context);
   rinzu_managed_leave(&context->roots);
 }
 int64_t rinzu_baseline_checked_arithmetic(void *raw, int64_t operation, int64_t left,
