@@ -1,0 +1,31 @@
+class Meter {
+    value: Int,
+    total: Float
+}
+
+fn snapshot(meter: Meter) -> Meter {
+    return Meter(value: meter.value, total: meter.total);
+}
+
+fn update(first: Meter, second: Meter) {
+    var selected = first;
+    let alias = selected;
+    let left = selected.value;
+    let rightTotal = second.total;
+    let leftTotal = alias.total;
+    selected = second;
+    let right = selected.value;
+    selected.value = right + left;
+    alias.value = left + 1;
+    alias.total = leftTotal + rightTotal;
+    let saved = snapshot(alias);
+    selected.total = selected.total + saved.total;
+    alias.value = saved.value + selected.value;
+    if first.value != 27 || first.total != 7.0 || second.value != 16 || second.total != 11.0 {
+        panic("wrong State slot after rebinding or collection");
+    }
+}
+
+fn main() {
+    update(Meter(value: 10, total: 3.0), Meter(value: 6, total: 4.0));
+}

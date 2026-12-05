@@ -334,6 +334,7 @@ fn runtime_symbol_names(aot: &BaselineAotObject) -> Vec<String> {
         "project_field",
         "project_field_owner_proven",
         "store_field_owner_proven",
+        "state_word_slots_owner_proven",
         "construct_owner_proven",
         "construct_option_owner_proven",
         "data_operation_owner_proven",

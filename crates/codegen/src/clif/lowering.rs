@@ -567,40 +567,44 @@ fn owner_helper(
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct FieldSlots<'a> {
-    state_type: &'a str,
-    handle: Value,
-    slots: Value,
-}
+type FieldSlots = HashMap<ValueId, Value>;
 
-impl FieldSlots<'_> {
-    fn for_access(
-        self,
-        builder: &mut FunctionBuilder<'_>,
-        state_type: &str,
-        handle: Value,
-    ) -> Option<Value> {
-        if self.state_type != state_type {
-            return None;
+// Local loads in one IR block keep their exact handle until the binding is
+// replaced. Track those copies before lowering introduces guard/join blocks.
+fn field_handles(function: &IrFunction) -> HashMap<ValueId, ValueId> {
+    let mut copies = HashMap::new();
+    for block in &function.blocks {
+        let mut bindings = HashMap::new();
+        for op in &block.operations {
+            match &op.kind {
+                OperationKind::LoadLocal { name } => {
+                    let result = op.result.as_ref().unwrap();
+                    if matches!(result.ty, Type::Named(_)) {
+                        let original = *bindings.entry(name).or_insert(result.id);
+                        copies.insert(result.id, original);
+                    }
+                }
+                OperationKind::StoreLocal { name, value } => {
+                    bindings.insert(name, copies.get(value).copied().unwrap_or(*value));
+                }
+                OperationKind::DeclareLocal { name } => {
+                    bindings.remove(name);
+                }
+                _ => {}
+            }
         }
-        if self.handle == handle {
-            return Some(self.slots);
-        }
-        let same = builder.ins().icmp(IntCC::Equal, self.handle, handle);
-        let zero = builder.ins().iconst(types::I64, 0);
-        Some(builder.ins().select(same, self.slots, zero))
     }
+    copies
 }
 
-struct NativeFlow<'a> {
+struct NativeFlow {
     predecessors: HashMap<BlockId, Vec<BlockId>>,
     exceptional: HashSet<BlockId>,
     clear_exits: HashSet<BlockId>,
-    field_exits: HashMap<BlockId, FieldSlots<'a>>,
+    field_exits: HashMap<BlockId, FieldSlots>,
 }
 
-impl<'a> NativeFlow<'a> {
+impl NativeFlow {
     fn new(function: &IrFunction) -> Self {
         let mut predecessors = HashMap::<_, Vec<_>>::new();
         let mut exceptional = HashSet::from([function.entry, function.failure]);
@@ -659,18 +663,29 @@ impl<'a> NativeFlow<'a> {
             })
     }
 
-    fn field_entry(&self, block: BlockId) -> Option<FieldSlots<'a>> {
+    fn field_entry(&self, block: BlockId) -> FieldSlots {
+        let Some((first, others)) = self
+            .predecessors
+            .get(&block)
+            .and_then(|edges| edges.split_first())
+        else {
+            return HashMap::new();
+        };
         if self.exceptional.contains(&block) {
-            return None;
+            return HashMap::new();
         }
-        let (first, others) = self.predecessors.get(&block)?.split_first()?;
-        let cached = self.field_exits.get(first)?;
-        // A single dominating access must certify the same storage on
-        // every normal edge. A call, poll or unvisited edge ends the proof.
-        others
-            .iter()
-            .all(|source| self.field_exits.get(source) == Some(cached))
-            .then_some(*cached)
+        let mut cached = self.field_exits.get(first).cloned().unwrap_or_default();
+        // A dominating validation must certify the same slots on every
+        // normal edge. A call, poll or unvisited edge ends the proof.
+        cached.retain(|handle, slots| {
+            others.iter().all(|source| {
+                self.field_exits
+                    .get(source)
+                    .and_then(|exits| exits.get(handle))
+                    == Some(slots)
+            })
+        });
+        cached
     }
 }
 
@@ -940,6 +955,11 @@ fn lower_function(
         .filter(|_| root_frame.is_some())
         .map(|data| native_poll::Poll::new(builder, context_value, data));
     let mut native_flow = runtime.direct_source.then(|| NativeFlow::new(function));
+    let field_handles = if runtime.direct_source {
+        field_handles(function)
+    } else {
+        HashMap::new()
+    };
     for block in &function.blocks {
         let cl_block = blocks[&block.id];
         if block.id != function.entry {
@@ -1002,7 +1022,8 @@ fn lower_function(
         let field_entry = native_flow
             .as_ref()
             .filter(|_| !is_cleanup)
-            .and_then(|flow| flow.field_entry(block.id));
+            .map(|flow| flow.field_entry(block.id))
+            .unwrap_or_default();
         let (indexed_tag, clear_exit, field_exit) = lower_block_operations(
             builder,
             block,
@@ -1029,6 +1050,7 @@ fn lower_function(
             is_cleanup,
             next_source,
             clear_entry,
+            &field_handles,
             field_entry,
         )?;
         if let Some(flow) = &mut native_flow
@@ -1037,8 +1059,8 @@ fn lower_function(
             if clear_exit {
                 flow.clear_exits.insert(block.id);
             }
-            if !is_cleanup && let Some(slots) = field_exit {
-                flow.field_exits.insert(block.id, slots);
+            if !is_cleanup && !field_exit.is_empty() {
+                flow.field_exits.insert(block.id, field_exit);
             }
         }
         lower_terminator(
@@ -1212,9 +1234,9 @@ fn records_source(operation: &rinzu_compiler::Operation) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn lower_block_operations<'a>(
+fn lower_block_operations(
     builder: &mut FunctionBuilder<'_>,
-    block: &'a BasicBlock,
+    block: &BasicBlock,
     function: &IrFunction,
     functions: &HashMap<String, FunctionInfo>,
     managed_signatures: &HashMap<usize, cranelift_codegen::ir::SigRef>,
@@ -1236,8 +1258,9 @@ fn lower_block_operations<'a>(
     is_cleanup: bool,
     next_source: bool,
     mut pending_clear: bool,
-    mut field_slots: Option<FieldSlots<'a>>,
-) -> Result<(Option<Value>, bool, Option<FieldSlots<'a>>)> {
+    field_handles: &HashMap<ValueId, ValueId>,
+    mut field_slots: FieldSlots,
+) -> Result<(Option<Value>, bool, FieldSlots)> {
     let unwind = runtime.unwind.as_ref().unwrap();
     *unwind.active_cleanup.borrow_mut() = block
         .entry_scopes
@@ -1398,7 +1421,7 @@ fn lower_block_operations<'a>(
                     OperationKind::Field { .. } | OperationKind::StoreField { .. }
                 ))
         {
-            field_slots = None;
+            field_slots.clear();
         }
         let mut deferred_source = None;
         // The cancellation marker selects cleanup routing. Its adjacent
@@ -1558,30 +1581,28 @@ fn lower_block_operations<'a>(
                 field,
                 value,
             } => {
+                let handle = field_handles.get(operand).copied().unwrap_or(*operand);
                 let owner = Type::Named(identity.clone());
                 let operand = value_of(values, *operand)?;
                 let value = value_of(values, *value)?;
                 let ty = runtime.type_number(builder, &owner)?;
                 let field = builder.ins().iconst(types::I64, i64::from(*field));
-                let entry = owner_helper(runtime, "store_field", runtime.store_field, owner_proven);
-                let args = [context_value, operand, ty, field, value];
                 if let Some((data, word)) = inline_field {
-                    let reused =
-                        field_slots.and_then(|slots| slots.for_access(builder, identity, operand));
-                    let (_, slots) =
-                        word.lower(builder, data, operand, ty, Some(value), reused, |builder| {
+                    let entry = runtime.owner_helpers["state_word_slots"];
+                    let args = [context_value, operand, ty, field];
+                    let slots = *field_slots.entry(handle).or_insert_with(|| {
+                        word.slots(builder, data, operand, ty, |builder| {
                             emit_field_slow(builder, entry, &args)
-                        });
-                    if reused.is_none() {
-                        field_slots = Some(FieldSlots {
-                            state_type: identity,
-                            handle: operand,
-                            slots,
-                        });
-                    }
+                        })
+                    });
+                    word.store(builder, slots, value);
                 } else {
-                    field_slots = None;
-                    builder.ins().call(entry, &args);
+                    field_slots.clear();
+                    let entry =
+                        owner_helper(runtime, "store_field", runtime.store_field, owner_proven);
+                    builder
+                        .ins()
+                        .call(entry, &[context_value, operand, ty, field, value]);
                 }
                 if !check_field_in_slow {
                     branch_after_runtime_call(
@@ -1663,6 +1684,7 @@ fn lower_block_operations<'a>(
                 field,
                 ..
             } => {
+                let handle = field_handles.get(operand).copied().unwrap_or(*operand);
                 let variant = match &operation.kind {
                     OperationKind::EnumPayload { variant, .. } => i64::from(*variant),
                     _ => -1,
@@ -1677,29 +1699,27 @@ fn lower_block_operations<'a>(
                     let entry = owner_helper(runtime, "project_field", project, owner_proven);
                     let args = [context_value, operand, ty, field];
                     if let Some((data, word)) = inline_field {
-                        let reused = field_slots
-                            .and_then(|slots| slots.for_access(builder, identity, operand));
-                        let (result, slots) =
-                            word.lower(builder, data, operand, ty, None, reused, |builder| {
+                        if operation.error_edge().is_some() {
+                            // Native-record reads must preserve their Busy Error.
+                            word.load_checked(builder, data, operand, ty, |builder| {
                                 emit_field_slow(builder, entry, &args)
+                            })
+                        } else {
+                            let entry = runtime.owner_helpers["state_word_slots"];
+                            let slots = *field_slots.entry(handle).or_insert_with(|| {
+                                word.slots(builder, data, operand, ty, |builder| {
+                                    emit_field_slow(builder, entry, &args)
+                                })
                             });
-                        // The checked field fallback cannot move slots. Keep
-                        // a dominating validation available at branch joins.
-                        if reused.is_none() {
-                            field_slots = Some(FieldSlots {
-                                state_type: identity,
-                                handle: operand,
-                                slots,
-                            });
+                            word.load(builder, slots)
                         }
-                        result
                     } else {
-                        field_slots = None;
+                        field_slots.clear();
                         let call = builder.ins().call(entry, &args);
                         builder.inst_results(call)[0]
                     }
                 } else {
-                    field_slots = None;
+                    field_slots.clear();
                     let variant = builder.ins().iconst(types::I64, variant);
                     let call = builder.ins().call(
                         owner_helper(runtime, "project", runtime.project, owner_proven),

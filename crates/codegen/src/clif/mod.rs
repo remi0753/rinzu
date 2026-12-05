@@ -341,6 +341,7 @@ fn declare_runtime_functions<M: Module>(
                 ("project", 5),
                 ("project_field", 4),
                 ("store_field", 5),
+                ("state_word_slots", 4),
                 ("construct", 5),
                 ("construct_option", 5),
                 ("data_operation", 6),

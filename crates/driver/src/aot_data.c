@@ -1457,6 +1457,24 @@ int64_t rinzu_baseline_store_field_owner_proven(void *raw, int64_t bits, int64_t
   return rinzu_aot_store_field(raw, (uint64_t)bits, type, (uint64_t)field, (uint64_t)value, 1);
 }
 
+/* A full-width scalar accepts every bit pattern and keeps its non-reference
+   tag. The verified caller stores the word without a safepoint or reentry. */
+int64_t rinzu_baseline_state_word_slots_owner_proven(void *raw, int64_t bits, int64_t type,
+                                                     int64_t field) {
+  rinzu_managed_data_t *data = rinzu_context_data(raw);
+  size_t index = rinzu_data_type(type);
+  const rinzu_value_type_t *layout = &data->schema->types[index];
+  if (layout->kind != RINZU_VALUE_STATE)
+    rinzu_failure_fatal();
+  rinzu_managed_value_t *value =
+      rinzu_aot_field_object_owned(data, (uint64_t)bits, index, layout, (uint64_t)field);
+  const rinzu_value_type_t *child = &data->schema->types[layout->fields[field]];
+  if (child->kind != RINZU_VALUE_SCALAR || rinzu_transfer_width(child->scalar_kind) != 8 ||
+      !value->slots || value->slots[field].reference)
+    rinzu_failure_fatal();
+  return (int64_t)(uintptr_t)value->slots;
+}
+
 static inline __attribute__((always_inline)) int64_t rinzu_aot_project_field(
     void *raw, uint64_t bits, int64_t type, uint64_t field, unsigned owner_proven) {
   rinzu_managed_data_t *data = rinzu_context_data(raw);

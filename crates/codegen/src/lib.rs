@@ -97,7 +97,7 @@ mod native_resources;
 pub use native_resources::{CallbackPoolEvidence, NativeProcessEvidence};
 
 /// Private generated object/runtime contract; public native ABI versions are separate.
-pub const BASELINE_RUNTIME_ABI_REVISION: &str = "rinzu-baseline-0.5-r193";
+pub const BASELINE_RUNTIME_ABI_REVISION: &str = "rinzu-baseline-0.5-r194";
 /// Internal object descriptor version for the precompiled AOT runtime.
 pub const AOT_APP_ABI_VERSION: u32 = 6;
 

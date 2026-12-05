@@ -398,7 +398,9 @@ fn write_metadata_with_native_inputs(
             "stackMaps": aot.compile.stack_map_count,
             "stackMapEntries": aot.compile.stack_map_entry_count,
         },
-        "runtimeSymbols": [
+    });
+    metadata["runtimeSymbols"] = json!(
+        &[
             "rinzu_baseline_poll",
             "rinzu_baseline_set_source",
             "rinzu_baseline_set_source_packed",
@@ -425,6 +427,7 @@ fn write_metadata_with_native_inputs(
             "rinzu_baseline_project_field",
             "rinzu_baseline_project_field_owner_proven",
             "rinzu_baseline_store_field_owner_proven",
+            "rinzu_baseline_state_word_slots_owner_proven",
             "rinzu_baseline_construct_owner_proven",
             "rinzu_baseline_construct_option_owner_proven",
             "rinzu_baseline_data_operation_owner_proven",
@@ -479,8 +482,8 @@ fn write_metadata_with_native_inputs(
             "rinzu_baseline_resolve_dispatch",
             "rinzu_baseline_leave_dispatch",
             "rinzu_baseline_retain_return"
-        ]
-    });
+        ][..]
+    );
     if !inputs.wasm.is_empty() {
         metadata["nativeInputs"]["wasm"] = json!(inputs.wasm);
     }

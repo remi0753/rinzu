@@ -334,6 +334,90 @@ fn main() {
     }
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn floating_point_result_is_shared_across_guarded_field_stores() {
+    let fixtures = scratch::Scratch::new("rinzu-shared-field-math");
+    let source = fixtures.path().join("gauge.rinzu");
+    let executable = fixtures.path().join("gauge");
+    std::fs::write(
+        &source,
+        r#"
+import rinzu.number as number;
+
+class Gauge {
+    input: Float,
+    level: Float,
+    total: Float
+}
+
+fn updateGauge(gauge: Gauge, energy: Float) {
+    let ratio = gauge.input / number.sqrt(energy);
+    gauge.level = gauge.level + ratio;
+    gauge.total = gauge.total + ratio;
+}
+
+fn main() {
+    let gauge = Gauge(input: 12.0, level: 2.0, total: 3.0);
+    updateGauge(gauge, 4.0);
+    if gauge.level != 8.0 || gauge.total != 9.0 {
+        panic("field update lost the shared value");
+    }
+}
+"#,
+    )
+    .unwrap();
+    let build = process::bounded_tool(
+        Command::new(frozen_cli::path())
+            .env("RINZU_CACHE_DIR", fixtures.path().join("cache"))
+            .arg("build")
+            .arg(&source)
+            .arg("--output")
+            .arg(&executable),
+    );
+    assert!(build.status.success(), "{build:?}");
+    let assembly = process::bounded_tool(Command::new("otool").arg("-tv").arg(&executable));
+    assert!(assembly.status.success(), "{assembly:?}");
+    let assembly = std::str::from_utf8(&assembly.stdout).unwrap();
+    let mut lines = assembly.lines();
+    lines
+        .find(|line| line.starts_with("_rinzu_managed_") && line.ends_with("_updateGauge:"))
+        .expect("missing updateGauge in the disassembly");
+    let instructions = lines
+        .take_while(|line| !line.ends_with(':'))
+        .filter_map(|line| line.split_whitespace().nth(1))
+        .collect::<Vec<_>>();
+    for opcode in ["fsqrt", "fdiv"] {
+        assert_eq!(instructions.iter().filter(|&&op| op == opcode).count(), 1);
+    }
+
+    for cache in ["0", "1"] {
+        let run = process::bounded_tool(
+            Command::new(&executable)
+                .env("RINZU_MANAGED_LOOKUP_CACHE", cache)
+                .env("RINZU_GC_STRESS", "1"),
+        );
+        assert!(run.status.success(), "cache={cache}: {run:?}");
+    }
+}
+
+#[test]
+fn repeated_state_access_preserves_rebinding_and_relocating_gc() {
+    let source = "tests/fixtures/state_slots.rinzu";
+    verify(source, &[], "outcome=success");
+    for cache in ["0", "1"] {
+        verify_with_env(
+            source,
+            &[],
+            "outcome=success",
+            &[
+                ("RINZU_MANAGED_LOOKUP_CACHE", cache),
+                ("RINZU_GC_STRESS", "1"),
+            ],
+        );
+    }
+}
+
 #[test]
 fn cpu_poll_reports_cancellation() {
     verify(
