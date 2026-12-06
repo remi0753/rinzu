@@ -1,6 +1,7 @@
 use rinzu_compiler::{
     FileId, FrontendArtifact, IrFunction, OperationKind as O, PollReason, RootFrameReuse,
-    SourceFile, compile_source, frame_root_reuse, proven_frame_plans, proven_frame_roots,
+    SourceFile, compile_source, frame_root_reuse, frame_root_reuse_across_calls,
+    proven_frame_plans, proven_frame_roots,
 };
 fn fixture() -> FrontendArtifact {
     compile_source(&SourceFile::new(
@@ -173,6 +174,66 @@ fn main() {}
         assert!(reuse.get(&site) == Some(&expected), "{text}");
     }
 }
+#[test]
+fn fixed_closed_calls_keep_the_callers_loop_roots() {
+    let source = r#"
+class Cell { value: Int }
+fn read(held: Cell) -> Int { return held.value; }
+fn scan(limit: Int) -> Int {
+    let held = Cell(value: limit);
+    var pos = 0;
+    var total = 0;
+    while pos < limit {
+        total = total + read(held);
+        pos = pos + 1;
+    }
+    return total + held.value;
+}
+fn main() {}
+"#;
+    let artifact =
+        compile_source(&SourceFile::new(FileId(98), "call-roots.rinzu", source)).unwrap();
+    let function = function(&artifact, "scan");
+    let plans = proven_frame_plans(&artifact.ir);
+    let known = plans.roots.get("scan").cloned().unwrap_or_default();
+    let masks = plans.memberships.get("scan").cloned().unwrap_or_default();
+    let plain = frame_root_reuse(function, &known, &masks, &Default::default());
+    let fixed = frame_root_reuse_across_calls(
+        function,
+        &known,
+        &masks,
+        &Default::default(),
+        &plans.frame_preserving_calls,
+    );
+    let backedge = function
+        .blocks
+        .iter()
+        .filter(|block| {
+            block
+                .operations
+                .iter()
+                .any(|op| matches!(&op.kind, O::ManagedCall { target, .. } if target == "read"))
+        })
+        .find_map(|block| {
+            block
+                .operations
+                .iter()
+                .position(|op| {
+                    matches!(
+                        op.kind,
+                        O::GcSafepoint {
+                            reason: PollReason::LoopBackedge,
+                            ..
+                        }
+                    )
+                })
+                .map(|index| (block.id, index))
+        })
+        .unwrap();
+    assert!(plain[&backedge] == RootFrameReuse::Rewrite);
+    assert!(fixed[&backedge] == RootFrameReuse::Reuse);
+}
+
 #[test]
 fn an_unknown_store_on_a_backedge_prevents_optimistic_loop_certification() {
     let mut a = fixture();

@@ -502,13 +502,17 @@ fn narrow_proofs(module: &IrModule) -> Option<(HashSet<String>, HashMap<String, 
 /// All physical publication, collection, Owner/borrow/writing and polls remain.
 #[must_use]
 pub fn proven_frame_memberships(module: &IrModule) -> HashMap<String, MembershipMasks> {
-    narrow_proofs(module).map_or_else(HashMap::new, |(returns, _)| wide_proofs(module, &returns))
+    narrow_proofs(module).map_or_else(HashMap::new, |(returns, _)| {
+        let closed = super::proven_owner::closed_functions(module);
+        wide_proofs(module, &returns, &closed)
+    })
 }
 
 #[derive(Default)]
 pub struct FrameProofs {
     pub roots: HashMap<String, FramePlan>,
     pub memberships: HashMap<String, MembershipMasks>,
+    pub frame_preserving_calls: HashSet<String>,
 }
 
 /// Compute both C-runtime proofs from one fixpoint of return summaries.
@@ -517,14 +521,19 @@ pub fn proven_frame_plans(module: &IrModule) -> FrameProofs {
     let Some((returns, roots)) = narrow_proofs(module) else {
         return FrameProofs::default();
     };
+    let closed = super::proven_owner::closed_functions(module);
     FrameProofs {
         roots,
-        memberships: wide_proofs(module, &returns),
+        memberships: wide_proofs(module, &returns, &closed),
+        frame_preserving_calls: closed,
     }
 }
 
-fn wide_proofs(module: &IrModule, returns: &HashSet<String>) -> HashMap<String, MembershipMasks> {
-    let closed = super::proven_owner::closed_functions(module);
+fn wide_proofs(
+    module: &IrModule,
+    returns: &HashSet<String>,
+    closed: &HashSet<String>,
+) -> HashMap<String, MembershipMasks> {
     module
         .functions
         .iter()
@@ -576,6 +585,19 @@ pub fn frame_root_reuse(
     known: &FramePlan,
     masks: &MembershipMasks,
     options: &super::VirtualOptions,
+) -> HashMap<(BlockId, usize), RootFrameReuse> {
+    frame_root_reuse_across_calls(ir, known, masks, options, &HashSet::new())
+}
+
+/// With fixed dispatch, a closed synchronous callee pushes and releases its
+/// own frame. Collection can trace the caller's words but cannot change them.
+#[must_use]
+pub fn frame_root_reuse_across_calls(
+    ir: &IrFunction,
+    known: &FramePlan,
+    masks: &MembershipMasks,
+    options: &super::VirtualOptions,
+    preserving_calls: &HashSet<String>,
 ) -> HashMap<(BlockId, usize), RootFrameReuse> {
     if known.is_empty() && masks.is_empty() {
         return HashMap::new();
@@ -667,7 +689,7 @@ pub fn frame_root_reuse(
                 };
                 publications.get_mut(&site).unwrap().reuse = reuse;
                 frame = Some(site);
-            } else if !keeps_root_frame(op, previous.map(Vec::as_slice)) {
+            } else if !keeps_root_frame(op, previous.map(Vec::as_slice), preserving_calls) {
                 frame = None;
             }
         }
@@ -708,7 +730,7 @@ pub fn frame_root_reuse(
             || !matches!(
                 safepoint.kind,
                 O::GcSafepoint {
-                    reason: super::PollReason::LoopBackedge,
+                    reason: super::PollReason::LoopBackedge | super::PollReason::ManagedCall,
                     ..
                 }
             )
@@ -727,7 +749,7 @@ pub fn frame_root_reuse(
             let words = publications[&previous].locals.as_slice();
             if !block.operations[..index]
                 .iter()
-                .all(|op| keeps_root_frame(op, Some(words)))
+                .all(|op| keeps_root_frame(op, Some(words), preserving_calls))
             {
                 return false;
             }
@@ -748,12 +770,17 @@ pub fn frame_root_reuse(
 
 // These operations leave the previous frame's publication invariants intact.
 // They neither prepare writes into that frame nor open a managed Data borrow.
-fn keeps_root_frame(op: &Operation, previous: Option<&[String]>) -> bool {
+fn keeps_root_frame(
+    op: &Operation,
+    previous: Option<&[String]>,
+    preserving_calls: &HashSet<String>,
+) -> bool {
     use crate::DataOperation;
     match &op.kind {
         O::DeclareLocal { name } | O::StoreLocal { name, .. } => {
             previous.is_some_and(|locals| !locals.contains(name))
         }
+        O::ManagedCall { target, .. } => preserving_calls.contains(target),
         O::DataOperation { kind, .. } => {
             kind.is_infallible_numeric()
                 || matches!(

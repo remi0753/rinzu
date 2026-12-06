@@ -437,6 +437,102 @@ fn list_accessor_preserves_bounds_errors_and_gc_roots() {
 }
 
 #[test]
+fn loop_poll_rechecks_after_allocations_and_preserves_roots() {
+    let source = "tests/fixtures/loop_poll_allocations.rinzu";
+    verify(source, &[], "outcome=success");
+    verify_with_env(source, &[], "outcome=success", &[("RINZU_GC_STRESS", "1")]);
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn fixed_sync_aot_traces_published_frames_during_moving_gc() {
+    let scratch = scratch::Scratch::new("rinzu-published-roots");
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/loop_poll_allocations.rinzu");
+    let executable = scratch.path().join("rooted-loop");
+    let build = process::bounded_tool(
+        Command::new(frozen_cli::path())
+            .current_dir(scratch.path())
+            .env("RINZU_CACHE_DIR", scratch.path().join("cache"))
+            .arg("build")
+            .arg(source)
+            .args(["--language", LANGUAGE, "--output"])
+            .arg(&executable),
+    );
+    assert!(build.status.success(), "{build:?}");
+
+    let metadata = std::fs::read(executable.with_extension("metadata.json")).unwrap();
+    let metadata: serde_json::Value = serde_json::from_slice(&metadata).unwrap();
+    assert_eq!(metadata["compile"]["stackMaps"].as_u64(), Some(0));
+    assert_eq!(metadata["compile"]["stackMapEntries"].as_u64(), Some(0));
+
+    let run = process::bounded_tool(
+        Command::new(executable)
+            .env("RINZU_GC_STRESS", "1")
+            .env("RINZU_ERROR_TRACE", "1"),
+    );
+    assert!(run.status.success(), "{run:?}");
+}
+
+#[test]
+fn a_native_poll_group_preserves_each_control_deadline() {
+    let source = "tests/fixtures/list_accessor.rinzu";
+    // The caller poll and the two callee polls within one loop iteration.
+    for deadline in ["30", "31", "32"] {
+        verify(
+            source,
+            &["--cancel-after-polls", deadline],
+            "outcome=cancelled",
+        );
+        verify(
+            source,
+            &["--shutdown-after-polls", deadline],
+            "outcome=shutdown",
+        );
+    }
+}
+
+#[test]
+fn native_poll_fallback_reports_the_original_source_span() {
+    let scratch = scratch::Scratch::new("rinzu-poll-source");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/list_accessor.rinzu");
+    let executable = scratch.path().join("list-accessor");
+    let text = std::fs::read_to_string(&source).unwrap();
+    let build = process::bounded_tool(
+        Command::new(frozen_cli::path())
+            .current_dir(scratch.path())
+            .env("RINZU_CACHE_DIR", scratch.path().join("cache"))
+            .arg("build")
+            .arg(&source)
+            .args(["--language", LANGUAGE, "--output"])
+            .arg(&executable),
+    );
+    assert!(build.status.success(), "{build:?}");
+    for (deadline, expression) in [
+        ("29", "first < length - 1"),
+        ("30", "readSlot(items, first)"),
+        ("32", "list.get(items, slot)"),
+    ] {
+        let start = text.find(expression).unwrap();
+        for trace in ["0", "1"] {
+            let run = process::bounded_tool(
+                Command::new(&executable)
+                    .env("RINZU_CANCEL_AFTER_POLLS", deadline)
+                    .env("RINZU_ERROR_TRACE", trace),
+            );
+            assert_eq!(run.status.code(), Some(1), "{run:?}");
+            let report = std::str::from_utf8(&run.stderr).unwrap();
+            let diagnostic = report
+                .lines()
+                .find_map(|line| line.strip_prefix("RINZU_DIAGNOSTICS=2@"))
+                .unwrap_or_else(|| panic!("missing cancellation diagnostic: {report}"));
+            let (_, span) = diagnostic.split_once(':').unwrap();
+            assert_eq!(span, format!("{start}:{}", start + expression.len()));
+        }
+    }
+}
+
+#[test]
 fn cpu_poll_reports_cancellation() {
     verify(
         "tests/fixtures/aot_cancel",

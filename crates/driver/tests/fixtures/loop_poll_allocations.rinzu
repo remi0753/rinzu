@@ -1,0 +1,21 @@
+class Cell {
+    value: Int
+}
+
+fn advanceRoot(held: Cell, limit: Int) -> Int {
+    var current = held;
+    var i = 0;
+    while i < limit {
+        let previous = current.value;
+        let next = Cell(value: previous + 1);
+        current = next;
+        i = i + 1;
+    }
+    return current.value + held.value;
+}
+
+fn main() {
+    if advanceRoot(Cell(value: 17), 5000) != 5034 {
+        panic("poll reused a root or state after allocation");
+    }
+}

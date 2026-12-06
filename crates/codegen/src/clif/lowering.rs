@@ -135,6 +135,8 @@ pub(super) fn define_function<M: Module>(
                 .cloned()
                 .unwrap_or_default(),
             direct_source: runtime_functions.direct_c_context,
+            fixed_sync: runtime_functions.fixed_dispatch
+                && runtime_functions.source_async.is_none(),
             virtual_options,
             option_returns: option_entry.is_some(),
             option_types: &runtime_functions.options.types,
@@ -143,6 +145,7 @@ pub(super) fn define_function<M: Module>(
             option_switch_projections: runtime_functions.options.projections.get(&function.name),
             option_calls,
             direct_calls,
+            frame_preserving_calls: &runtime_functions.frame_preserving_calls,
             list_accessors: &runtime_functions.list_accessors,
             proven_list_indices: if use_frame_proofs {
                 list_bounds::proven_indices(function, &runtime_functions.list_accessors)
@@ -414,6 +417,7 @@ struct RuntimeFunctionRefs<'a> {
     proven_owner_operations: HashSet<(BlockId, usize)>,
     owner_helpers: BTreeMap<&'static str, cranelift_codegen::ir::FuncRef>,
     direct_source: bool,
+    fixed_sync: bool,
     virtual_options: rinzu_compiler::VirtualOptions,
     option_returns: bool,
     option_types: &'a HashSet<String>,
@@ -422,6 +426,7 @@ struct RuntimeFunctionRefs<'a> {
     option_switch_projections: Option<&'a HashMap<ValueId, ValueId>>,
     option_calls: HashMap<String, cranelift_codegen::ir::FuncRef>,
     direct_calls: HashMap<String, cranelift_codegen::ir::FuncRef>,
+    frame_preserving_calls: &'a HashSet<String>,
     list_accessors: &'a HashMap<String, rinzu_compiler::SourceRange>,
     proven_list_indices: HashSet<ValueId>,
     dead_temporary_roots: HashSet<(BlockId, usize, ValueId)>,
@@ -506,6 +511,24 @@ impl RuntimeFunctionRefs<'_> {
     fn type_number(&self, builder: &mut FunctionBuilder<'_>, ty: &Type) -> Result<Value> {
         let index = i64::try_from(self.data_schema.index(ty)?)?;
         Ok(self.number(builder, LinkValue::Type(index)))
+    }
+
+    fn list_accessor(
+        &self,
+        kind: &OperationKind,
+        value_types: &HashMap<ValueId, Type>,
+    ) -> Option<rinzu_compiler::SourceRange> {
+        let OperationKind::ManagedCall {
+            target, arguments, ..
+        } = kind
+        else {
+            return None;
+        };
+        let [list, _] = arguments.as_slice() else {
+            return None;
+        };
+        let range = self.list_accessors.get(target)?;
+        native_list::has_stable_elements(self.data_schema, value_types.get(list)?).then_some(*range)
     }
 
     fn live_root(&self, block: BlockId, operation: usize, root: &StackRoot) -> bool {
@@ -893,10 +916,9 @@ fn lower_function(
             .ins()
             .call(runtime.entry, &[context_value, function_id])
     };
-    // The C runtime returns a context-owned source address with its immutable
-    // trace mode in the low bit. No pointer into JIT data is retained.
+    // The low bit of the entry descriptor is the immutable trace mode.
+    // Direct source stores use the context address already in use by the body.
     let descriptor = builder.inst_results(entered)[0];
-    let source_region = builder.ins().band_imm_s(descriptor, -2);
     let source_traced = builder.ins().band_imm_s(descriptor, 1);
     let field_data = runtime
         .direct_source
@@ -953,15 +975,47 @@ fn lower_function(
         .collect();
     let mut values = HashMap::new();
     let mut integer_ranges = integer_ranges::IntegerRanges::new(function);
-    let root_publications = rinzu_compiler::frame_root_reuse(
+    let root_publications = rinzu_compiler::frame_root_reuse_across_calls(
         function,
         &runtime.proven_frame_roots,
         &runtime.proven_frame_memberships,
         &runtime.virtual_options,
+        runtime.frame_preserving_calls,
     );
-    let inline_poll = field_data
-        .filter(|_| root_frame.is_some())
-        .map(|data| native_poll::Poll::new(builder, context_value, data));
+    let closed_sync = runtime.fixed_sync
+        && function.has_closed_synchronous_flow()
+        && function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.operations)
+            .all(|op| {
+                op.unwind
+                    .as_ref()
+                    .is_none_or(|plan| plan.release_native_calls.is_empty())
+                    && op
+                        .error_edge()
+                        .is_none_or(|edge| edge.release_native_calls.is_empty())
+            });
+    let reuse_poll_checks = closed_sync
+        && function.blocks.iter().any(|block| {
+            block.operations.iter().any(|op| {
+                matches!(
+                    op.kind,
+                    OperationKind::GcSafepoint {
+                        reason: rinzu_compiler::PollReason::LoopBackedge,
+                        ..
+                    }
+                )
+            })
+        });
+    let inline_poll = field_data.zip(root_frame).map(|(data, frame)| {
+        native_poll::Poll::new(
+            builder,
+            context_value,
+            data,
+            reuse_poll_checks.then_some(frame),
+        )
+    });
     let mut native_flow = runtime.direct_source.then(|| NativeFlow::new(function));
     let field_handles = if runtime.direct_source {
         field_handles(function)
@@ -1040,7 +1094,6 @@ fn lower_function(
             managed_signatures,
             runtime,
             context_value,
-            source_region,
             source_traced,
             root_frame,
             field_data,
@@ -1057,6 +1110,7 @@ fn lower_function(
                 .and_then(|(_, poll)| (block.id == function.entry).then_some(poll.index)),
             is_cleanup,
             next_source,
+            closed_sync,
             clear_entry,
             &field_handles,
             field_entry,
@@ -1070,6 +1124,13 @@ fn lower_function(
             if !is_cleanup && !field_exit.is_empty() {
                 flow.field_exits.insert(block.id, field_exit);
             }
+        }
+        if !matches!(
+            block.terminator,
+            Terminator::Branch { .. } | Terminator::Goto { .. }
+        ) && let Some(poll) = inline_poll
+        {
+            poll.flush(builder);
         }
         lower_terminator(
             builder,
@@ -1117,19 +1178,20 @@ fn lower_function(
 
 #[derive(Clone, Copy)]
 struct NativeSource {
-    region: Value,
     file: Value,
     span: Value,
     traced: Value,
 }
 
 impl NativeSource {
-    fn store(self, builder: &mut FunctionBuilder<'_>) {
-        let flags = cranelift_codegen::ir::MemFlagsData::new();
-        builder.ins().store(flags, self.file, self.region, 0);
-        builder.ins().store(flags, self.span, self.region, 8);
+    fn store(self, builder: &mut FunctionBuilder<'_>, context: Value) {
+        // The private AArch64 C layout is asserted by the runtime.
+        const SOURCE: i32 = 880;
+        let flags = cranelift_codegen::ir::MemFlagsData::trusted();
+        builder.ins().store(flags, self.file, context, SOURCE);
+        builder.ins().store(flags, self.span, context, SOURCE + 8);
         let present = builder.ins().iconst(types::I32, 1);
-        builder.ins().store(flags, present, self.region, 16);
+        builder.ins().store(flags, present, context, SOURCE + 16);
     }
 
     fn record(
@@ -1138,7 +1200,7 @@ impl NativeSource {
         runtime: &RuntimeFunctionRefs<'_>,
         context: Value,
     ) {
-        self.store(builder);
+        self.store(builder, context);
 
         let observe = builder.create_block();
         let next = builder.create_block();
@@ -1148,6 +1210,17 @@ impl NativeSource {
         builder.ins().call(runtime.observe_source, &[context]);
         builder.ins().jump(next, &[]);
         builder.switch_to_block(next);
+    }
+
+    fn record_before_runtime(
+        self,
+        builder: &mut FunctionBuilder<'_>,
+        runtime: &RuntimeFunctionRefs<'_>,
+        context: Value,
+    ) {
+        builder
+            .ins()
+            .call(runtime.set_source, &[context, self.file, self.span]);
     }
 }
 
@@ -1245,6 +1318,40 @@ fn records_source(operation: &rinzu_compiler::Operation) -> bool {
         )
 }
 
+// Successful scalar and typed projection paths leave the Owner, heap policy,
+// control requests and native borrows alone. Polls and managed calls handle
+// their generated cold paths where they are emitted.
+// The cached checks are only carried through closed synchronous control flow.
+fn preserves_local_polls(kind: &OperationKind, native_scalar: bool) -> bool {
+    native_scalar
+        || matches!(
+            kind,
+            OperationKind::EnterScope { .. }
+                | OperationKind::ExitScope { .. }
+                | OperationKind::DeclareLocal { .. }
+                | OperationKind::StoreLocal { .. }
+                | OperationKind::LoadLocal { .. }
+                | OperationKind::Parameter { .. }
+                | OperationKind::CheckLocal { .. }
+                | OperationKind::Constant(
+                    ConstantValue::Unit
+                        | ConstantValue::Int(_)
+                        | ConstantValue::Bool(_)
+                        | ConstantValue::Float(_)
+                )
+                | OperationKind::Field { error: None, .. }
+                | OperationKind::StoreField { .. }
+                | OperationKind::ListElement { .. }
+                | OperationKind::DataOperation {
+                    kind: DataOperation::ListLength,
+                    ..
+                }
+                | OperationKind::CancellationPoll { .. }
+                | OperationKind::GcSafepoint { .. }
+                | OperationKind::ManagedCall { .. }
+        )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn lower_block_operations(
     builder: &mut FunctionBuilder<'_>,
@@ -1254,7 +1361,6 @@ fn lower_block_operations(
     managed_signatures: &HashMap<usize, cranelift_codegen::ir::SigRef>,
     runtime: &RuntimeFunctionRefs<'_>,
     context_value: Value,
-    source_region: Value,
     source_traced: Value,
     root_frame: Option<Value>,
     field_data: Option<Value>,
@@ -1269,6 +1375,7 @@ fn lower_block_operations(
     entry_poll: Option<usize>,
     is_cleanup: bool,
     next_source: bool,
+    closed_sync: bool,
     mut pending_clear: bool,
     field_handles: &HashMap<ValueId, ValueId>,
     mut field_slots: FieldSlots,
@@ -1448,6 +1555,41 @@ fn lower_block_operations(
                 .is_some_and(|next| {
                     next.range == source && matches!(next.kind, OperationKind::GcSafepoint { .. })
                 });
+        let list_accessor = inline_poll
+            .zip(root_frame)
+            .filter(|_| {
+                operation_index.checked_sub(1).is_some_and(|prev| {
+                    matches!(
+                        block.operations[prev].kind,
+                        OperationKind::GcSafepoint {
+                            reason: rinzu_compiler::PollReason::ManagedCall,
+                            ..
+                        }
+                    )
+                })
+            })
+            .and_then(|(poll, frame)| {
+                Some((
+                    poll,
+                    frame,
+                    runtime.list_accessor(&operation.kind, value_types)?,
+                ))
+            });
+        // These native paths cannot observe the current position on success.
+        // Each runtime fallback records its own position before polling or
+        // entering a callee. Allocation polls can share a position with the
+        // next operation, so their existing publication stays in place.
+        let defer_poll_or_call = closed_sync
+            && (list_accessor.is_some()
+                || inline_poll.is_some()
+                    && matches!(
+                        operation.kind,
+                        OperationKind::GcSafepoint {
+                            reason: rinzu_compiler::PollReason::LoopBackedge
+                                | rinzu_compiler::PollReason::ManagedCall,
+                            ..
+                        }
+                    ));
         let replaced = next_source || last_source.is_some_and(|last| operation_index < last);
         // These operations cannot observe a source position. A later source
         // in this block or on both normal branch edges replaces it before a
@@ -1465,15 +1607,14 @@ fn lower_block_operations(
             let span = runtime.number(builder, LinkValue::SourceSpan(span as i64));
             if runtime.direct_source {
                 let position = NativeSource {
-                    region: source_region,
                     file,
                     span,
                     traced: source_traced,
                 };
-                // The trace keeps only the current position. A native scalar
-                // that continues to the next source update cannot expose this
-                // intermediate position. Record it if the operation fails.
-                if replaced && (native_scalar || check_field_in_slow) {
+                // The trace keeps only the current position. A native operation
+                // that reaches the next update cannot expose this intermediate
+                // position, though its runtime fallback may need it.
+                if replaced && (native_scalar || check_field_in_slow || defer_poll_or_call) {
                     deferred_source = Some(position);
                 } else {
                     position.record(builder, runtime, context_value);
@@ -1532,6 +1673,11 @@ fn lower_block_operations(
             }
             value
         };
+        if !preserves_local_polls(&operation.kind, native_scalar)
+            && let Some(poll) = inline_poll
+        {
+            poll.flush(builder);
+        }
         let result = match &operation.kind {
             OperationKind::Parameter { index } => {
                 Some(builder.block_params(blocks[&function.entry])[*index as usize + 1])
@@ -1989,21 +2135,9 @@ fn lower_block_operations(
                         .map(|argument| value_of(values, *argument))
                         .collect::<Result<Vec<_>>>()?,
                 );
-                let inlined = if let OperationKind::ManagedCall { .. } = &operation.kind
-                    && let Some(range) = runtime.list_accessors.get(target)
+                let inlined = if let Some((poll, frame, range)) = list_accessor
                     && let [list_id, _] = arguments.as_slice()
                     && let [_, list, index] = call_arguments.as_slice()
-                    && let (Some(poll), Some(frame)) = (inline_poll, root_frame)
-                    && operation_index.checked_sub(1).is_some_and(|prev| {
-                        matches!(
-                            block.operations[prev].kind,
-                            OperationKind::GcSafepoint {
-                                reason: rinzu_compiler::PollReason::ManagedCall,
-                                ..
-                            }
-                        )
-                    })
-                    && native_list::has_stable_elements(runtime.data_schema, &value_types[list_id])
                 {
                     let slow = builder.create_block();
                     builder.set_cold_block(slow);
@@ -2026,23 +2160,24 @@ fn lower_block_operations(
                         proven,
                         slow,
                     );
-                    poll.finish_polls(builder, next, 2);
+                    poll.finish_pair(builder, next, preceding_poll.is_some());
                     poll.begin_option(builder, false, 1);
-                    let file = runtime
-                        .source_ids
-                        .get(&range.file_id.0)
-                        .copied()
-                        .unwrap_or(u64::from(range.file_id.0));
-                    let file = runtime.number(builder, LinkValue::SourceFile(file as i64));
-                    let span = u64::from(range.start_byte) | (u64::from(range.end_byte) << 32);
-                    let span = runtime.number(builder, LinkValue::SourceSpan(span as i64));
-                    NativeSource {
-                        region: source_region,
-                        file,
-                        span,
-                        traced: source_traced,
+                    if !closed_sync || !replaced {
+                        let file = runtime
+                            .source_ids
+                            .get(&range.file_id.0)
+                            .copied()
+                            .unwrap_or(u64::from(range.file_id.0));
+                        let file = runtime.number(builder, LinkValue::SourceFile(file as i64));
+                        let span = u64::from(range.start_byte) | (u64::from(range.end_byte) << 32);
+                        let span = runtime.number(builder, LinkValue::SourceSpan(span as i64));
+                        NativeSource {
+                            file,
+                            span,
+                            traced: source_traced,
+                        }
+                        .store(builder, context_value);
                     }
-                    .store(builder);
                     builder.ins().jump(done, &[element.into()]);
                     builder.switch_to_block(slow);
                     builder.seal_block(slow);
@@ -2050,6 +2185,12 @@ fn lower_block_operations(
                 } else {
                     None
                 };
+                if let Some(poll) = inline_poll {
+                    poll.flush(builder);
+                }
+                if let Some(source) = deferred_source {
+                    source.record_before_runtime(builder, runtime, context_value);
+                }
                 let value = if operation
                     .result
                     .as_ref()
@@ -2577,9 +2718,31 @@ fn lower_block_operations(
             OperationKind::GcSafepoint {
                 stack_map, reason, ..
             } => {
+                let record_before_poll = |builder: &mut FunctionBuilder<'_>| {
+                    if let Some(source) = deferred_source {
+                        source.record(builder, runtime, context_value);
+                    }
+                };
+                let check_poll_status = |builder: &mut FunctionBuilder<'_>, status| {
+                    if !is_cleanup {
+                        branch_after_runtime_status(
+                            builder,
+                            runtime,
+                            context_value,
+                            status,
+                            blocks,
+                            function.failure,
+                            &cleanup_chain,
+                        );
+                    }
+                };
                 let publication = root_publications
                     .get(&(block.id, operation_index))
                     .filter(|_| root_frame.is_some());
+                // Fixed synchronous C images trace the published frame chain.
+                // The IR roots still drive that publication. Marking the same
+                // values in Cranelift adds stack slots and reloads at their uses.
+                let record_clif_stack_maps = !runtime.direct_source || !runtime.fixed_sync;
                 // An approved local-only vector already represents all its
                 // temporary aliases. Other sites retain the original mask order.
                 let mut live = Vec::new();
@@ -2598,7 +2761,9 @@ fn lower_block_operations(
                         StackRoot::Value { value, .. } => value_of(values, *value)?,
                         StackRoot::Local { name, .. } => builder.use_var(locals[name]),
                     };
-                    builder.declare_value_needs_stack_map(root);
+                    if record_clif_stack_maps {
+                        builder.declare_value_needs_stack_map(root);
+                    }
                     live.push(root);
                 }
                 let entry_matches = published_entry.take().is_some_and(|roots| roots == live)
@@ -2624,6 +2789,9 @@ fn lower_block_operations(
                     && polled_option_operation(runtime, next)
                 {
                     option_roots = Some((live, reuse));
+                    if let Some(poll) = inline_poll {
+                        poll.flush(builder);
+                    }
                     continue;
                 }
                 let count = builder.ins().iconst(types::I64, i64::try_from(live.len())?);
@@ -2638,11 +2806,15 @@ fn lower_block_operations(
                 let status = if fused_entry {
                     // The prologue completed this same publication and poll.
                     published_entry = Some(live);
-                    failure_status(builder, runtime, context_value)
+                    Some(failure_status(builder, runtime, context_value))
                 } else if live.is_empty() {
                     // The compiler knows there is nothing to store. Keep the
                     // safepoint checks/GC without a prepare/commit round trip.
+                    if let Some(poll) = inline_poll {
+                        poll.flush(builder);
+                    }
                     let empty = builder.ins().iconst(types::I64, 0);
+                    record_before_poll(builder);
                     let call = builder.ins().call(
                         owner_helper(
                             runtime,
@@ -2652,7 +2824,7 @@ fn lower_block_operations(
                         ),
                         &[context_value, empty, count],
                     );
-                    builder.inst_results(call)[0]
+                    Some(builder.inst_results(call)[0])
                 } else {
                     if !reuse {
                         let rewrite = reuse_if_count.map(|already_published| {
@@ -2682,18 +2854,26 @@ fn lower_block_operations(
                         }
                     }
                     if let Some(publish) = runtime.publish_root_frame {
-                        let mask = builder.ins().iconst(types::I64, unchecked as i64);
-                        let encoded = if reuse {
-                            builder.ins().bor_imm_s(count, REUSE_ROOT_WORDS)
-                        } else if let Some(reused) = reuse_if_count {
-                            let tagged = builder.ins().bor_imm_s(count, REUSE_ROOT_WORDS);
-                            builder.ins().select(reused, tagged, count)
-                        } else {
-                            count
-                        };
                         let entry =
                             owner_helper(runtime, "publish_root_frame", publish, owner_proven);
-                        let args = [context_value, encoded, mask];
+                        let call_publish = |builder: &mut FunctionBuilder<'_>| {
+                            // The reuse tag is part of the runtime call ABI.
+                            // Inline publication uses the untagged count.
+                            let encoded = if reuse {
+                                builder.ins().bor_imm_s(count, REUSE_ROOT_WORDS)
+                            } else if let Some(reused) = reuse_if_count {
+                                let reuse_bit = builder.ins().uextend(types::I64, reused);
+                                let tag = builder
+                                    .ins()
+                                    .ishl_imm_s(reuse_bit, i64::from(i64::BITS - 1));
+                                builder.ins().bor(count, tag)
+                            } else {
+                                count
+                            };
+                            let mask = builder.ins().iconst(types::I64, unchecked as i64);
+                            let call = builder.ins().call(entry, &[context_value, encoded, mask]);
+                            builder.inst_results(call)[0]
+                        };
                         // A proven publication can commit the new count inline
                         // after the root words have been stored in its frame.
                         let fresh = root_frame
@@ -2701,39 +2881,55 @@ fn lower_block_operations(
                         if (reuse || fresh.is_some())
                             && let Some(poll) = inline_poll
                         {
-                            let (status, fast_counter) = poll.lower(
+                            let precedes_pair = *reason == rinzu_compiler::PollReason::ManagedCall
+                                && block
+                                    .operations
+                                    .get(operation_index + 1)
+                                    .is_some_and(|next| {
+                                        runtime.list_accessor(&next.kind, value_types).is_some()
+                                    });
+                            let fast_state = poll.lower(
                                 builder,
-                                entry,
-                                &args,
                                 fresh.map(|frame| (frame, count)),
                                 reuse_if_count,
                                 pending_clear,
+                                precedes_pair,
+                                |builder| {
+                                    if let Some(source) = deferred_source {
+                                        source.record_before_runtime(
+                                            builder,
+                                            runtime,
+                                            context_value,
+                                        );
+                                    }
+                                    let status = call_publish(builder);
+                                    check_poll_status(builder, status);
+                                },
                             );
-                            if *reason == rinzu_compiler::PollReason::ManagedCall {
-                                next_call_poll = Some(fast_counter);
+                            if precedes_pair {
+                                next_call_poll = Some(fast_state);
                             }
-                            status
+                            None
                         } else {
-                            let call = builder.ins().call(entry, &args);
-                            builder.inst_results(call)[0]
+                            if let Some(poll) = inline_poll {
+                                poll.flush(builder);
+                            }
+                            record_before_poll(builder);
+                            Some(call_publish(builder))
                         }
                     } else {
+                        if let Some(poll) = inline_poll {
+                            poll.flush(builder);
+                        }
+                        record_before_poll(builder);
                         let call = builder
                             .ins()
                             .call(runtime.commit_roots, &[context_value, count]);
-                        builder.inst_results(call)[0]
+                        Some(builder.inst_results(call)[0])
                     }
                 };
-                if !is_cleanup {
-                    branch_after_runtime_status(
-                        builder,
-                        runtime,
-                        context_value,
-                        status,
-                        blocks,
-                        function.failure,
-                        &cleanup_chain,
-                    );
+                if let Some(status) = status {
+                    check_poll_status(builder, status);
                 }
                 None
             }
@@ -4497,6 +4693,12 @@ fn branch_after_runtime_status_with_source(
     let continuation = builder.create_block();
     let failure_block = builder.create_block();
     builder.set_cold_block(failure_block);
+    if builder
+        .current_block()
+        .is_some_and(|block| builder.func.layout.is_cold(block))
+    {
+        builder.set_cold_block(continuation);
+    }
     builder
         .ins()
         .brif(failed, failure_block, &[], continuation, &[]);
@@ -4645,6 +4847,12 @@ fn root_frame_buffer(
     let grow = builder.create_block();
     let ready = builder.create_block();
     builder.set_cold_block(grow);
+    if builder
+        .current_block()
+        .is_some_and(|block| builder.func.layout.is_cold(block))
+    {
+        builder.set_cold_block(ready);
+    }
     let address = builder.append_block_param(ready, types::I64);
     let current = builder.ins().load(types::I64, flags, frame, 0);
     builder

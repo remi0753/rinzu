@@ -21,6 +21,7 @@ _Static_assert(_Alignof(RinzuContext) >= 8, "private Context alignment");
 #define RINZU_FIELD_OFFSET(type, field, offset)                                                    \
   _Static_assert(offsetof(type, field) == offset, "private generated-code layout")
 RINZU_FIELD_OFFSET(RinzuContext, shared_data, 832);
+RINZU_FIELD_OFFSET(RinzuContext, source, 880);
 RINZU_FIELD_OFFSET(RinzuContext, data, 416);
 RINZU_FIELD_OFFSET(rinzu_managed_data_t, live_views, 168);
 RINZU_FIELD_OFFSET(rinzu_managed_data_t, view_allocations, 176);

@@ -153,6 +153,7 @@ struct RuntimeFunctions {
     owner_helpers: BTreeMap<&'static str, FuncId>,
     proven_frame_roots: HashMap<String, HashSet<(BlockId, usize)>>,
     proven_frame_memberships: HashMap<String, HashMap<(BlockId, usize), u64>>,
+    frame_preserving_calls: HashSet<String>,
     fresh_return_consuming_awaits: HashMap<String, HashSet<(BlockId, usize)>>,
     data_schema: crate::data_schema::DataSchema,
     reference_targets: crate::function_reference::ReferenceTargets,
@@ -392,6 +393,11 @@ fn declare_runtime_functions<M: Module>(
         },
         proven_frame_roots: frame_proofs.roots,
         proven_frame_memberships: frame_proofs.memberships,
+        frame_preserving_calls: if fixed_dispatch && source_async.is_none() {
+            frame_proofs.frame_preserving_calls
+        } else {
+            HashSet::new()
+        },
         data_schema: crate::data_schema::DataSchema::new(ir)?,
         reference_targets: crate::function_reference::ReferenceTargets::new(ir)?,
         native_plans: crate::native_call::NativeCallPlans::new(ir)?,
