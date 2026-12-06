@@ -345,6 +345,76 @@ fn main() {
 }
 
 #[test]
+fn exact_float_to_integer_conversion_rejects_fractions_and_saturation() {
+    let fixtures = scratch::Scratch::new("rinzu-float-to-int");
+    let source = fixtures.path().join("float-to-int.rinzu");
+    std::fs::write(
+        &source,
+        r#"
+fn signed(value: Float) -> Int {
+    return Int(value);
+}
+
+fn unsigned(value: Float) -> CUInt64 {
+    return CUInt64(value);
+}
+
+fn narrow(value: CFloat) -> CUInt32 {
+    return CUInt32(value);
+}
+
+fn rejectsSigned(value: Float) -> Bool {
+    try {
+        let converted = signed(value);
+    }
+    catch error {
+        return true;
+    }
+    return false;
+}
+
+fn rejectsUnsigned(value: Float) -> Bool {
+    try {
+        let converted = unsigned(value);
+    }
+    catch error {
+        return true;
+    }
+    return false;
+}
+
+fn check(zero: Float) {
+    let high: CUInt64 = 18446744073709549568;
+    if signed(-9223372036854775808.0) != -9223372036854775808 ||
+       signed(9223372036854774784.0) != 9223372036854774784 ||
+       signed(-zero) != 0 ||
+       unsigned(18446744073709549568.0) != high ||
+       narrow(CFloat(4294967040.0)) != CUInt32(4294967040) {
+        panic("exact float failed to convert");
+    }
+    if !rejectsSigned(1.5) || !rejectsSigned(-0.5) ||
+       !rejectsSigned(9223372036854775808.0) || !rejectsSigned(zero / zero) ||
+       !rejectsUnsigned(-1.0) || !rejectsUnsigned(18446744073709551616.0) ||
+       !rejectsUnsigned(1.0 / zero) {
+        panic("inexact float converted");
+    }
+}
+
+fn main() {
+    try {
+        check(0.0);
+    }
+    catch error {
+        panic("exact conversion threw an Error");
+    }
+}
+"#,
+    )
+    .unwrap();
+    verify(source.to_str().unwrap(), &[], "outcome=success");
+}
+
+#[test]
 fn state_word_fields_survive_gc_with_and_without_the_lookup_cache() {
     let fixtures = scratch::Scratch::new("rinzu-state-word-fields");
     let source = fixtures.path().join("words.rinzu");

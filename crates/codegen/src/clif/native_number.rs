@@ -222,17 +222,19 @@ pub(super) fn convert(
             .fcmp(FloatCC::GreaterThanOrEqual, value, lower);
         let below = builder.ins().fcmp(FloatCC::LessThan, value, upper);
         let in_range = builder.ins().band(above, below);
-        let whole = builder.ins().trunc(value);
+        // Round-trip the integer to check exactness without a libm trunc call
+        // on baseline x86-64. The bounds also reject saturation at an upper
+        // endpoint that rounds back to the original float.
+        let (word, whole) = if target.signed() || target.width() < 64 {
+            let word = builder.ins().fcvt_to_sint_sat(types::I64, value);
+            (word, builder.ins().fcvt_from_sint(types::F64, word))
+        } else {
+            let word = builder.ins().fcvt_to_uint_sat(types::I64, value);
+            (word, builder.ins().fcvt_from_uint(types::F64, word))
+        };
         let integral = builder.ins().fcmp(FloatCC::Equal, value, whole);
         let valid = builder.ins().band(in_range, integral);
         let invalid = builder.ins().icmp_imm_s(IntCC::Equal, valid, 0);
-        // The saturating instructions do not trap. The range/whole checks
-        // above send unrepresentable values to the recoverable Error path.
-        let word = if target.signed() {
-            builder.ins().fcvt_to_sint_sat(types::I64, value)
-        } else {
-            builder.ins().fcvt_to_uint_sat(types::I64, value)
-        };
         return (word, Some(invalid));
     }
     if target == ScalarKind::F64 {
