@@ -861,9 +861,10 @@ fn lower_function(
         local.store(builder, zero);
     }
     let function_id = runtime.number(builder, LinkValue::Function(i64::try_from(function_index)?));
-    let fused_entry = runtime
-        .entry_roots
-        .and_then(|call| entry_root_poll(function, &runtime).map(|poll| (call, poll)));
+    let fused_entry = match runtime.entry_roots {
+        Some(call) => entry_root_poll(function, runtime).map(|poll| (call, poll)),
+        None => None,
+    };
     let entered = if let Some((call, poll)) = &fused_entry {
         let range = poll.range;
         let file = runtime
