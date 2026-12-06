@@ -4,7 +4,7 @@ The Cargo workspace contains ABI definitions, tracing, the frontend, code genera
 
 ## Verification baseline
 
-The current source language and production toolchain define the baseline for verification. Use Rinzu v0.6.1 and declare `language = "0.5"` in test package manifests. Exercise the current compiler, runtimes and tool entry points. [Supported versions](docs/reference/support.md#versions-and-targets)
+The current source language and production toolchain define the baseline for verification. Use Rinzu v0.6.2 and declare `language = "0.5"` in test package manifests. Exercise the current compiler, runtimes and tool entry points. [Supported versions](docs/reference/support.md#versions-and-targets)
 
 ## Build and check
 

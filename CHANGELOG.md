@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.2
+
+Rinzu 0.6.2 reduces native execution overhead on macOS arm64 and x86_64 Linux. The source language remains `0.5`.
+
+### Upgrade from 0.6.1
+
+- Update exact `[toolchain]` pins to `0.6.2`, refresh existing `rinzu.lock` files with `rinzu lock`, and rebuild native SDK and AOT artifacts. Install the complete toolchain bundle for your target. [Manifests and dependencies](docs/packages/manifest.md#sdk-version-requirements) · [Toolchain bundles](docs/tooling/distribution.md#export-the-toolchain)
+
+### New and improved
+
+- **Native execution.** Synchronous AOT reduces GC safepoint overhead by reusing published root frames. Native loops reuse checked List and State accesses, keep typed floats and bounded integer indices in registers, and preserve registers across infrequent calls. [AOT builds](docs/tooling/distribution.md#build-an-executable)
+- **Linux x86_64.** Linux uses the native managed-object and polling fast paths, plus SSE2 byte searches. Exact floating-point-to-integer conversions avoid a library call on baseline x86_64 and retain the existing Error behavior for invalid conversions. [Supported platforms](docs/reference/support.md#versions-and-targets) · [Core APIs](docs/libraries/core.md)
+- **File I/O and byte slices.** Native file reads do less work, and native polls check Worker cancellation inline. The weak cache for short byte slices grows from 32 KiB to 128 KiB per Domain that allocates it. [File I/O](docs/libraries/io.md)
+
 ## 0.6.1
 
 Rinzu 0.6.1 speeds up compilation and native execution, reports SDK compatibility problems earlier, and improves editor diagnostics. The source language remains `0.5`.

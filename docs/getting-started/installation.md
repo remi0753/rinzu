@@ -38,7 +38,7 @@ export PATH="$PWD/target/release:$PATH"
 rinzu --version
 ```
 
-The remaining pages use `rinzu` in commands. Toolchain version `0.6.1` supports source language version `0.5`. Follow the migration notes for your installed version. [Upgrade from 0.6.0](../../CHANGELOG.md#upgrade-from-060) · [Upgrade from 0.5.0](../../CHANGELOG.md#upgrade-from-050)
+The remaining pages use `rinzu` in commands. Toolchain version `0.6.2` supports source language version `0.5`. Follow the migration notes for your installed version. [Upgrade from 0.6.1](../../CHANGELOG.md#upgrade-from-061) · [Upgrade from 0.6.0](../../CHANGELOG.md#upgrade-from-060) · [Upgrade from 0.5.0](../../CHANGELOG.md#upgrade-from-050)
 
 ## Optional dependencies
 
