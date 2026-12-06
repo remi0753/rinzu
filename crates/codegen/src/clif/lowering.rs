@@ -810,24 +810,14 @@ fn lower_function(
     let entry = blocks[&function.entry];
     builder.append_block_params_for_function_params(entry);
     let context_value = builder.block_params(entry)[0];
-    let local_names = function
+    let value_types: HashMap<_, _> = function
         .blocks
         .iter()
         .flat_map(|block| &block.operations)
-        .filter_map(|operation| match &operation.kind {
-            OperationKind::DeclareLocal { name }
-            | OperationKind::CheckLocal { name, .. }
-            | OperationKind::LoadLocal { name }
-            | OperationKind::StoreLocal { name, .. } => Some(name.clone()),
-            _ => None,
-        })
-        .collect::<HashSet<_>>();
-    let mut locals = HashMap::new();
-    let mut bound_locals = HashMap::new();
-    for name in local_names {
-        bound_locals.insert(name.clone(), builder.declare_var(types::I64));
-        locals.insert(name, builder.declare_var(types::I64));
-    }
+        .filter_map(|operation| operation.result.as_ref())
+        .map(|value| (value.id, value.ty.clone()))
+        .collect();
+    let (locals, bound_locals) = declare_locals(builder, function, &value_types, runtime);
 
     let unwind = runtime.unwind.as_ref().unwrap();
     for block in &function.blocks {
@@ -858,7 +848,7 @@ fn lower_function(
     }
     let zero = builder.ins().iconst(types::I64, 0);
     builder.def_var(runtime.unwind.as_ref().unwrap().variable, zero);
-    for variable in locals.values().chain(bound_locals.values()) {
+    for variable in bound_locals.values() {
         builder.def_var(*variable, zero);
     }
     builder.def_var(runtime.unwind.as_ref().unwrap().owner, zero);
@@ -867,8 +857,8 @@ fn lower_function(
         builder.def_var(*route, zero);
         builder.def_var(*owner, zero);
     }
-    for variable in locals.values() {
-        builder.def_var(*variable, zero);
+    for local in locals.values() {
+        local.store(builder, zero);
     }
     let function_id = runtime.number(builder, LinkValue::Function(i64::try_from(function_index)?));
     let fused_entry = runtime
@@ -945,13 +935,6 @@ fn lower_function(
         })
     });
 
-    let value_types: HashMap<_, _> = function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.operations)
-        .filter_map(|operation| operation.result.as_ref())
-        .map(|value| (value.id, value.ty.clone()))
-        .collect();
     let cleanup_blocks = function
         .blocks
         .iter()
@@ -1181,6 +1164,69 @@ fn lower_function(
 }
 
 #[derive(Clone, Copy)]
+struct LocalValue {
+    variable: Variable,
+    float: bool,
+}
+
+impl LocalValue {
+    fn load(self, builder: &mut FunctionBuilder<'_>) -> Value {
+        let value = builder.use_var(self.variable);
+        if self.float {
+            native_abi::encode_float(builder, value)
+        } else {
+            value
+        }
+    }
+
+    fn store(self, builder: &mut FunctionBuilder<'_>, word: Value) {
+        let value = if self.float {
+            native_abi::decode_float(builder, types::F64, word)
+        } else {
+            word
+        };
+        builder.def_var(self.variable, value);
+    }
+}
+
+fn declare_locals(
+    builder: &mut FunctionBuilder<'_>,
+    function: &IrFunction,
+    value_types: &HashMap<ValueId, Type>,
+    runtime: &RuntimeFunctionRefs<'_>,
+) -> (HashMap<String, LocalValue>, HashMap<String, Variable>) {
+    let mut local_types = BTreeMap::<&str, Option<bool>>::new();
+    let native_floats = runtime.direct_source && runtime.fixed_sync;
+    for op in function.blocks.iter().flat_map(|block| &block.operations) {
+        let (name, ty) = match &op.kind {
+            OperationKind::DeclareLocal { name } | OperationKind::CheckLocal { name, .. } => {
+                (name, None)
+            }
+            OperationKind::LoadLocal { name } => (name, op.result.as_ref().map(|value| &value.ty)),
+            OperationKind::StoreLocal { name, value } => (name, Some(&value_types[value])),
+            _ => continue,
+        };
+        let representation = local_types.entry(name).or_default();
+        if let Some(ty) = ty {
+            // A local name can be reused. Use a native FP phi only when every
+            // typed access agrees that the storage holds a binary64 value.
+            let float = native_floats && ty.scalar() == Some(AbiScalar::F64);
+            *representation = Some(representation.unwrap_or(true) && float);
+        }
+    }
+    let mut locals = HashMap::new();
+    let mut bound = HashMap::new();
+    for (name, representation) in local_types {
+        let float = representation == Some(true);
+        let ty = if float { types::F64 } else { types::I64 };
+        let variable = builder.declare_var(ty);
+        locals.insert(name.to_owned(), LocalValue { variable, float });
+        bound.insert(name.to_owned(), builder.declare_var(types::I64));
+    }
+    (locals, bound)
+}
+
+#[derive(Clone, Copy)]
 struct NativeSource {
     file: Value,
     span: Value,
@@ -1370,7 +1416,7 @@ fn lower_block_operations(
     field_data: Option<Value>,
     inline_poll: Option<native_poll::Poll>,
     blocks: &HashMap<BlockId, cranelift_codegen::ir::Block>,
-    locals: &HashMap<String, Variable>,
+    locals: &HashMap<String, LocalValue>,
     bound_locals: &HashMap<String, Variable>,
     values: &mut HashMap<ValueId, Value>,
     value_types: &HashMap<ValueId, rinzu_compiler::Type>,
@@ -1710,7 +1756,7 @@ fn lower_block_operations(
             }
             OperationKind::DeclareLocal { name } => {
                 let zero = builder.ins().iconst(types::I64, 0);
-                builder.def_var(locals[name], zero);
+                locals[name].store(builder, zero);
                 builder.def_var(bound_locals[name], zero);
                 None
             }
@@ -1738,7 +1784,7 @@ fn lower_block_operations(
                 )?;
                 None
             }
-            OperationKind::LoadLocal { name } => Some(builder.use_var(locals[name])),
+            OperationKind::LoadLocal { name } => Some(locals[name].load(builder)),
             OperationKind::StoreField {
                 operand,
                 identity,
@@ -1930,7 +1976,7 @@ fn lower_block_operations(
                 Some(result)
             }
             OperationKind::StoreLocal { name, value } => {
-                builder.def_var(locals[name], value_of(values, *value)?);
+                locals[name].store(builder, value_of(values, *value)?);
                 let bound = builder.ins().iconst(types::I64, 1);
                 builder.def_var(bound_locals[name], bound);
                 None
@@ -2763,7 +2809,7 @@ fn lower_block_operations(
                             builder.ins().iconst(types::I64, 0)
                         }
                         StackRoot::Value { value, .. } => value_of(values, *value)?,
-                        StackRoot::Local { name, .. } => builder.use_var(locals[name]),
+                        StackRoot::Local { name, .. } => locals[name].load(builder),
                     };
                     if record_clif_stack_maps {
                         builder.declare_value_needs_stack_map(root);

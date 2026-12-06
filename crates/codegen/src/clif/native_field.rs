@@ -1,8 +1,10 @@
 //! A guarded weak-cache hit for full-width scalar fields of native State values.
-use super::{native_lookup, native_poll::continue_unless};
-use cranelift_codegen::ir::{Block, InstBuilder, MemFlagsData, Value, condcodes::IntCC, types};
+use super::{native_abi, native_lookup, native_poll::continue_unless};
+use cranelift_codegen::ir::{
+    Block, InstBuilder, MemFlagsData, Type as ClifType, Value, condcodes::IntCC, types,
+};
 use cranelift_frontend::FunctionBuilder;
-use rinzu_compiler::Type;
+use rinzu_compiler::{AbiScalar, Type};
 use rinzu_runtime::value::ValueType;
 
 use crate::data_schema::DataSchema;
@@ -35,20 +37,16 @@ pub(super) fn data(builder: &mut FunctionBuilder<'_>, context: Value) -> Value {
 pub(super) struct WordField {
     count: i64,
     offset: i32,
+    ty: ClifType,
 }
 
 impl WordField {
     pub(super) fn new(schema: &DataSchema, owner: &Type, field: u32, value: &Type) -> Option<Self> {
-        if !matches!(
-            value.scalar(),
-            Some(
-                rinzu_compiler::AbiScalar::I64
-                    | rinzu_compiler::AbiScalar::U64
-                    | rinzu_compiler::AbiScalar::F64
-            )
-        ) {
-            return None;
-        }
+        let ty = match value.scalar()? {
+            AbiScalar::I64 | AbiScalar::U64 => types::I64,
+            AbiScalar::F64 => types::F64,
+            _ => return None,
+        };
         let ValueType::State { fields, .. } = schema.value.ty(schema.index(owner).ok()?).ok()?
         else {
             return None;
@@ -57,6 +55,7 @@ impl WordField {
         Some(Self {
             count: i64::try_from(fields.len()).ok()?,
             offset: i32::try_from(field).ok()?.checked_mul(SLOT_SIZE)?,
+            ty,
         })
     }
 
@@ -70,21 +69,22 @@ impl WordField {
     ) -> Value {
         let (access, slow) = self.route_slots(builder, data, identity, expected_type, true);
         let done = builder.create_block();
-        let result = builder.append_block_param(done, types::I64);
+        let result = builder.append_block_param(done, self.ty);
 
         builder.switch_to_block(access);
         builder.seal_block(access);
         let slots = builder.block_params(access)[0];
-        let word = self.load(builder, slots);
-        builder.ins().jump(done, &[word.into()]);
+        let scalar = self.load_scalar(builder, slots);
+        builder.ins().jump(done, &[scalar.into()]);
 
         builder.switch_to_block(slow);
         builder.seal_block(slow);
         let word = emit_slow(builder);
-        builder.ins().jump(done, &[word.into()]);
+        let scalar = self.decode(builder, word);
+        builder.ins().jump(done, &[scalar.into()]);
         builder.switch_to_block(done);
         builder.seal_block(done);
-        result
+        self.encode(builder, result)
     }
 
     /// Ordinary State has no native-record loan. Both lookup paths certify
@@ -111,8 +111,8 @@ impl WordField {
     }
 
     pub(super) fn load(&self, builder: &mut FunctionBuilder<'_>, slots: Value) -> Value {
-        let flags = MemFlagsData::new().with_aligned();
-        builder.ins().load(types::I64, flags, slots, self.offset)
+        let scalar = self.load_scalar(builder, slots);
+        self.encode(builder, scalar)
     }
 
     pub(super) fn store(
@@ -122,7 +122,29 @@ impl WordField {
         replacement: Value,
     ) {
         let flags = MemFlagsData::new().with_aligned();
-        builder.ins().store(flags, replacement, slots, self.offset);
+        let scalar = self.decode(builder, replacement);
+        builder.ins().store(flags, scalar, slots, self.offset);
+    }
+
+    fn load_scalar(&self, builder: &mut FunctionBuilder<'_>, slots: Value) -> Value {
+        let flags = MemFlagsData::new().with_aligned();
+        builder.ins().load(self.ty, flags, slots, self.offset)
+    }
+
+    fn encode(&self, builder: &mut FunctionBuilder<'_>, scalar: Value) -> Value {
+        if self.ty.is_float() {
+            native_abi::encode_float(builder, scalar)
+        } else {
+            scalar
+        }
+    }
+
+    fn decode(&self, builder: &mut FunctionBuilder<'_>, word: Value) -> Value {
+        if self.ty.is_float() {
+            native_abi::decode_float(builder, self.ty, word)
+        } else {
+            word
+        }
     }
 
     fn route_slots(

@@ -1,12 +1,13 @@
 //! Conservative bounds for successful Int expressions used in native lowering.
+use super::list_bounds::{comparison, negate, reverse, successors};
 use std::collections::{HashMap, HashSet, VecDeque, hash_map::Entry};
 
 use rinzu_compiler::{
     AbiScalar, BasicBlock, BinaryOperator, BlockId, ConstantValue, DataOperation, IrFunction,
-    OperationKind, Terminator, UnaryOperator, ValueId,
+    OperationKind, SourceRange, Terminator, UnaryOperator, ValueId,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Bounds {
     min: i64,
     max: i64,
@@ -27,6 +28,44 @@ impl Bounds {
         Some(Self {
             min: i64::try_from(min).ok()?,
             max: i64::try_from(max).ok()?,
+        })
+    }
+
+    fn union(self, other: Self) -> Self {
+        Self {
+            min: self.min.min(other.min),
+            max: self.max.max(other.max),
+        }
+    }
+
+    fn restrict(self, guard: Self) -> Self {
+        let min = self.min.max(guard.min);
+        let max = self.max.min(guard.max);
+        // Disjoint bounds describe an infeasible path.
+        if min <= max { Self { min, max } } else { guard }
+    }
+
+    fn from_comparison(operator: BinaryOperator, right: Self) -> Option<Self> {
+        use BinaryOperator::*;
+        Some(match operator {
+            Equal => right,
+            Less => Self {
+                max: right.max.checked_sub(1)?,
+                ..Self::FULL
+            },
+            LessEqual => Self {
+                max: right.max,
+                ..Self::FULL
+            },
+            Greater => Self {
+                min: right.min.checked_add(1)?,
+                ..Self::FULL
+            },
+            GreaterEqual => Self {
+                min: right.min,
+                ..Self::FULL
+            },
+            _ => return None,
         })
     }
 
@@ -84,7 +123,7 @@ pub(super) struct IntegerRanges<'a> {
     stores: HashMap<&'a str, Vec<ValueId>>,
     loads: HashMap<ValueId, &'a str>,
     index_options: HashSet<ValueId>,
-    nonnegative_loads: HashSet<ValueId>,
+    guarded_loads: HashMap<ValueId, Bounds>,
     local_bounds: HashMap<&'a str, Bounds>,
     bounds: HashMap<ValueId, Bounds>,
 }
@@ -122,7 +161,7 @@ impl<'a> IntegerRanges<'a> {
             stores,
             loads,
             index_options,
-            nonnegative_loads: guarded_nonnegative_loads(function),
+            guarded_loads: guarded_loads(function),
             local_bounds: HashMap::new(),
             bounds: HashMap::new(),
         }
@@ -180,8 +219,7 @@ impl<'a> IntegerRanges<'a> {
         for index in 0..stores.len() {
             let value = self.stores[name][index];
             let assigned = self.get(value, budget);
-            bounds.min = bounds.min.min(assigned.min);
-            bounds.max = bounds.max.max(assigned.max);
+            bounds = bounds.union(assigned);
         }
         self.local_bounds.insert(name, bounds);
         bounds
@@ -227,7 +265,8 @@ impl<'a> IntegerRanges<'a> {
             }
             Some(OperationKind::LoadLocal { name }) => self.local(name, remaining),
             Some(OperationKind::DataOperation {
-                kind: DataOperation::BytesLength,
+                kind:
+                    DataOperation::BytesLength | DataOperation::ListLength | DataOperation::MapLength,
                 ..
             }) => Bounds::NONNEGATIVE,
             Some(OperationKind::EnumPayload {
@@ -248,30 +287,33 @@ impl<'a> IntegerRanges<'a> {
             }
             _ => Bounds::FULL,
         };
-        let result = if self.nonnegative_loads.contains(&id) {
-            Bounds {
-                min: result.min.max(0),
-                max: result.max.max(0),
-            }
-        } else {
-            result
-        };
+        let result = self
+            .guarded_loads
+            .get(&id)
+            .map_or(result, |&guard| result.restrict(guard));
         self.bounds.insert(id, result);
         result
     }
 }
 
-fn guarded_nonnegative_loads(function: &IrFunction) -> HashSet<ValueId> {
+type LocalBounds<'a> = HashMap<&'a str, Bounds>;
+
+fn guarded_loads(function: &IrFunction) -> HashMap<ValueId, Bounds> {
     if !function.has_closed_synchronous_flow() {
-        return HashSet::new();
+        return HashMap::new();
     }
+    let scopes: HashMap<_, _> = function
+        .scopes
+        .iter()
+        .map(|scope| (scope.scope, scope.locals.as_slice()))
+        .collect();
     let checks: HashMap<_, _> = function
         .blocks
         .iter()
-        .filter_map(|block| Some((block.id, positive_on_edge(block)?)))
+        .filter_map(|block| Some((block.id, bounds_on_edges(block, &scopes)?)))
         .collect();
     if checks.is_empty() {
-        return HashSet::new();
+        return HashMap::new();
     }
     let blocks: HashMap<_, _> = function
         .blocks
@@ -279,11 +321,11 @@ fn guarded_nonnegative_loads(function: &IrFunction) -> HashSet<ValueId> {
         .map(|block| (block.id, block))
         .collect();
     let mut entries = HashMap::from([
-        (function.entry, HashSet::new()),
-        (function.failure, HashSet::new()),
+        (function.entry, LocalBounds::new()),
+        (function.failure, LocalBounds::new()),
     ]);
     let mut pending = VecDeque::from([function.entry, function.failure]);
-    let mut proven = HashSet::new();
+    let mut proven = HashMap::new();
     while let Some(id) = pending.pop_front() {
         let block = blocks[&id];
         let mut locals = entries[&id].clone();
@@ -292,10 +334,15 @@ fn guarded_nonnegative_loads(function: &IrFunction) -> HashSet<ValueId> {
                 OperationKind::DeclareLocal { name } | OperationKind::StoreLocal { name, .. } => {
                     locals.remove(name.as_str());
                 }
+                OperationKind::ExitScope { scope, .. } => {
+                    for name in scopes[scope] {
+                        locals.remove(name.as_str());
+                    }
+                }
                 OperationKind::LoadLocal { name } => {
                     let value = op.result.as_ref().unwrap().id;
-                    if locals.contains(name.as_str()) {
-                        proven.insert(value);
+                    if let Some(&bounds) = locals.get(name.as_str()) {
+                        proven.insert(value, bounds);
                     } else {
                         proven.remove(&value);
                     }
@@ -303,22 +350,24 @@ fn guarded_nonnegative_loads(function: &IrFunction) -> HashSet<ValueId> {
                 _ => {}
             }
         }
-        let successors = match &block.terminator {
-            Terminator::Goto { target, .. } => vec![*target],
-            Terminator::Branch {
-                then_target,
-                else_target,
-                ..
-            } => vec![*then_target, *else_target],
-            Terminator::Switch { cases, .. } => cases.iter().map(|(_, target)| *target).collect(),
-            _ => continue,
-        };
-        for target in successors {
+        if let Terminator::Goto { release_scopes, .. } = &block.terminator {
+            for scope in release_scopes {
+                for name in scopes[scope] {
+                    locals.remove(name.as_str());
+                }
+            }
+        }
+        for target in successors(&block.terminator) {
             let mut edge = locals.clone();
-            if let Some((guarded, positive)) = checks.get(&id)
-                && target == *guarded
+            if let Some((_, guards)) = checks
+                .get(&id)
+                .and_then(|edges| edges.iter().find(|(edge, _)| *edge == target))
             {
-                edge.extend(positive.iter().copied());
+                for (&name, &bound) in guards {
+                    edge.entry(name)
+                        .and_modify(|known| *known = known.restrict(bound))
+                        .or_insert(bound);
+                }
             }
             match entries.entry(target) {
                 Entry::Vacant(entry) => {
@@ -326,10 +375,18 @@ fn guarded_nonnegative_loads(function: &IrFunction) -> HashSet<ValueId> {
                     pending.push_back(target);
                 }
                 Entry::Occupied(mut entry) => {
-                    let known = entry.get_mut();
-                    let previous = known.len();
-                    known.retain(|name| edge.contains(name));
-                    if known.len() != previous {
+                    let mut changed = false;
+                    entry.get_mut().retain(|name, bounds| {
+                        let Some(&incoming) = edge.get(name) else {
+                            changed = true;
+                            return false;
+                        };
+                        let joined = bounds.union(incoming);
+                        changed |= *bounds != joined;
+                        *bounds = joined;
+                        true
+                    });
+                    if changed {
                         pending.push_back(target);
                     }
                 }
@@ -339,47 +396,28 @@ fn guarded_nonnegative_loads(function: &IrFunction) -> HashSet<ValueId> {
     proven
 }
 
-fn positive_on_edge(block: &BasicBlock) -> Option<(BlockId, HashSet<&str>)> {
-    use BinaryOperator::*;
-    let Terminator::Branch {
-        condition,
-        then_target,
-        else_target,
-    } = block.terminator
-    else {
-        return None;
-    };
-    if then_target == else_target {
-        return None;
-    }
+fn bounds_on_edges<'a>(
+    block: &'a BasicBlock,
+    scopes: &HashMap<SourceRange, &'a [String]>,
+) -> Option<[(BlockId, LocalBounds<'a>); 2]> {
+    let (then_target, else_target, operator, left, right) = comparison(block)?;
     let definitions: HashMap<_, _> = block
         .operations
         .iter()
         .enumerate()
         .filter_map(|(index, op)| Some((op.result.as_ref()?.id, (index, op))))
         .collect();
-    let (_, compare) = definitions.get(&condition)?;
-    let OperationKind::Binary {
-        operator,
-        left,
-        right,
-        ..
-    } = compare.kind
-    else {
-        return None;
+    let signed_word = |value| {
+        definitions
+            .get(&value)
+            .is_some_and(|(_, op)| op.result.as_ref().unwrap().ty.scalar() == Some(AbiScalar::I64))
     };
-    let (_, constant) = definitions.get(&right)?;
-    let OperationKind::Constant(ConstantValue::Int(limit)) = constant.kind else {
+    if !signed_word(left) || !signed_word(right) {
         return None;
-    };
-    // Along this edge the comparison's left operand is strictly positive.
-    // In particular, a zero quotient or remainder says nothing about sign.
-    let target = match operator {
-        Equal | GreaterEqual if limit > 0 => then_target,
-        Greater if limit >= 0 => then_target,
-        NotEqual | Less if limit > 0 => else_target,
-        LessEqual if limit >= 0 => else_target,
-        _ => return None,
+    }
+    let constant = |value| match definitions.get(&value).map(|(_, op)| &op.kind) {
+        Some(OperationKind::Constant(ConstantValue::Int(word))) => Some(*word),
+        _ => None,
     };
     let mut writes = HashMap::new();
     let mut aliases = HashMap::new();
@@ -391,6 +429,11 @@ fn positive_on_edge(block: &BasicBlock) -> Option<(BlockId, HashSet<&str>)> {
             OperationKind::StoreLocal { name, value } => {
                 writes.insert(name.as_str(), (index, Some(*value)));
             }
+            OperationKind::ExitScope { scope, .. } => {
+                for name in scopes[scope] {
+                    writes.insert(name.as_str(), (index, None));
+                }
+            }
             OperationKind::LoadLocal { name } => {
                 if let Some((_, Some(value))) = writes.get(name.as_str()) {
                     aliases.insert(op.result.as_ref().unwrap().id, *value);
@@ -399,36 +442,62 @@ fn positive_on_edge(block: &BasicBlock) -> Option<(BlockId, HashSet<&str>)> {
             _ => {}
         }
     }
-    let mut names = HashSet::new();
-    let mut value = left;
-    // Descend through same-block SSA definitions and the stores that
-    // reached each load. A positive signed / or % with a positive divisor
-    // proves a positive dividend. Track a local only if it still holds
-    // the bits that the test observed.
-    for _ in 0..64 {
-        let Some(&(index, op)) = definitions.get(&value) else {
-            break;
-        };
-        if op.result.as_ref().unwrap().ty.scalar() != Some(AbiScalar::I64) {
-            break;
-        }
-        match &op.kind {
-            OperationKind::LoadLocal { name } => {
-                if writes.get(name.as_str()).is_none_or(|(store, _)| *store < index) {
-                    names.insert(name.as_str());
+    let edges = [(then_target, operator), (else_target, negate(operator))].map(|(target, op)| {
+        let mut locals = LocalBounds::new();
+        for (mut value, op, limit) in [(left, op, right), (right, reverse(op), left)] {
+            let limit = constant(limit).map_or(Bounds::FULL, |value| Bounds {
+                min: value,
+                max: value,
+            });
+            let Some(mut bound) = Bounds::from_comparison(op, limit).filter(|b| *b != Bounds::FULL)
+            else {
+                continue;
+            };
+            // Follow same-block copies. Only locals that still hold the
+            // observed value at the edge can inherit its range.
+            for _ in 0..64 {
+                let Some(&(index, op)) = definitions.get(&value).filter(|_| signed_word(value))
+                else {
+                    break;
+                };
+                match &op.kind {
+                    OperationKind::LoadLocal { name } => {
+                        if writes
+                            .get(name.as_str())
+                            .is_none_or(|(store, _)| *store < index)
+                        {
+                            locals
+                                .entry(name.as_str())
+                                .and_modify(|known| *known = known.restrict(bound))
+                                .or_insert(bound);
+                        }
+                        let Some(&alias) = aliases.get(&value) else {
+                            break;
+                        };
+                        value = alias;
+                    }
+                    OperationKind::Binary {
+                        operator: BinaryOperator::Divide | BinaryOperator::Remainder,
+                        left,
+                        right,
+                        ..
+                    } if bound.min > 0 && constant(*right).is_some_and(|n| n > 0) => {
+                        // A positive quotient or remainder with a positive
+                        // divisor proves a positive dividend.
+                        value = *left;
+                        bound = Bounds {
+                            min: 1,
+                            ..Bounds::FULL
+                        };
+                    }
+                    _ => break,
                 }
-                let Some(&alias) = aliases.get(&value) else { break };
-                value = alias;
             }
-            OperationKind::Binary { operator: Divide | Remainder, left, right, .. }
-                if definitions.get(right).is_some_and(|(_, divisor)| {
-                    matches!(divisor.kind, OperationKind::Constant(ConstantValue::Int(n)) if n > 0)
-                }) =>
-            {
-                value = *left;
-            }
-            _ => break,
         }
-    }
-    (!names.is_empty()).then_some((target, names))
+        (target, locals)
+    });
+    edges
+        .iter()
+        .any(|(_, locals)| !locals.is_empty())
+        .then_some(edges)
 }

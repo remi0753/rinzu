@@ -138,7 +138,7 @@ pub(super) fn proven_indices(
                     }
                 }
             }
-            if let Some((then_target, op, left, right)) = guard {
+            if let Some((then_target, _, op, left, right)) = guard {
                 let op = if target == then_target {
                     op
                 } else {
@@ -281,7 +281,9 @@ fn refine<'a>(
     }
 }
 
-fn comparison(block: &BasicBlock) -> Option<(BlockId, BinaryOperator, ValueId, ValueId)> {
+pub(super) fn comparison(
+    block: &BasicBlock,
+) -> Option<(BlockId, BlockId, BinaryOperator, ValueId, ValueId)> {
     use BinaryOperator::*;
     let Terminator::Branch {
         condition,
@@ -312,10 +314,10 @@ fn comparison(block: &BasicBlock) -> Option<(BlockId, BinaryOperator, ValueId, V
         operator,
         Equal | NotEqual | Less | LessEqual | Greater | GreaterEqual
     )
-    .then_some((then_target, operator, left, right))
+    .then_some((then_target, else_target, operator, left, right))
 }
 
-fn negate(op: BinaryOperator) -> BinaryOperator {
+pub(super) fn negate(op: BinaryOperator) -> BinaryOperator {
     use BinaryOperator::*;
     match op {
         Equal => NotEqual,
@@ -328,7 +330,7 @@ fn negate(op: BinaryOperator) -> BinaryOperator {
     }
 }
 
-fn reverse(op: BinaryOperator) -> BinaryOperator {
+pub(super) fn reverse(op: BinaryOperator) -> BinaryOperator {
     use BinaryOperator::*;
     match op {
         Less => Greater,
@@ -339,7 +341,7 @@ fn reverse(op: BinaryOperator) -> BinaryOperator {
     }
 }
 
-fn successors(terminator: &Terminator) -> Vec<BlockId> {
+pub(super) fn successors(terminator: &Terminator) -> Vec<BlockId> {
     match terminator {
         Terminator::Goto { target, .. } => vec![*target],
         Terminator::Branch {

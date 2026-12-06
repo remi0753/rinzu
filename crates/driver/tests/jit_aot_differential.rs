@@ -139,6 +139,69 @@ fn main() {{
 }
 
 #[test]
+fn signed_loop_guards_bound_steps_until_the_local_changes() {
+    let fixtures = scratch::Scratch::new("rinzu-signed-loop-guards");
+    let source = fixtures.path().join("signed-loop-guards.rinzu");
+    let functions = r#"
+fn up(start: Int, end: Int) -> Int {
+    var index = start;
+    while index < end {
+        index = index + 1;
+    }
+    return index;
+}
+
+fn down(start: Int, end: Int) -> Int {
+    var index = start;
+    while end < index {
+        index = index - 1;
+    }
+    return index;
+}
+
+fn changed(start: Int, end: Int, replace: Bool) -> Int {
+    var index = start;
+    if index >= end {
+        return index;
+    }
+    if replace {
+        index = 9223372036854775807;
+    }
+    return index + 1;
+}
+
+fn joined(index: Int, end: Int, checked: Bool) -> Int {
+    if checked {
+        if index >= end {
+            return index;
+        }
+    }
+    return index + 1;
+}
+"#;
+    for (body, outcome) in [
+        (
+            r#"
+    if up(9223372036854775806, 9223372036854775807) != 9223372036854775807 ||
+       down(-9223372036854775807, -9223372036854775808) != -9223372036854775808 ||
+       changed(9223372036854775806, 9223372036854775807, false) != 9223372036854775807 {
+        panic("wrong signed loop boundary");
+    }
+"#,
+            "outcome=success",
+        ),
+        ("let result = changed(0, 1, true);", "outcome=failure"),
+        (
+            "let result = joined(9223372036854775807, 0, false);",
+            "outcome=failure",
+        ),
+    ] {
+        std::fs::write(&source, format!("{functions}\nfn main() {{\n{body}\n}}")).unwrap();
+        verify(source.to_str().unwrap(), &[], outcome);
+    }
+}
+
+#[test]
 fn bounded_int_arithmetic_handles_signed_endpoints() {
     let fixtures = scratch::Scratch::new("rinzu-bounded-int");
     let source = fixtures.path().join("bounded-int.rinzu");
