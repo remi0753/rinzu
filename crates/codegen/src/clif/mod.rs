@@ -2,6 +2,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod app_descriptor;
+mod cold_calls;
 mod integer_ranges;
 pub(crate) mod isa;
 #[cfg(any(
@@ -569,6 +570,7 @@ pub(crate) fn inspect_clif(ir: &IrModule) -> Result<Vec<(String, String)>> {
             &functions,
             &runtime,
             true,
+            None,
             &mut compile,
             Some(&mut rows),
             None,

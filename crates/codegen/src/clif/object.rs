@@ -72,6 +72,8 @@ pub(crate) fn emit_aot(
         stack_map_entry_count: 0,
         code_size: 0,
     };
+    let mut cold_calls = (mode == AotMode::SyncDescriptor && uses_direct_c_context(target))
+        .then(|| cold_calls::ColdCalls::new(&runtime_functions, &functions));
     for (function_index, function) in module_ir.functions.iter().enumerate() {
         define_function(
             &mut module,
@@ -80,6 +82,7 @@ pub(crate) fn emit_aot(
             &functions,
             &runtime_functions,
             true,
+            cold_calls.as_mut(),
             &mut compile,
             None,
             None,
@@ -92,6 +95,7 @@ pub(crate) fn emit_aot(
                 &functions,
                 &runtime_functions,
                 true,
+                cold_calls.as_mut(),
                 &mut compile,
                 None,
                 Some(*entry),

@@ -16,6 +16,7 @@ pub(super) fn define_function<M: Module>(
     functions: &HashMap<String, FunctionInfo>,
     runtime_functions: &RuntimeFunctions,
     colocate_runtime_calls: bool,
+    cold_calls: Option<&mut cold_calls::ColdCalls>,
     evidence: &mut CompileEvidence,
     inspection: Option<&mut Vec<(String, String)>>,
     option_entry: Option<FuncId>,
@@ -346,6 +347,9 @@ pub(super) fn define_function<M: Module>(
                 external.colocated = true;
             }
         }
+    }
+    if let Some(cold_calls) = cold_calls {
+        cold_calls.lower(module, &mut context.func, evidence)?;
     }
     if let Some(rows) = inspection {
         let mut text = String::new();

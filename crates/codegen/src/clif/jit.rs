@@ -113,6 +113,7 @@ impl AsyncJitCompiler {
                 &functions,
                 &runtime,
                 false,
+                None,
                 &mut prepared.compile,
                 None,
                 None,

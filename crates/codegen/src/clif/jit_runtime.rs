@@ -154,6 +154,7 @@ pub(crate) fn run(
             &functions,
             &runtime_functions,
             false,
+            None,
             &mut compile,
             None,
             None,
