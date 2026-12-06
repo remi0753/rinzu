@@ -11,7 +11,7 @@ use cranelift_frontend::FunctionBuilder;
 use rinzu_compiler::Type;
 use rinzu_runtime::value::ValueType;
 
-// Private AArch64 C layout, asserted in the runtime.
+// Private C layout, asserted in the runtime.
 const KIND: i32 = 8;
 const BUILDING: i32 = 40;
 const TYPE: i32 = 72;

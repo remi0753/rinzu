@@ -132,9 +132,13 @@ impl ColdCalls {
 }
 
 fn supports_wrapper(signature: &Signature) -> bool {
-    signature.call_conv == CallConv::AppleAarch64
-        && signature.returns.len() <= 1
-        && signature.params.len() + signature.returns.len() <= 8
+    let argument_registers = match signature.call_conv {
+        CallConv::AppleAarch64 => 8,
+        CallConv::SystemV => 6,
+        _ => return false,
+    };
+    signature.returns.len() <= 1
+        && signature.params.len() + signature.returns.len() <= argument_registers
         && signature
             .params
             .iter()

@@ -9,7 +9,7 @@ use rinzu_runtime::value::ValueType;
 
 use crate::data_schema::DataSchema;
 
-// Private AArch64 C layout, asserted in the generated runtime.
+// Private C layout, asserted in the runtime.
 const CONTEXT_SHARED_DATA: i32 = 832;
 const CONTEXT_LOCAL_DATA: i64 = 416;
 const DATA_RECORD_LOANS: i32 = 56;

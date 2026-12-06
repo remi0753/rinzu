@@ -78,7 +78,9 @@ pub(crate) use object::{AotMode, emit_aot, emit_async_plans};
 use rinzu_runtime::failure::{ErrorKind, Failure, SourcePosition};
 
 pub(crate) fn uses_direct_c_context(target: Target) -> bool {
-    matches!(target, Target::Aarch64AppleDarwin)
+    match target {
+        Target::Aarch64AppleDarwin | Target::X86_64UnknownLinuxGnu => true,
+    }
 }
 
 const SOURCE_SYMBOL: &str = "rinzu_baseline_set_source_packed";

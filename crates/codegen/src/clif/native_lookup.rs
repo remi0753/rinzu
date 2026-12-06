@@ -2,7 +2,7 @@
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value, condcodes::IntCC, types};
 use cranelift_frontend::FunctionBuilder;
 
-// Private AArch64 C layout, asserted in the runtime.
+// Private C layout, asserted in the runtime.
 const CACHE: i32 = 232;
 const CACHE_MASK: i64 = 4095;
 const ENTRY_SHIFT: i64 = 4;

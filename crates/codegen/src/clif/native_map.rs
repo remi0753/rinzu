@@ -9,7 +9,7 @@ use cranelift_codegen::ir::{
 use cranelift_frontend::FunctionBuilder;
 use rinzu_compiler::Type;
 
-// Private AArch64 C layout, asserted in the runtime.
+// Private C layout, asserted in the runtime.
 const VALUE_KIND: i32 = 8;
 const SEQUENCE_MAP_IDENTITY: i32 = 80;
 const SEQUENCE_MAP_SLOT: i32 = 88;

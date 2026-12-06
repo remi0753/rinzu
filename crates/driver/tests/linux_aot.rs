@@ -97,7 +97,7 @@ fn main() {
                 .unwrap();
         assert_eq!(metadata["target"], "x86_64-unknown-linux-gnu");
         assert_eq!(metadata["compilation"]["target"], metadata["target"]);
-        assert!(metadata["compile"]["stackMaps"].as_u64().unwrap() > 0);
+        assert_eq!(metadata["compile"]["stackMaps"].as_u64(), Some(0));
 
         let run = Command::new(&executable)
             .args(["hello", ""])

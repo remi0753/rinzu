@@ -1236,7 +1236,7 @@ struct NativeSource {
 
 impl NativeSource {
     fn store(self, builder: &mut FunctionBuilder<'_>, context: Value) {
-        // The private AArch64 C layout is asserted by the runtime.
+        // The private C layout is asserted by the runtime.
         const SOURCE: i32 = 880;
         let flags = cranelift_codegen::ir::MemFlagsData::trusted();
         builder.ins().store(flags, self.file, context, SOURCE);

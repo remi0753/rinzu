@@ -467,7 +467,6 @@ fn main() {
     }
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn floating_point_result_is_shared_across_guarded_field_stores() {
     let fixtures = scratch::Scratch::new("rinzu-shared-field-math");
@@ -509,18 +508,30 @@ fn main() {
             .arg(&executable),
     );
     assert!(build.status.success(), "{build:?}");
-    let assembly = process::bounded_tool(Command::new("otool").arg("-tv").arg(&executable));
+    let (mut disassemble, opcodes) = if cfg!(target_os = "macos") {
+        let mut command = Command::new("otool");
+        command.arg("-tv");
+        (command, ["fsqrt", "fdiv"])
+    } else {
+        let mut command = Command::new("objdump");
+        command.args(["-d", "--no-show-raw-insn"]);
+        (command, ["sqrtsd", "divsd"])
+    };
+    let assembly = process::bounded_tool(disassemble.arg(&executable));
     assert!(assembly.status.success(), "{assembly:?}");
     let assembly = std::str::from_utf8(&assembly.stdout).unwrap();
     let mut lines = assembly.lines();
     lines
-        .find(|line| line.starts_with("_rinzu_managed_") && line.ends_with("_updateGauge:"))
+        .find(|line| {
+            line.starts_with("_rinzu_managed_") && line.ends_with("_updateGauge:")
+                || line.contains(" <rinzu_managed_") && line.ends_with("_updateGauge>:")
+        })
         .expect("missing updateGauge in the disassembly");
     let instructions = lines
         .take_while(|line| !line.ends_with(':'))
         .filter_map(|line| line.split_whitespace().nth(1))
         .collect::<Vec<_>>();
-    for opcode in ["fsqrt", "fdiv"] {
+    for opcode in opcodes {
         assert_eq!(instructions.iter().filter(|&&op| op == opcode).count(), 1);
     }
 
@@ -576,7 +587,6 @@ fn loop_poll_rechecks_after_allocations_and_preserves_roots() {
     verify_with_env(source, &[], "outcome=success", &[("RINZU_GC_STRESS", "1")]);
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn fixed_sync_aot_traces_published_frames_during_moving_gc() {
     let scratch = scratch::Scratch::new("rinzu-published-roots");

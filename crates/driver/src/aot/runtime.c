@@ -9,7 +9,7 @@
 
 #define RINZU_PROGRAM_API
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || (defined(__linux__) && defined(__x86_64__) && defined(__GLIBC__))
 _Static_assert(offsetof(RinzuContext, pending) + offsetof(rinzu_failure_state_t, current) +
                        offsetof(rinzu_failure_t, primary) ==
                    200,

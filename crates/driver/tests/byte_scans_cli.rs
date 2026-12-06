@@ -1,7 +1,10 @@
 #[path = "fixtures/frozen_cli.rs"]
 mod frozen_cli;
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 #[test]
 fn byte_set_scans_and_ascii_case_preserve_binary_bounds_and_evaluation_order() {
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

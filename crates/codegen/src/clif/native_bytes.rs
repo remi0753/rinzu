@@ -7,10 +7,11 @@ use cranelift_codegen::ir::{
     Block, Endianness, FuncRef, InstBuilder, MemFlagsData, StackSlot, Value, condcodes::IntCC,
     types,
 };
+use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::FunctionBuilder;
 use rinzu_compiler::{DataOperation, Type};
 
-// Private AArch64 C layout, asserted in the runtime.
+// Private C layout, asserted in the runtime.
 const VALUE_KIND: i32 = 8;
 const VALUE_LENGTH: i32 = 32;
 const VALUE_BYTES: i32 = 48;
@@ -331,12 +332,14 @@ fn find(
     } else {
         IntCC::NotEqual
     };
-    let selectors = builder
-        .func
-        .dfg
-        .constants
-        .insert([1, 4, 16, 64].repeat(4).into());
-    let selectors = builder.ins().vconst(types::I8X16, selectors);
+    let selectors = (builder.func.signature.call_conv == CallConv::AppleAarch64).then(|| {
+        let constant = builder
+            .func
+            .dfg
+            .constants
+            .insert([1, 4, 16, 64].repeat(4).into());
+        builder.ins().vconst(types::I8X16, constant)
+    });
     let vectors = builder.create_block();
     let index = builder.append_block_param(vectors, types::I64);
     let tail = builder.create_block();
@@ -362,7 +365,7 @@ fn find(
     let following = builder.ins().load(types::I8X16, flags, address, 16);
     let first = builder.ins().icmp(comparison, block, needle_vec);
     let second = builder.ins().icmp(comparison, following, needle_vec);
-    let matches = scan_mask(builder, first, second, selectors);
+    let matches = scan_mask(builder, first, Some(second), selectors);
     let next = builder.ins().iadd_imm_s(index, 32);
     builder
         .ins()
@@ -383,9 +386,7 @@ fn find(
     let address = builder.ins().iadd(source, index);
     let block = builder.ins().load(types::I8X16, flags, address, 0);
     let lanes = builder.ins().icmp(comparison, block, needle_vec);
-    // Repeating the last vector repeats its mask. The first set bit
-    // still belongs to the actual input.
-    let matches = scan_mask(builder, lanes, lanes, selectors);
+    let matches = scan_mask(builder, lanes, None, selectors);
     let next = builder.ins().iadd_imm_s(index, 16);
     builder
         .ins()
@@ -394,7 +395,11 @@ fn find(
     builder.switch_to_block(hit);
     builder.seal_block(hit);
     let bit = builder.ins().ctz(mask);
-    let offset = builder.ins().ushr_imm_s(bit, 1);
+    let offset = if selectors.is_some() {
+        builder.ins().ushr_imm_s(bit, 1)
+    } else {
+        bit
+    };
     let found = builder.ins().iadd(index, offset);
     builder.ins().jump(done, &[some.into(), found.into()]);
 
@@ -425,11 +430,24 @@ fn find(
 fn scan_mask(
     builder: &mut FunctionBuilder<'_>,
     first: Value,
-    second: Value,
-    selectors: Value,
+    second: Option<Value>,
+    selectors: Option<Value>,
 ) -> Value {
+    let Some(selectors) = selectors else {
+        // SSE2 can extract the high bit of every byte with one instruction.
+        let low = builder.ins().vhigh_bits(types::I64, first);
+        return if let Some(second) = second {
+            let high = builder.ins().vhigh_bits(types::I64, second);
+            let high = builder.ins().ishl_imm_s(high, 16);
+            builder.ins().bor(low, high)
+        } else {
+            low
+        };
+    };
     // Reserve one bit in each pair so four byte comparisons fit in one
-    // byte. The pairwise sums pack adjacent lanes without any carries.
+    // byte. Repeating the first vector for a single block leaves the index
+    // of its first set bit unchanged.
+    let second = second.unwrap_or(first);
     let first = builder.ins().band(first, selectors);
     let second = builder.ins().band(second, selectors);
     let pairs = builder.ins().iadd_pairwise(first, second);

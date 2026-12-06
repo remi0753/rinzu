@@ -54,6 +54,11 @@ fn checks() {
     found(bytesApi.findNotAny(wide, other, 1), 15);
     found(bytesApi.findNotAny(wide, other, 17), 31);
     found(bytesApi.findNotAny(wide, other, 32), 33);
+    let range = bytesApi.from(b"ABCDEFGHIJKLMNOP");
+    let ranged = bytesApi.from(b"@@@@@@@@@@@@@@@@PAAAAAAAAAAAAAAAQ");
+    found(bytesApi.findAny(ranged, range, 0), 16);
+    found(bytesApi.findNotAny(ranged, range, 16), 32);
+    found(bytesApi.findAny(ranged, range, 32), -1);
     found(bytesApi.findAny(data, bytesApi.from(b"Z"), 0), 2);
     found(bytesApi.findAny(data, bytesApi.from(b"Z"), 3), 4);
     found(bytesApi.findAny(data, bytesApi.from(b"\x00\xff"), 1), 5);

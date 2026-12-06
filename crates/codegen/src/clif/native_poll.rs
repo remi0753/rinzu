@@ -7,7 +7,7 @@ use cranelift_codegen::ir::{
 };
 use cranelift_frontend::{FunctionBuilder, Variable};
 
-// Private AArch64 C layout, asserted in the runtime.
+// Private C layout, asserted in the runtime.
 const WORKER: i32 = 88;
 const PENDING_PRIMARY: i32 = 200;
 const DOMAIN_ROOT_COUNT: i32 = 360;
