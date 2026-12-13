@@ -1,0 +1,231 @@
+import rinzu.bytes;
+import rinzu.int;
+import rinzu.list;
+import rinzu.map;
+import "tables.rinzu" as data;
+import "utf8.rinzu" as utf8;
+
+enum GraphemeBreak {
+    Other,
+    CR,
+    LF,
+    Control,
+    Extend,
+    ZWJ,
+    RegionalIndicator,
+    Prepend,
+    SpacingMark,
+    L,
+    V,
+    T,
+    LV,
+    LVT
+}
+
+enum IndicConjunctBreak {
+    None,
+    Consonant,
+    Extend,
+    Linker
+}
+
+enum EastAsianWidth {
+    Neutral,
+    Ambiguous,
+    Halfwidth,
+    Fullwidth,
+    Narrow,
+    Wide
+}
+
+// These orders match the packed property codes in generate_tables.py.
+let graphemeKinds: List<GraphemeBreak> = [
+    GraphemeBreak.Other(),
+    GraphemeBreak.CR(),
+    GraphemeBreak.LF(),
+    GraphemeBreak.Control(),
+    GraphemeBreak.Extend(),
+    GraphemeBreak.ZWJ(),
+    GraphemeBreak.RegionalIndicator(),
+    GraphemeBreak.Prepend(),
+    GraphemeBreak.SpacingMark(),
+    GraphemeBreak.L(),
+    GraphemeBreak.V(),
+    GraphemeBreak.T(),
+    GraphemeBreak.LV(),
+    GraphemeBreak.LVT()
+];
+
+let indicKinds: List<IndicConjunctBreak> = [
+    IndicConjunctBreak.None(),
+    IndicConjunctBreak.Consonant(),
+    IndicConjunctBreak.Extend(),
+    IndicConjunctBreak.Linker()
+];
+
+let widthKinds: List<EastAsianWidth> = [
+    EastAsianWidth.Neutral(),
+    EastAsianWidth.Ambiguous(),
+    EastAsianWidth.Halfwidth(),
+    EastAsianWidth.Fullwidth(),
+    EastAsianWidth.Narrow(),
+    EastAsianWidth.Wide()
+];
+
+class Properties {
+    const graphemeBreak: GraphemeBreak,
+    const indicConjunctBreak: IndicConjunctBreak,
+    const eastAsianWidth: EastAsianWidth,
+    const extendedPictographic: Bool,
+    const emojiPresentation: Bool
+
+    fn columnWidth(self: Properties) -> Int {
+        let kind = self.graphemeBreak;
+        if kind == GraphemeBreak.CR()
+            || kind == GraphemeBreak.LF()
+            || kind == GraphemeBreak.Control()
+            || kind == GraphemeBreak.Extend()
+            || kind == GraphemeBreak.ZWJ()
+            || kind == GraphemeBreak.Prepend() {
+            return 0;
+        }
+        if self.eastAsianWidth == EastAsianWidth.Wide()
+            || self.eastAsianWidth == EastAsianWidth.Fullwidth()
+            || self.emojiPresentation {
+            return 2;
+        }
+        return 1;
+    }
+}
+
+fn graphemeBreak(code: Int) -> GraphemeBreak {
+    switch rinzu.list.get(graphemeKinds, code) {
+        case Option.Some(kind): {
+            return kind;
+        }
+        case Option.None: {
+            throw error(1, "unknown grapheme property");
+        }
+    }
+}
+
+fn indicConjunctBreak(code: Int) -> IndicConjunctBreak {
+    switch rinzu.list.get(indicKinds, code) {
+        case Option.Some(kind): {
+            return kind;
+        }
+        case Option.None: {
+            throw error(1, "unknown Indic property");
+        }
+    }
+}
+
+fn eastAsianWidth(code: Int) -> EastAsianWidth {
+    switch rinzu.list.get(widthKinds, code) {
+        case Option.Some(kind): {
+            return kind;
+        }
+        case Option.None: {
+            throw error(1, "unknown Unicode width");
+        }
+    }
+}
+
+fn unpack(bits: Int) -> Properties {
+    return Properties(
+        graphemeBreak: graphemeBreak(bits % 16),
+        indicConjunctBreak: indicConjunctBreak(bits / 16 % 4),
+        eastAsianWidth: eastAsianWidth(bits / 64 % 8),
+        extendedPictographic: bits / 512 % 2 == 1,
+        emojiPresentation: bits / 1024 % 2 == 1
+    );
+}
+
+fn tableWord(ranges: ByteArray, offset: Int) -> Int {
+    switch rinzu.bytes.readInt64LE(ranges, offset) {
+        case Option.Some(packed): {
+            return packed;
+        }
+        case Option.None: {
+            throw error(1, "truncated Unicode property table");
+        }
+    }
+}
+
+fn lookup(ranges: ByteArray, scalar: Int) -> Int {
+    let bound = 0x1000000;
+    var low = 0;
+    var high = rinzu.bytes.length(ranges) / 8;
+    while low < high {
+        let middle = (low + high) / 2;
+        let packed = tableWord(ranges, middle * 8);
+        if scalar < packed % bound {
+            high = middle;
+        }
+        else if scalar >= packed / bound % bound {
+            low = middle + 1;
+        }
+        else {
+            return packed / (bound * bound);
+        }
+    }
+    return 0;
+}
+
+// The two common cases have known fields. Decoding both through the
+// fallible table lookups multiplies the error paths in every importer.
+fn basicProperties(width: EastAsianWidth) -> Properties {
+    return Properties(
+        graphemeBreak: GraphemeBreak.Other(),
+        indicConjunctBreak: IndicConjunctBreak.None(),
+        eastAsianWidth: width,
+        extendedPictographic: false,
+        emojiPresentation: false
+    );
+}
+
+class Tables {
+    private const ranges: ByteArray,
+    private const ascii: Properties,
+    private const defaults: Properties,
+    private cache: Map<Int, Properties>
+
+    fn create() -> Tables {
+        return Tables(
+            ranges: data.ranges(),
+            ascii: basicProperties(EastAsianWidth.Narrow()),
+            defaults: basicProperties(EastAsianWidth.Neutral()),
+            cache: {}
+        );
+    }
+
+    fn get(self: Tables, scalar: Int) throws(Error) -> Properties {
+        if rinzu.int.between(scalar, 32, 126) {
+            return self.ascii;
+        }
+        if !utf8.isScalar(scalar) {
+            throw error(1, "expected a Unicode scalar");
+        }
+        switch rinzu.map.get(self.cache, scalar) {
+            case Option.Some(cached): {
+                return cached;
+            }
+            case Option.None: {}
+        }
+        let bits = lookup(self.ranges, scalar);
+        if bits == 0 {
+            return self.defaults;
+        }
+        let properties = unpack(bits);
+        if rinzu.map.length(self.cache) < 256 {
+            self.cache = rinzu.map.insert(self.cache, scalar, properties);
+        }
+        return properties;
+    }
+}
+
+export GraphemeBreak;
+export IndicConjunctBreak;
+export EastAsianWidth;
+export Properties;
+export Tables;

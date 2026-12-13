@@ -1,0 +1,26 @@
+import "grapheme.rinzu" as grapheme;
+import "properties.rinzu" as properties;
+import "utf8.rinzu" as utf8;
+
+let version = "17.0.0";
+
+export version;
+export utf8.replacement;
+export utf8.needMore;
+export utf8.invalid;
+export utf8.interrupted;
+export utf8.isScalar;
+export utf8.isContinuation;
+export utf8.Utf8Decoder;
+export utf8.encode;
+export utf8.scalars;
+export utf8.fromScalars;
+export properties.GraphemeBreak;
+export properties.IndicConjunctBreak;
+export properties.EastAsianWidth;
+export properties.Properties;
+export properties.Tables;
+export grapheme.Breaker;
+export grapheme.Grapheme;
+export grapheme.graphemes;
+export grapheme.columns;

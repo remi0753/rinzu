@@ -15,6 +15,7 @@ use std::ffi::{CString, OsString, c_char};
 use std::path::{Path, PathBuf};
 
 mod managed_cache;
+pub(crate) mod script_host;
 
 pub struct CompiledAsyncRun {
     pub output: String,
@@ -234,7 +235,8 @@ fn run_configured(
 }
 
 struct PreparedRuntime {
-    directory: crate::verify_capture::TemporaryDirectory,
+    directory: PathBuf,
+    scratch: Option<crate::verify_capture::TemporaryDirectory>,
     library: PathBuf,
     sdk_cache: Vec<crate::source_native_package::PendingEarlySdkCache>,
     native: Option<rinzu_codegen::aot_native::NativeAot>,
@@ -298,7 +300,8 @@ fn prepare_runtime(
     let _timing = rinzu_compiler::timing::span("jit.runtime.install");
     checked(std::fs::write(&library, image))?;
     Ok(PreparedRuntime {
-        directory,
+        directory: directory.0.clone(),
+        scratch: Some(directory),
         library,
         sdk_cache,
         native,
@@ -497,14 +500,16 @@ fn run_image(
     {
         return Err("compiled async code publication failed".into());
     }
-    let anchor = runtime.directory.0.join("jit-entry");
+    let anchor = runtime.directory.join("jit-entry");
     // Symlink targets are resolved relative to the generated runtime directory,
     // while CLI package paths can be relative to the caller's working directory.
     let package_root = checked(package_root.canonicalize())?;
-    checked(std::os::unix::fs::symlink(
-        &package_root,
-        anchor.with_file_name("jit-entry.resources"),
-    ))?;
+    let resources = anchor.with_file_name("jit-entry.resources");
+    if runtime.scratch.is_some() {
+        checked(std::os::unix::fs::symlink(&package_root, resources))?;
+    } else if package_root != resources {
+        return Err("prepared runtime resources must be the checked package".into());
+    }
     let anchor = CString::new(anchor.to_str().ok_or("runtime anchor is not UTF-8")?)
         .map_err(|error| error.to_string())?;
     let argc = arguments
@@ -522,7 +527,7 @@ fn run_image(
         .map(|value| value.as_ptr().cast_mut())
         .chain(std::iter::once(std::ptr::null_mut()))
         .collect();
-    let canonical_directory = checked(runtime.directory.0.canonicalize())?;
+    let canonical_directory = checked(runtime.directory.canonicalize())?;
     let directory = CString::new(
         canonical_directory
             .to_str()

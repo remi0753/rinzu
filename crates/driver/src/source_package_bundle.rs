@@ -188,7 +188,7 @@ pub fn load(manifest: &Path) -> Result<LoadedSourcePackages, String> {
         .map_err(|error| format!("load saved source package bundle: {error:#}"))
 }
 
-fn artifacts(manifest: &Path) -> Result<Vec<SourcePackageArtifact>, String> {
+pub(crate) fn artifacts(manifest: &Path) -> Result<Vec<SourcePackageArtifact>, String> {
     let root = manifest
         .parent()
         .ok_or("source bundle manifest has no root")?

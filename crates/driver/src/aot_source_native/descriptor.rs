@@ -7,10 +7,17 @@ use crate::source_native_package::BuiltSourcePackage;
 use rinzu_bindgen::source_package::{
     FunctionKind, SourceDescriptor, decode_key, sha256, validate_source_descriptor,
 };
+use rinzu_codegen::source_package::SourcePackageArtifact;
 use rinzu_codegen::{BaselineAotObject, aot_native::*};
 use rinzu_compiler::{AbiScalar, FallbackConstant, SourceAbiType, Type};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+struct DeploymentPackage<'a> {
+    artifact: &'a SourcePackageArtifact,
+    directory: PathBuf,
+    files: &'a [&'a str],
+}
 
 pub(crate) fn static_app(
     aot: &BaselineAotObject,
@@ -21,7 +28,56 @@ pub(crate) fn static_app(
     if aot.native_call_plans.is_empty() {
         return Ok(None);
     }
-    let descriptors = descriptors(packages)?;
+    let packages = packages
+        .iter()
+        .map(|package| {
+            Ok::<_, String>(DeploymentPackage {
+                artifact: &package.artifact,
+                directory: package
+                    .descriptor
+                    .parent()
+                    .ok_or("source artifact has no directory")?
+                    .into(),
+                files: package.descriptor_files(),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    describe(aot, &packages, bundle, layout)
+}
+
+/// The bundle loader has checked all saved files and their input receipts.
+/// Bind only to its validated descriptors and the corresponding providers.
+pub(crate) fn prepared_app(
+    aot: &BaselineAotObject,
+    bundle: &Path,
+) -> Result<Option<NativeAot>, String> {
+    let artifacts = crate::source_package_bundle::artifacts(&bundle.join("manifest.json"))?;
+    let packages = artifacts
+        .iter()
+        .map(|artifact| {
+            let descriptor = validate_source_descriptor(&artifact.expected_wire)?;
+            Ok::<_, String>(DeploymentPackage {
+                artifact,
+                directory: bundle.join(crate::source_package_bundle::package_directory(
+                    &descriptor.interface.package.package,
+                )),
+                files: &[crate::source_native_package::DESCRIPTOR],
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    describe(aot, &packages, bundle, Layout::Sidecars)
+}
+
+fn describe(
+    aot: &BaselineAotObject,
+    packages: &[DeploymentPackage<'_>],
+    bundle: &Path,
+    layout: Layout,
+) -> Result<Option<NativeAot>, String> {
+    let descriptors = packages
+        .iter()
+        .map(|package| validate_source_descriptor(&package.artifact.expected_wire))
+        .collect::<Result<Vec<_>, _>>()?;
     let bundle = bundle
         .file_name()
         .and_then(|name| name.to_str())
@@ -33,15 +89,6 @@ pub(crate) fn static_app(
         records: checked_record_layouts(aot, &descriptors)?,
         deployment: deployment(aot, packages, &descriptors, bundle, layout)?,
     }))
-}
-
-pub(super) fn descriptors(
-    packages: &[BuiltSourcePackage],
-) -> Result<Vec<SourceDescriptor>, String> {
-    packages
-        .iter()
-        .map(|package| validate_source_descriptor(&package.artifact.expected_wire))
-        .collect()
 }
 
 pub(super) fn calls_and_targets(
@@ -270,9 +317,9 @@ fn callback_target(aot: &BaselineAotObject, target: &str) -> Result<CallbackTarg
     })
 }
 
-pub(super) fn deployment(
+fn deployment(
     aot: &BaselineAotObject,
-    packages: &[BuiltSourcePackage],
+    packages: &[DeploymentPackage<'_>],
     descriptors: &[SourceDescriptor],
     bundle: &str,
     layout: Layout,
@@ -291,11 +338,8 @@ pub(super) fn deployment(
         }
         let subdirectory = crate::source_package_bundle::package_directory(identity);
         let relative = |name: &str| layout.file(&format!("{subdirectory}/{name}"));
-        let generated = package
-            .descriptor
-            .parent()
-            .ok_or("source artifact has no directory")?;
-        for &name in package.descriptor_files() {
+        let generated = &package.directory;
+        for &name in package.files {
             let bytes = std::fs::read(generated.join(name)).map_err(|error| error.to_string())?;
             result.files.push(File {
                 path: relative(name)?,

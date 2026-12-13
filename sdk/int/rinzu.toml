@@ -1,0 +1,5 @@
+[package]
+name = "rinzu.int"
+language = "0.5"
+kind = "sdk"
+entry = "src/int.rinzu"

@@ -1,0 +1,47 @@
+import rinzu.bytes as bytes;
+import rinzu.list;
+
+/// Read an unsigned little-endian integer of one to seven bytes. Return None
+/// when the width or offset is invalid or the input is too short.
+fn readUIntLE(data: ByteArray, offset: Int, width: Int) -> Option<Int> {
+    if width < 1 || width > 7 || offset < 0 || offset > bytes.length(data) - width {
+        return Option<Int>.None();
+    }
+    var value = 0;
+    var index = offset + width;
+    while index > offset {
+        index = index - 1;
+        switch bytes.get(data, index) {
+            case Option.Some(octet): {
+                value = value * 256 + Int(octet);
+            }
+            case Option.None: {
+                return Option<Int>.None();
+            }
+        }
+    }
+    return Option<Int>.Some(value: value);
+}
+
+/// Pack an unsigned integer into one to seven little-endian bytes. Return None
+/// when the width is invalid or the integer cannot fit in that width.
+fn packUIntLE(value: Int, width: Int) -> Option<ByteArray> {
+    if width < 1 || width > 7 || value < 0 {
+        return Option<ByteArray>.None();
+    }
+    var remaining = value;
+    var octets: List<CUInt8> = [];
+    var index = 0;
+    while index < width {
+        octets = rinzu.list.append(octets, CUInt8(remaining % 256));
+        remaining = remaining / 256;
+        index = index + 1;
+    }
+    if remaining != 0 {
+        return Option<ByteArray>.None();
+    }
+    return Option<ByteArray>.Some(value: bytes.from(octets));
+}
+
+export readUIntLE;
+export packUIntLE;

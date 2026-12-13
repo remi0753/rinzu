@@ -1,0 +1,5 @@
+[package]
+name = "rinzu.bytes.endian"
+language = "0.5"
+kind = "sdk"
+entry = "src/endian.rinzu"

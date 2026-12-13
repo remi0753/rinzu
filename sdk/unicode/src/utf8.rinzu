@@ -1,0 +1,136 @@
+import rinzu.bytes;
+import rinzu.int;
+import rinzu.list;
+import rinzu.string;
+
+let replacement = 0xfffd;
+
+let needMore = -1;
+
+let invalid = -2;
+
+let interrupted = -3;
+
+fn isScalar(value: Int) nothrow -> Bool {
+    return value >= 0 && value <= 0x10ffff && !rinzu.int.between(value, 0xd800, 0xdfff);
+}
+
+fn isContinuation(byte: Int) nothrow -> Bool {
+    return rinzu.int.between(byte, 0x80, 0xbf);
+}
+
+class Utf8Decoder {
+    private pending: Int,
+    private value: Int,
+    private minimum: Int
+
+    fn create() -> Utf8Decoder {
+        return Utf8Decoder(pending: 0, value: 0, minimum: 0);
+    }
+
+    fn isPending(self: Utf8Decoder) -> Bool {
+        return self.pending != 0;
+    }
+
+    fn reset(self: Utf8Decoder) {
+        self.pending = 0;
+    }
+
+    /// Return a scalar, needMore, invalid, or interrupted. An interrupted
+    /// scalar resets the decoder and leaves the interrupting byte for the caller.
+    fn add(self: Utf8Decoder, byte: Int) -> Int {
+        if self.pending != 0 {
+            if !isContinuation(byte) {
+                self.reset();
+                return interrupted;
+            }
+            self.value = self.value * 64 + byte % 64;
+            self.pending = self.pending - 1;
+            if self.pending != 0 {
+                return needMore;
+            }
+            if self.value < self.minimum || !isScalar(self.value) {
+                return invalid;
+            }
+            return self.value;
+        }
+        if byte >= 0 && byte < 0x80 {
+            return byte;
+        }
+        if rinzu.int.between(byte, 0xc2, 0xdf) {
+            self.pending = 1;
+            self.value = byte % 32;
+            self.minimum = 0x80;
+        }
+        else if rinzu.int.between(byte, 0xe0, 0xef) {
+            self.pending = 2;
+            self.value = byte % 16;
+            self.minimum = 0x800;
+        }
+        else if rinzu.int.between(byte, 0xf0, 0xf4) {
+            self.pending = 3;
+            self.value = byte % 8;
+            self.minimum = 0x10000;
+        }
+        else {
+            return invalid;
+        }
+        return needMore;
+    }
+}
+
+fn encode(scalar: Int) throws(Error) -> ByteArray {
+    if !isScalar(scalar) {
+        throw error(1, "expected a Unicode scalar");
+    }
+    if scalar < 0x80 {
+        return rinzu.bytes.from([CUInt8(scalar)]);
+    }
+    let last = CUInt8(0x80 + scalar % 64);
+    if scalar < 0x800 {
+        return rinzu.bytes.from([CUInt8(0xc0 + scalar / 64), last]);
+    }
+    let middle = CUInt8(0x80 + scalar / 64 % 64);
+    if scalar < 0x10000 {
+        return rinzu.bytes.from([CUInt8(0xe0 + scalar / 4096), middle, last]);
+    }
+    return rinzu.bytes.from([CUInt8(0xf0 + scalar / 262144), CUInt8(0x80 + scalar / 4096 % 64), middle, last]);
+}
+
+fn scalars(text: String) -> List<Int> {
+    let data = rinzu.string.encodeUtf8(text);
+    let decoder = Utf8Decoder.create();
+    let length = rinzu.bytes.length(data);
+    var result: List<Int> = [];
+    var index = 0;
+    while index < length {
+        switch rinzu.bytes.get(data, index) {
+            case Option.Some(octet): {
+                let value = decoder.add(Int(octet));
+                if value >= 0 {
+                    result = rinzu.list.append(result, value);
+                }
+            }
+            case Option.None: {
+                throw error(1, "invalid UTF-8 byte index");
+            }
+        }
+        index = index + 1;
+    }
+    return result;
+}
+
+fn fromScalars(values: List<Int>) throws(Error) -> String {
+    return rinzu.string.decodeUtf8(rinzu.bytes.concatAll(rinzu.list.map(values, encode)));
+}
+
+export replacement;
+export needMore;
+export invalid;
+export interrupted;
+export isScalar;
+export isContinuation;
+export Utf8Decoder;
+export encode;
+export scalars;
+export fromScalars;

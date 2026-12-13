@@ -1,0 +1,60 @@
+import rinzu.bytes;
+import rinzu.bytes.endian as endian;
+import rinzu.option;
+import rinzu.testing as test;
+
+fn fields() {
+    let data = rinzu.bytes.from(b"\x10\x78\x56\x34\x12");
+    test.assertEqual<Option<Int>>(endian.readUIntLE(data, 1, 2), Option<Int>.Some(value: 0x5678), "u16 at offset");
+    test.assertEqual<Option<Int>>(endian.readUIntLE(data, 1, 3), Option<Int>.Some(value: 0x345678), "u24 at offset");
+    test.assertEqual<Option<Int>>(endian.readUIntLE(data, 1, 4), Option<Int>.Some(value: 0x12345678), "u32 at offset");
+    test.assertEqual<Option<ByteArray>>(
+        endian.packUIntLE(0x12345678, 4),
+        Option<ByteArray>.Some(value: rinzu.bytes.from(b"\x78\x56\x34\x12")),
+        "u32 byte order"
+    );
+    let wide = rinzu.bytes.from(b"\xff\xff\xff\xff\xff\xff\xff");
+    test.assertEqual<Option<Int>>(
+        endian.readUIntLE(wide, 0, 7),
+        Option<Int>.Some(value: 0xffffffffffffff),
+        "widest field"
+    );
+    test.assertEqual<Option<ByteArray>>(
+        endian.packUIntLE(0xffffffffffffff, 7),
+        Option<ByteArray>.Some(value: wide),
+        "widest value"
+    );
+}
+
+fn invalid() {
+    let one = rinzu.bytes.from(b"\x10");
+    test.assertEqual<Option<Int>>(endian.readUIntLE(one, -1, 1), Option<Int>.None(), "negative offset");
+    test.assertEqual<Option<Int>>(
+        endian.readUIntLE(one, 9223372036854775807, 1),
+        Option<Int>.None(),
+        "oversized offset"
+    );
+    test.assertEqual<Option<Int>>(endian.readUIntLE(one, 0, 2), Option<Int>.None(), "short field");
+    test.assertEqual<Option<Int>>(endian.readUIntLE(one, 0, 0), Option<Int>.None(), "zero width");
+    test.assertEqual<Option<ByteArray>>(endian.packUIntLE(-1, 1), Option<ByteArray>.None(), "negative value");
+    test.assertEqual<Option<ByteArray>>(endian.packUIntLE(256, 1), Option<ByteArray>.None(), "field overflow");
+    test.assertEqual<Option<ByteArray>>(endian.packUIntLE(1, 8), Option<ByteArray>.None(), "unsupported width");
+}
+
+fn required() {
+    test.assertEqual<Int>(rinzu.option.require(Option<Int>.Some(value: 0), "missing field"), 0, "preserve zero");
+    var message = "";
+    try {
+        let value = rinzu.option.require(Option<Int>.None(), "missing field");
+    }
+    catch [problem: Error, ...rest] {
+        message = problem.message;
+    }
+    test.assertEqual<String>(message, "missing field", "checked optional lookup reports its message");
+}
+
+fn main() {
+    test.runCase("read and pack unsigned little-endian fields", fields);
+    test.runCase("reject out-of-range fields without overflow", invalid);
+    test.runCase("require an optional value", required);
+}

@@ -1,0 +1,32 @@
+import rinzu.int;
+import rinzu.testing as test;
+
+fn orderedBounds() {
+    let low = -9223372036854775807 - 1;
+    let high = 9223372036854775807;
+    test.assertEqual<Int>(rinzu.int.minimum(high, low), low, "minimum at Int limit");
+    test.assertEqual<Int>(rinzu.int.maximum(low, high), high, "maximum at Int limit");
+    test.assertTrue(rinzu.int.between(low, low, high), "inclusive lower end");
+    test.assertTrue(rinzu.int.between(high, low, high), "inclusive upper end");
+    test.assertTrue(!rinzu.int.between(0, 1, -1), "reversed interval is empty");
+    test.assertEqual<Int>(rinzu.int.clamp(low, 1, 9), 1, "clamp to lower end");
+    test.assertEqual<Int>(rinzu.int.clamp(5, 1, 9), 5, "keep an interior value");
+    test.assertEqual<Int>(rinzu.int.clamp(high, 1, 9), 9, "clamp to upper end");
+    test.assertEqual<Int>(rinzu.int.clamp(0, 2, 2), 2, "point interval");
+}
+
+fn reversedBounds() {
+    var rejected = false;
+    try {
+        let value = rinzu.int.clamp(0, 1, -1);
+    }
+    catch errors {
+        rejected = true;
+    }
+    test.assertTrue(rejected, "clamp rejects reversed bounds");
+}
+
+fn main() {
+    test.runCase("calculate within inclusive Int bounds", orderedBounds);
+    test.runCase("reject reversed clamp bounds", reversedBounds);
+}

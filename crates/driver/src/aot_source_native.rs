@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 mod descriptor;
-pub(crate) use descriptor::static_app;
+pub(crate) use descriptor::{prepared_app, static_app};
 
 fn opaque_index(aot: &BaselineAotObject, identity: &str) -> Result<usize, String> {
     aot.data_type(&rinzu_compiler::Type::Native {

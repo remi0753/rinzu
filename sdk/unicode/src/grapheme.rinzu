@@ -1,0 +1,152 @@
+import rinzu.int;
+import rinzu.list;
+import "properties.rinzu" as data;
+import "utf8.rinzu" as utf8;
+
+fn control(kind: data.GraphemeBreak) -> Bool {
+    return kind == data.GraphemeBreak.CR() || kind == data.GraphemeBreak.LF() || kind == data.GraphemeBreak.Control();
+}
+
+class Breaker {
+    private previous: data.GraphemeBreak,
+    private oddRegional: Bool,
+    private emojiState: Int,
+    private indicState: Int,
+    private empty: Bool
+
+    fn create() -> Breaker {
+        return Breaker(
+            previous: data.GraphemeBreak.Other(),
+            oddRegional: false,
+            emojiState: 0,
+            indicState: 0,
+            empty: true
+        );
+    }
+
+    fn reset(self: Breaker) {
+        self.empty = true;
+        self.oddRegional = false;
+        self.emojiState = 0;
+        self.indicState = 0;
+    }
+
+    private fn boundary(self: Breaker, next: data.GraphemeBreak, indic: data.IndicConjunctBreak, pictographic: Bool)
+        -> Bool {
+        let last = self.previous;
+        if self.empty {
+            return true;
+        }
+        if last == data.GraphemeBreak.CR() && next == data.GraphemeBreak.LF() {
+            return false;
+        }
+        if control(next) || control(last) {
+            return true;
+        }
+        if last == data.GraphemeBreak.L()
+            && (
+                next == data.GraphemeBreak.L()
+                    || next == data.GraphemeBreak.V()
+                    || next == data.GraphemeBreak.LV()
+                    || next == data.GraphemeBreak.LVT()
+            ) {
+            return false;
+        }
+        if (last == data.GraphemeBreak.LV() || last == data.GraphemeBreak.V())
+            && (next == data.GraphemeBreak.V() || next == data.GraphemeBreak.T()) {
+            return false;
+        }
+        if (last == data.GraphemeBreak.LVT() || last == data.GraphemeBreak.T()) && next == data.GraphemeBreak.T() {
+            return false;
+        }
+        return !(
+            next == data.GraphemeBreak.Extend()
+                || next == data.GraphemeBreak.ZWJ()
+                || next == data.GraphemeBreak.SpacingMark()
+                || last == data.GraphemeBreak.Prepend()
+                || (self.indicState == 2 && indic == data.IndicConjunctBreak.Consonant())
+                || (self.emojiState == 2 && pictographic)
+                || (
+                    last == data.GraphemeBreak.RegionalIndicator()
+                        && next == data.GraphemeBreak.RegionalIndicator()
+                        && self.oddRegional
+                )
+        );
+    }
+
+    fn add(self: Breaker, properties: data.Properties) -> Bool {
+        let kind = properties.graphemeBreak;
+        let indic = properties.indicConjunctBreak;
+        let pictographic = properties.extendedPictographic;
+        let starts = self.boundary(kind, indic, pictographic);
+        if starts {
+            self.reset();
+        }
+        self.oddRegional = kind == data.GraphemeBreak.RegionalIndicator() && !self.oddRegional;
+        if pictographic {
+            self.emojiState = 1;
+        }
+        else if kind == data.GraphemeBreak.ZWJ() && self.emojiState == 1 {
+            self.emojiState = 2;
+        }
+        else if kind != data.GraphemeBreak.Extend() || self.emojiState != 1 {
+            self.emojiState = 0;
+        }
+        if indic == data.IndicConjunctBreak.Consonant() {
+            self.indicState = 1;
+        }
+        else if indic == data.IndicConjunctBreak.Linker() && self.indicState != 0 {
+            self.indicState = 2;
+        }
+        else if indic != data.IndicConjunctBreak.Extend() {
+            self.indicState = 0;
+        }
+        self.previous = kind;
+        self.empty = false;
+        return starts;
+    }
+}
+
+class Grapheme {
+    const scalars: List<Int>,
+    const text: String
+}
+
+fn graphemes(tables: data.Tables, text: String) -> List<Grapheme> {
+    let breaker = Breaker.create();
+    var output: List<Grapheme> = [];
+    var values: List<Int> = [];
+    for scalar in utf8.scalars(text) {
+        if breaker.add(tables.get(scalar)) && rinzu.list.length(values) > 0 {
+            output = rinzu.list.append(output, Grapheme(scalars: values, text: utf8.fromScalars(values)));
+            values = [];
+        }
+        values = rinzu.list.append(values, scalar);
+    }
+    if rinzu.list.length(values) > 0 {
+        output = rinzu.list.append(output, Grapheme(scalars: values, text: utf8.fromScalars(values)));
+    }
+    return output;
+}
+
+/// Estimate the number of fixed-width columns for a single grapheme.
+fn columns(tables: data.Tables, scalars: List<Int>) -> Int {
+    var width = 0;
+    var regional = 0;
+    for scalar in scalars {
+        let properties = tables.get(scalar);
+        if properties.graphemeBreak == data.GraphemeBreak.RegionalIndicator() {
+            regional = regional + 1;
+        }
+        width = rinzu.int.maximum(width, properties.columnWidth());
+        if scalar == 0xfe0f || scalar == 0x20e3 || regional >= 2 {
+            width = 2;
+        }
+    }
+    return width;
+}
+
+export Breaker;
+export Grapheme;
+export graphemes;
+export columns;

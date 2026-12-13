@@ -172,6 +172,15 @@ fn run(mut arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
         Some("__verify-aot-worker") => verify_capture::worker(arguments, &program_arguments),
         Some("__verify-aot-build") => verify_capture::build_worker(arguments),
         Some("__export-sdk-payload") => toolchain_bundle::export_sdk_payload(arguments),
+        #[cfg(any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+        ))]
+        Some("__script-host") => {
+            let exit = compiled_async::script_host::command(arguments.collect())?;
+            PROGRAM_EXIT_STATUS.with(|status| status.set(exit));
+            Ok(())
+        }
         Some("--version" | "-V") => {
             println!("rinzu {}", env!("CARGO_PKG_VERSION"));
             Ok(())

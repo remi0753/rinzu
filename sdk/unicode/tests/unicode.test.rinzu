@@ -1,0 +1,102 @@
+import rinzu.bytes;
+import rinzu.list;
+import rinzu.testing as test;
+import rinzu.unicode as unicode;
+
+fn encoding() {
+    let decoder = unicode.Utf8Decoder.create();
+    test.assertEqual<Int>(decoder.add(0xe3), unicode.needMore, "UTF-8 lead byte");
+    test.assertTrue(decoder.isPending(), "keep a partial scalar across chunks");
+    test.assertEqual<Int>(decoder.add(0x81), unicode.needMore, "UTF-8 continuation");
+    test.assertEqual<Int>(decoder.add(0x82), 0x3042, "complete the scalar");
+    test.assertEqual<Int>(decoder.add(0xe3), unicode.needMore, "start an interrupted scalar");
+    test.assertEqual<Int>(decoder.add(0x1b), unicode.interrupted, "report the unused interrupting byte");
+    test.assertTrue(!decoder.isPending(), "clear the interrupted scalar");
+    test.assertEqual<Int>(decoder.add(0x1b), 0x1b, "accept the interrupting byte again");
+    test.assertEqual<Int>(decoder.add(0xc0), unicode.invalid, "reject an invalid lead byte");
+    test.assertEqual<Int>(decoder.add(0xed), unicode.needMore, "surrogate lead byte");
+    test.assertEqual<Int>(decoder.add(0xa0), unicode.needMore, "surrogate continuation");
+    test.assertEqual<Int>(decoder.add(0x80), unicode.invalid, "reject a surrogate");
+    test.assertEqual<Int>(decoder.add(0xe0), unicode.needMore, "overlong lead byte");
+    test.assertEqual<Int>(decoder.add(0x80), unicode.needMore, "overlong continuation");
+    test.assertEqual<Int>(decoder.add(0x80), unicode.invalid, "reject an overlong scalar");
+    test.assertEqual<ByteArray>(unicode.encode(0x10ffff), rinzu.bytes.from(b"\xf4\x8f\xbf\xbf"), "largest scalar");
+    test.assertEqual<List<Int>>(unicode.scalars("あ\u{0}🦊�"), [0x3042, 0, 0x1f98a, 0xfffd], "decode valid text");
+    test.assertEqual<String>(unicode.fromScalars([0x3042, 0, 0x1f98a, 0xfffd]), "あ\u{0}🦊�", "encode valid text");
+}
+
+fn invalidScalar() {
+    let tables = unicode.Tables.create();
+    var rejected = 0;
+    try {
+        let value = unicode.encode(0xdfff);
+    }
+    catch errors {
+        rejected = rejected + 1;
+    }
+    try {
+        let properties = tables.get(0x110000);
+    }
+    catch errors {
+        rejected = rejected + 1;
+    }
+    test.assertEqual<Int>(rejected, 2, "reject code points outside the scalar range");
+}
+
+fn texts(graphemes: List<unicode.Grapheme>) -> List<String> {
+    var result: List<String> = [];
+    for grapheme in graphemes {
+        result = rinzu.list.append(result, grapheme.text);
+    }
+    return result;
+}
+
+fn segmentation() {
+    let tables = unicode.Tables.create();
+    let value = "a\u{301}\r\n\u{1100}\u{1161}\u{11a8}🇯🇵🇨👩🏽\u{200d}💻क्ष";
+    test.assertEqual<List<String>>(
+        texts(unicode.graphemes(tables, value)),
+        ["a\u{301}", "\r\n", "\u{1100}\u{1161}\u{11a8}", "🇯🇵", "🇨", "👩🏽\u{200d}💻", "क्ष"],
+        "extended grapheme boundaries"
+    );
+    test.assertEqual<List<String>>(texts(unicode.graphemes(tables, "")), [], "empty text");
+}
+
+fn widths() {
+    let tables = unicode.Tables.create();
+    for scalar in [32, 65, 126, 0x05d0] {
+        let basic = tables.get(scalar);
+        var width = unicode.EastAsianWidth.Narrow();
+        if scalar == 0x05d0 {
+            width = unicode.EastAsianWidth.Neutral();
+        }
+        test.assertEqual<unicode.EastAsianWidth>(basic.eastAsianWidth, width, "ASCII and default widths");
+        test.assertEqual<unicode.GraphemeBreak>(basic.graphemeBreak, unicode.GraphemeBreak.Other(), "ordinary scalar");
+        test.assertEqual<unicode.IndicConjunctBreak>(
+            basic.indicConjunctBreak,
+            unicode.IndicConjunctBreak.None(),
+            "no conjunct"
+        );
+        test.assertTrue(!basic.extendedPictographic && !basic.emojiPresentation, "no emoji flags");
+    }
+    let narrow = tables.get(0x2588);
+    let wide = tables.get(0x754c);
+    test.assertEqual<unicode.EastAsianWidth>(
+        narrow.eastAsianWidth,
+        unicode.EastAsianWidth.Ambiguous(),
+        "ambiguous property"
+    );
+    test.assertEqual<unicode.EastAsianWidth>(wide.eastAsianWidth, unicode.EastAsianWidth.Wide(), "wide property");
+    test.assertEqual<Int>(narrow.columnWidth(), 1, "ambiguous text occupies one column");
+    test.assertEqual<Int>(wide.columnWidth(), 2, "CJK uses two columns");
+    test.assertEqual<Int>(unicode.columns(tables, [0x301]), 0, "combining mark");
+    test.assertEqual<Int>(unicode.columns(tables, unicode.scalars("\u{2764}\u{fe0f}")), 2, "emoji variation");
+    test.assertEqual<Int>(unicode.columns(tables, unicode.scalars("🇯🇵")), 2, "flag pair");
+}
+
+fn main() {
+    test.runCase("incremental UTF-8 preserves errors and chunk boundaries", encoding);
+    test.runCase("Unicode APIs reject invalid scalars", invalidScalar);
+    test.runCase("preserve extended grapheme clusters", segmentation);
+    test.runCase("read Unicode width properties and measure columns", widths);
+}
