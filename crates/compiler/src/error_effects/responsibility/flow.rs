@@ -1,4 +1,6 @@
 use super::*;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 impl Engine<'_> {
     pub(super) fn unique_paths(&self, paths: Vec<Path>) -> Vec<Path> {
         // Keep the actual aliases, but bound combinations of independent
@@ -7,19 +9,9 @@ impl Engine<'_> {
         // This is the same state meet used for loop backedges: obligations
         // union, observations intersect, and changed field facts become unknown.
         if paths.len() > 32 {
-            let mut joined: Vec<Path> = Vec::new();
-            for path in paths {
-                if let Some(previous) = joined.iter_mut().find(|previous| {
-                    previous.control == path.control
-                        || (boolean_result(&previous.control).is_some()
-                            && boolean_result(&path.control).is_some())
-                }) {
-                    join_path(previous, &path);
-                } else {
-                    joined.push(path);
-                }
-            }
-            unique(joined)
+            // A join preserves the control class, including the single
+            // Boolean class. No two survivors can then satisfy same_path.
+            unique_indexed(paths, |path| control_hasher(path).finish(), same_control)
         } else {
             unique(paths)
         }
@@ -728,11 +720,14 @@ impl Engine<'_> {
 }
 // The index is an accelerator only: collisions still use the original
 // equivalence relation, and representatives retain their first-seen order.
+fn same_control(previous: &Path, path: &Path) -> bool {
+    previous.control == path.control
+        || (boolean_result(&previous.control).is_some() && boolean_result(&path.control).is_some())
+}
 fn same_path(previous: &Path, path: &Path) -> bool {
     let left = &previous.state;
     let right = &path.state;
-    (previous.control == path.control
-        || (boolean_result(&previous.control).is_some() && boolean_result(&path.control).is_some()))
+    same_control(previous, path)
         && left.env == right.env
         && left.pending == right.pending
         && left.observed == right.observed
@@ -791,15 +786,18 @@ fn join_path(previous: &mut Path, path: &Path) {
         previous.state.trace = trace;
     }
 }
-fn path_hash(path: &Path) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    let state = &path.state;
+fn control_hasher(path: &Path) -> DefaultHasher {
+    let mut hash = DefaultHasher::new();
     if boolean_result(&path.control).is_some() {
         Control::Return(Tracked::data(Value::Bool(None))).hash(&mut hash);
     } else {
         path.control.hash(&mut hash);
     }
+    hash
+}
+fn path_hash(path: &Path) -> u64 {
+    let mut hash = control_hasher(path);
+    let state = &path.state;
     state.env.hash(&mut hash);
     state.pending.hash(&mut hash);
     state.observed.hash(&mut hash);
@@ -842,9 +840,13 @@ pub(super) fn unique(paths: Vec<Path>) -> Vec<Path> {
         }
         return unique;
     }
-    unique_indexed(paths, path_hash)
+    unique_indexed(paths, path_hash, same_path)
 }
-fn unique_indexed(paths: Vec<Path>, hash_key: impl Fn(&Path) -> u64) -> Vec<Path> {
+fn unique_indexed(
+    paths: Vec<Path>,
+    hash_key: impl Fn(&Path) -> u64,
+    equivalent: impl Fn(&Path, &Path) -> bool,
+) -> Vec<Path> {
     if paths.len() < 2 {
         return paths;
     }
@@ -856,7 +858,7 @@ fn unique_indexed(paths: Vec<Path>, hash_key: impl Fn(&Path) -> u64) -> Vec<Path
             candidates
                 .iter()
                 .copied()
-                .find(|candidate| same_path(&unique[*candidate], &path))
+                .find(|candidate| equivalent(&unique[*candidate], &path))
         });
         if let Some(previous) = previous {
             join_path(&mut unique[previous], &path);
@@ -883,6 +885,55 @@ fn unique_indexed(paths: Vec<Path>, hash_key: impl Fn(&Path) -> u64) -> Vec<Path
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wide_control_index_matches_the_ordered_linear_join() {
+        let paths: Vec<_> = (0..96)
+            .map(|i| {
+                let mut state = State::default();
+                let origin = (1, i, i + 1, 0, 0);
+                state.pending.insert(
+                    Token::Local(origin, 0, false),
+                    Obligation {
+                        origin,
+                        errors: language::empty_word(),
+                    },
+                );
+                let control = match i % 4 {
+                    0 => Control::Normal,
+                    1 => Control::Return(Tracked::data(Value::Bool(Some(i % 8 == 1)))),
+                    2 => Control::Panic,
+                    _ => Control::Error(
+                        language::Word {
+                            prefix: vec![Tag::Named(format!("E{}", i % 40))],
+                            tail: BTreeSet::new(),
+                            longer: false,
+                            guards: BTreeMap::new(),
+                        },
+                        None,
+                    ),
+                };
+                Path { state, control }
+            })
+            .collect();
+        let mut expected: Vec<Path> = Vec::new();
+        for path in paths.clone() {
+            if let Some(previous) = expected.iter_mut().find(|p| same_control(p, &path)) {
+                join_path(previous, &path);
+            } else {
+                expected.push(path);
+            }
+        }
+        let expected = unique(expected);
+        assert_eq!(expected.len(), 13);
+        assert_eq!(boolean_result(&expected[1].control), Some(None));
+        assert_eq!(expected[1].state.pending.len(), 24);
+        assert_eq!(
+            unique_indexed(paths.clone(), |p| control_hasher(p).finish(), same_control),
+            expected
+        );
+        assert_eq!(unique_indexed(paths, |_| 0, same_control), expected);
+    }
+
     #[test]
     fn indexed_paths_keep_pending_obligations_when_hashes_collide() {
         let word = |name: &str| language::Word {
@@ -913,7 +964,7 @@ mod tests {
         expected.state.join(&following.state);
         let paths = vec![first, pending.clone(), following];
         assert_eq!(
-            unique_indexed(paths.clone(), |_| 0),
+            unique_indexed(paths.clone(), |_| 0, same_path),
             vec![expected.clone(), pending.clone()]
         );
         assert_eq!(unique(paths), vec![expected, pending]);
@@ -936,7 +987,8 @@ mod tests {
                     returned.clone(),
                     normal.clone()
                 ],
-                |_| 0
+                |_| 0,
+                same_path,
             ),
             vec![returned, normal]
         );

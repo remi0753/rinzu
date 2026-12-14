@@ -583,13 +583,20 @@ impl Engine<'_> {
         let mut errors = Vec::new();
         for expression in values {
             let mut next = Vec::new();
-            for (state, values) in normal {
-                for evaluated in self.expression(expression, state) {
+            for (state, mut values) in normal {
+                let mut outcomes = self.expression(expression, state).into_iter();
+                while let Some(evaluated) = outcomes.next() {
                     match evaluated.result {
                         Ok(value) => {
-                            let mut values = values.clone();
-                            values.push(value);
-                            next.push((evaluated.state, values));
+                            // Only branching needs a copy of the arguments
+                            // already evaluated. Move them into the last path.
+                            let mut fields = if outcomes.len() == 0 {
+                                std::mem::take(&mut values)
+                            } else {
+                                values.clone()
+                            };
+                            fields.push(value);
+                            next.push((evaluated.state, fields));
                         }
                         Err(_) => errors.push(evaluated),
                     }

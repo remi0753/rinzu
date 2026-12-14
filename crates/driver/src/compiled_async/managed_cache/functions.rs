@@ -41,7 +41,7 @@ impl Functions {
         store
     }
 
-    fn decode(pack: Vec<u8>) -> Option<Self> {
+    pub(super) fn decode(pack: Vec<u8>) -> Option<Self> {
         let mut previous = BTreeMap::new();
         let mut offset = 0;
         while offset < pack.len() {
@@ -72,6 +72,13 @@ impl Functions {
         if self.new.is_empty() {
             return None;
         }
+        Some(Write {
+            cache,
+            files: BTreeMap::from([(PACK.into(), self.encode())]),
+        })
+    }
+
+    pub(super) fn encode(&self) -> Vec<u8> {
         let mut timing = timing::span("jit.managed.function-cache.encode");
         let mut pack = Vec::new();
         let mut append = |key: &Key, bytes: &[u8]| {
@@ -94,10 +101,7 @@ impl Functions {
         }
         timing.set_counter("entries", retained);
         timing.set_counter("bytes", pack.len() as u64);
-        Some(Write {
-            cache,
-            files: BTreeMap::from([(PACK.into(), pack)]),
-        })
+        pack
     }
 }
 
@@ -120,4 +124,16 @@ impl AsyncJitFunctionCache for Functions {
             self.new.insert(key, value);
         }
     }
+}
+
+// A prepared host may consult its distribution, but never learns from a
+// script or publishes its code to the user cache.
+pub(super) struct ReadOnly(pub(super) Functions);
+
+impl AsyncJitFunctionCache for ReadOnly {
+    fn get(&self, key: &[u8]) -> Option<Cow<'_, [u8]>> {
+        self.0.get(key)
+    }
+
+    fn insert(&mut self, _: &[u8], _: Vec<u8>) {}
 }

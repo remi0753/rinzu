@@ -34,6 +34,7 @@ pub(crate) fn command(args: Vec<String>) -> Result<u8, String> {
         built.verify_inputs()?;
         standard_library::write_resources(&directory.join("stdlib"))?;
         checked(std::fs::write(library, RUNTIME_IMAGE))?;
+        managed_cache::precompile(&directory, &context.artifact)?;
         return Ok(0);
     };
     if standard_library::installed_resource_root()?.as_deref() != Some(&directory.join("stdlib"))
@@ -69,7 +70,7 @@ pub(crate) fn command(args: Vec<String>) -> Result<u8, String> {
         return Ok(0);
     }
     let symbols = runtime_symbol_names(&plan);
-    let (mut code, pending) = managed_cache::prepare(&manifest, &artifact, &plan, &symbols, None)?;
+    let mut code = managed_cache::prepare_script(&directory, &artifact)?;
     code.describe_application(&artifact.ir, &plan, native.as_ref())
         .map_err(|e| e.to_string())?;
     let runtime = PreparedRuntime {
@@ -85,7 +86,7 @@ pub(crate) fn command(args: Vec<String>) -> Result<u8, String> {
         runtime,
         code,
         symbols,
-        pending,
+        None,
         RunOptions::default(),
     )?;
     u8::try_from(result.exit_code).map_err(|_| "invalid script exit code".into())

@@ -1,6 +1,7 @@
 //! Persist a successful checked program's relocatable Cranelift definitions.
 use super::*;
 use crate::source_package_cache;
+use rinzu_bindgen::source_package::sha256;
 use rinzu_codegen::{AsyncJitCode, AsyncJitCompiler, AsyncJitFunctionCache, AsyncJitImage};
 use rinzu_compiler::timing;
 use std::collections::BTreeSet;
@@ -73,6 +74,91 @@ pub(super) fn prepare(
     Ok((prepared, pending))
 }
 
+fn function_key(compiler: &AsyncJitCompiler) -> Result<Vec<u8>, String> {
+    serde_json::to_vec(&(
+        crate::source_native_package::compiler_digest()?,
+        rinzu_codegen::BASELINE_RUNTIME_ABI_REVISION,
+        compiler.cache_identity(),
+    ))
+    .map_err(|error| error.to_string())
+}
+
+// Only __script-host prepare compiles the trusted template. Capture relocatable
+// function bodies, never its application descriptor, globals or entry point.
+const SCRIPT_PACK: &str = "jit-functions.bin";
+const DIGEST: usize = 64; // SHA-256 in hex
+
+pub(super) fn precompile(directory: &Path, artifact: &FrontendArtifact) -> Result<(), String> {
+    let compiler = AsyncJitCompiler::new().map_err(|e| format!("{e:#}"))?;
+    let mut functions = functions::Functions::default();
+    compiler
+        .prepare_with_cache(&artifact.ir, false, Some(&mut functions))
+        .map_err(|e| format!("prepare script functions: {e:#}"))?;
+    let mut pack = functions.encode();
+    pack.extend_from_slice(sha256(&function_key(&compiler)?).as_bytes());
+    pack.extend_from_slice(sha256(&pack).as_bytes());
+    checked(std::fs::write(directory.join(SCRIPT_PACK), pack))
+}
+
+fn script_functions(
+    directory: &Path,
+    compiler: &AsyncJitCompiler,
+) -> Result<Option<functions::ReadOnly>, String> {
+    let mut span = timing::span("jit.managed.precompiled");
+    let path = directory.join(SCRIPT_PACK);
+    // The embedding application authenticates the entire distribution.
+    // Validate the pack before interpreting any of its opaque stencils.
+    let mut file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let invalid = "invalid prepared script functions";
+    let meta = checked(file.metadata())?;
+    let limit = (AsyncJitCode::MAX_BYTES + 2 * DIGEST) as u64;
+    if !meta.is_file() || meta.len() > limit || meta.len() < (2 * DIGEST) as u64 {
+        return Err(invalid.into());
+    }
+    let mut pack = Vec::with_capacity(meta.len() as usize);
+    checked(file.by_ref().take(limit + 1).read_to_end(&mut pack))?;
+    if pack.len() as u64 != meta.len() {
+        return Err(invalid.into());
+    }
+    let seal = pack.len() - DIGEST;
+    let key = seal - DIGEST;
+    if sha256(&pack[..seal]).as_bytes() != &pack[seal..] {
+        return Err(invalid.into());
+    }
+    // For a different CPU/ISA configuration, compile the checked IR normally.
+    if sha256(&function_key(compiler)?).as_bytes() != &pack[key..seal] {
+        return Ok(None);
+    }
+    pack.truncate(key);
+    span.set_counter("bytes", pack.len() as u64);
+    let functions = functions::Functions::decode(pack).ok_or(invalid)?;
+    Ok(Some(functions::ReadOnly(functions)))
+}
+
+pub(super) fn prepare_script(
+    directory: &Path,
+    artifact: &FrontendArtifact,
+) -> Result<PreparedAsyncJit, String> {
+    let compiler = AsyncJitCompiler::new().map_err(|e| format!("{e:#}"))?;
+    let mut seed = script_functions(directory, &compiler)?;
+    compiler
+        .prepare_with_cache(
+            &artifact.ir,
+            false,
+            seed.as_mut().map(|s| s as &mut dyn AsyncJitFunctionCache),
+        )
+        .map(|(prepared, _)| prepared)
+        .map_err(|e| format!("{e:#}"))
+}
+
 impl Cache {
     fn image(root: &Path, compiler: &AsyncJitCompiler, generation: &str) -> Option<Self> {
         let _timing = timing::span("jit.managed.cache.key");
@@ -87,12 +173,7 @@ impl Cache {
 
     fn functions(root: &Path, compiler: &AsyncJitCompiler) -> Option<Self> {
         let _timing = timing::span("jit.managed.function-cache.key");
-        let wire = serde_json::to_vec(&(
-            crate::source_native_package::compiler_digest().ok()?,
-            rinzu_codegen::BASELINE_RUNTIME_ABI_REVISION,
-            compiler.cache_identity(),
-        ))
-        .ok()?;
+        let wire = function_key(compiler).ok()?;
         Self::open(root, "jit-functions-v1", &wire)
     }
 
