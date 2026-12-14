@@ -16,6 +16,8 @@ pub struct Config {
     pub icon: Option<PathBuf>,
     #[serde(default)]
     pub resources: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub executable_resources: Vec<PathBuf>,
 }
 
 fn version() -> String {
@@ -117,6 +119,7 @@ impl Config {
         if config.resources.len() > 64 {
             return Err("at most 64 resource roots are supported".into());
         }
+        config.validate_executable_resources()?;
         for path in config.resources.iter().chain(config.icon.iter()) {
             relative(path)?;
         }
@@ -128,6 +131,19 @@ impl Config {
             return Err("app icon must be a 1024x1024 PNG or ICNS file".into());
         }
         Ok(config)
+    }
+
+    pub(super) fn validate_executable_resources(&self) -> Result<(), String> {
+        if self.executable_resources.len() > 64 {
+            return Err("at most 64 executable resources are supported".into());
+        }
+        let mut executables = std::collections::BTreeSet::new();
+        for path in &self.executable_resources {
+            if !executables.insert(relative(path)?) {
+                return Err(format!("duplicate executable resource: {}", path.display()));
+            }
+        }
+        Ok(())
     }
 
     pub fn plist(&self, executable: &str) -> String {

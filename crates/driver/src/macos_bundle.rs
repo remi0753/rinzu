@@ -156,7 +156,11 @@ pub fn build(
         fs::create_dir_all(resources.join("app").join(path)).map_err(|e| e.to_string())?;
     }
     for (path, bytes) in &inputs.files {
-        snapshot::write_new(&resources.join("app").join(path), bytes)?;
+        snapshot::write_resource(
+            &resources.join("app").join(path),
+            bytes,
+            config.executable_resources.contains(path),
+        )?;
     }
     let built =
         crate::aot::build_checked_app(context, work.join("aot").join(&context.metadata.name))?;

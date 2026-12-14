@@ -169,6 +169,84 @@ fn baseline(path: &Path) {
 }
 
 #[test]
+fn only_declared_signed_helpers_remain_executable_after_relocation() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let package = platform::stage_fixture(&f.0, "crates/driver/tests/fixtures/macos_bundle");
+    let config = package.join("macos-app.json");
+    let mut metadata: serde_json::Value =
+        serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    metadata["executableResources"] = serde_json::json!(["assets/tool"]);
+    fs::write(config, serde_json::to_vec(&metadata).unwrap()).unwrap();
+
+    let helper = package.join("assets/tool");
+    let source = f.0.join("tool.c");
+    fs::write(&source, "int main(void) { return 0; }").unwrap();
+    platform::success(&platform::bounded_tool(
+        Command::new("/usr/bin/clang")
+            .arg(source)
+            .arg("-o")
+            .arg(&helper),
+    ));
+    platform::success(&platform::bounded_tool(
+        Command::new("/usr/bin/codesign")
+            .arg("--remove-signature")
+            .arg(&helper),
+    ));
+    let bundle = f.0.join("Tools.app");
+    let build = || {
+        f.cli(&[
+            "bundle".as_ref(),
+            package.as_os_str(),
+            "--output".as_ref(),
+            bundle.as_os_str(),
+        ])
+    };
+    rejected(build(), "codesign");
+    assert!(!bundle.exists());
+
+    platform::success(&platform::bounded_tool(
+        Command::new("/usr/bin/codesign")
+            .args(["--sign", "-"])
+            .arg(&helper),
+    ));
+    fs::copy(&helper, package.join("assets/data")).unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o600)).unwrap();
+    platform::success(&build());
+    let moved = f.0.join("Moved tools.app");
+    fs::rename(bundle, &moved).unwrap();
+    let verify = || f.cli(&["bundle-verify".as_ref(), moved.as_os_str()]);
+    platform::success(&verify());
+    let assets = moved.join("Contents/Resources/app/assets");
+    let tool = assets.join("tool");
+    assert_eq!(fs::read(&tool).unwrap(), fs::read(&helper).unwrap());
+    assert_eq!(
+        fs::metadata(helper).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(assets.join("data"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o111,
+        0
+    );
+    platform::success(&platform::bounded(&mut Command::new(&tool)));
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o777)).unwrap();
+    rejected(verify(), "permissions");
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o644)).unwrap();
+    rejected(verify(), "inventory");
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    let receipt = moved.join("Contents/Resources/BundleReceipt.json");
+    let mut metadata: serde_json::Value =
+        serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+    metadata["config"]["executableResources"] = serde_json::json!([]);
+    fs::write(receipt, serde_json::to_vec(&metadata).unwrap()).unwrap();
+    rejected(verify(), "unexpected executable resource");
+}
+
+#[test]
 fn signed_app_relocates_without_sources_preserves_native_receipts_and_rejects_tampering() {
     let f = Fixture::new();
     let package = platform::stage_fixture(&f.0, "crates/driver/tests/fixtures/macos_bundle");

@@ -38,6 +38,20 @@ fn metadata_rejects_malformed_identity_version_paths_and_unknown_fields() {
         ("icon", serde_json::json!("/tmp/icon.png")),
         ("resources", serde_json::json!(["assets/../secret"])),
         ("resources", serde_json::json!(["a/./b"])),
+        ("executableResources", serde_json::json!(["/bin/ls"])),
+        ("executableResources", serde_json::json!(["assets/../tool"])),
+        (
+            "executableResources",
+            serde_json::json!(["assets/a", "assets/a"]),
+        ),
+        (
+            "executableResources",
+            serde_json::json!(
+                (0..65)
+                    .map(|n| format!("assets/tool{n}"))
+                    .collect::<Vec<_>>()
+            ),
+        ),
         ("unknown", serde_json::json!(true)),
     ] {
         let mut bad = good.clone();
@@ -54,6 +68,24 @@ fn metadata_rejects_malformed_identity_version_paths_and_unknown_fields() {
             .plist("test_app")
             .contains("日本語 &amp; &lt;App&gt;")
     );
+}
+
+#[test]
+fn executable_resources_must_be_captured_macho_files() {
+    let fixture = Fixture::new();
+    let root = fixture.0.canonicalize().unwrap();
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::write(root.join("assets/script"), "#!/bin/sh\nexit 0\n").unwrap();
+    fs::write(root.join("outside"), "data").unwrap();
+    for path in ["assets", "assets/absent", "outside", "assets/script"] {
+        let mut config = config();
+        config.executable_resources.push(path.into());
+        let bytes = serde_json::to_vec(&config).unwrap();
+        fs::write(root.join("macos-app.json"), &bytes).unwrap();
+        let err = snapshot::Snapshot::capture(&root, Path::new("macos-app.json"), &bytes, &config)
+            .unwrap_err();
+        assert!(err.contains("executable resource"), "{err}");
+    }
 }
 
 #[test]

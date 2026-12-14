@@ -49,7 +49,7 @@ fn is_executable(metadata: &fs::Metadata) -> bool {
     }
 }
 
-fn sections(bytes: &[u8]) -> Result<BTreeMap<String, String>, String> {
+pub(super) fn executable_object(bytes: &[u8]) -> Result<object::File<'_>, String> {
     let object = object::File::parse(bytes).map_err(|e| e.to_string())?;
     if object.format() != object::BinaryFormat::MachO
         || object.architecture() != object::Architecture::Aarch64
@@ -57,6 +57,11 @@ fn sections(bytes: &[u8]) -> Result<BTreeMap<String, String>, String> {
     {
         return Err("app executable must be an arm64 Mach-O executable".into());
     }
+    Ok(object)
+}
+
+fn sections(bytes: &[u8]) -> Result<BTreeMap<String, String>, String> {
+    let object = executable_object(bytes)?;
     let mut result = BTreeMap::new();
     for section in object.sections() {
         result.insert(
@@ -168,6 +173,7 @@ pub fn verify(bundle: &Path) -> Result<(), String> {
     {
         return Err("unsupported app receipt schema or target".into());
     }
+    receipt.config.validate_executable_resources()?;
     super::config::relative(Path::new(&receipt.executable))?;
     if !receipt.executable.starts_with("MacOS/")
         || Path::new(&receipt.executable).components().count() != 2
@@ -183,6 +189,59 @@ pub fn verify(bundle: &Path) -> Result<(), String> {
     }
     if inventory(&contents, &receipt.executable)? != receipt.files {
         return Err("app file inventory changed (missing, extra, modified file or link)".into());
+    }
+    // Resources are sealed as data by the outer signature. Verify each
+    // declared helper as code too, without re-signing its original bytes.
+    let helper_count = receipt
+        .files
+        .iter()
+        .filter(|(path, entry)| {
+            path.starts_with("Resources/app/")
+                && matches!(
+                    entry,
+                    Entry::File {
+                        executable: true,
+                        ..
+                    }
+                )
+        })
+        .count();
+    if helper_count != receipt.config.executable_resources.len() {
+        return Err("unexpected executable resource count".into());
+    }
+    for helper in &receipt.config.executable_resources {
+        let relative = format!("Resources/app/{}", helper.display());
+        if !matches!(
+            receipt.files.get(&relative),
+            Some(Entry::File {
+                executable: true,
+                ..
+            })
+        ) {
+            return Err(format!("missing executable resource: {relative}"));
+        }
+        let path = super::snapshot::confined(&contents, Path::new(&relative))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if fs::metadata(&path)
+                .map_err(|e| e.to_string())?
+                .permissions()
+                .mode()
+                & 0o7777
+                != 0o755
+            {
+                return Err(format!(
+                    "unsafe executable resource permissions: {relative}"
+                ));
+            }
+        }
+        executable_object(&fs::read(&path).map_err(|e| e.to_string())?)?;
+        command(
+            Command::new("/usr/bin/codesign")
+                .args(["--verify", "--strict"])
+                .arg(path),
+        )?;
     }
     command(
         Command::new("/usr/bin/codesign")

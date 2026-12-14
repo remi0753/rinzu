@@ -92,6 +92,17 @@ impl Snapshot {
         for path in &config.resources {
             result.walk(root, path, 0)?;
         }
+        // The allowlist cannot pull in additional files or mark a whole tree.
+        for path in &config.executable_resources {
+            let bytes = result.files.get(path).ok_or_else(|| {
+                format!(
+                    "executable resource must be a declared resource file: {}",
+                    path.display()
+                )
+            })?;
+            super::receipt::executable_object(bytes)
+                .map_err(|e| format!("invalid executable resource {}: {e}", path.display()))?;
+        }
         if let Some(path) = &config.icon {
             result.icon = Some(result.capture_file(root, path, MAX_FILE)?);
         }
@@ -174,6 +185,10 @@ impl Snapshot {
 }
 
 pub fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_resource(path, bytes, false)
+}
+
+pub fn write_resource(path: &Path, bytes: &[u8], executable: bool) -> Result<(), String> {
     use std::io::Write;
     fs::create_dir_all(path.parent().ok_or("output has no parent")?).map_err(|e| e.to_string())?;
     let mut file = fs::OpenOptions::new()
@@ -181,5 +196,16 @@ pub fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .create_new(true)
         .open(path)
         .map_err(|e| format!("create {}: {e}", path.display()))?;
-    file.write_all(bytes).map_err(|e| e.to_string())
+    file.write_all(bytes).map_err(|e| e.to_string())?;
+    if executable {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o755))
+                .map_err(|e| e.to_string())?;
+        }
+        #[cfg(not(unix))]
+        return Err("executable resources require macOS".into());
+    }
+    Ok(())
 }
