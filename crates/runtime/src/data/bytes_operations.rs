@@ -1,5 +1,6 @@
 use super::composite::DecodedSlot;
 use super::*;
+use crate::error_value::ErrorValue;
 use crate::scalar::{ScalarKind, ScalarValue};
 use crate::value::{Value, ValueType};
 use rinzu_abi::data_operation::DataOperation;
@@ -64,6 +65,69 @@ fn find_packed_byte(
     None
 }
 
+const BASE64_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn encode_base64(input: impl Iterator<Item = u8>, length: usize) -> Result<Vec<u8>, DataError> {
+    let size = length
+        .div_ceil(3)
+        .checked_mul(4)
+        .filter(|&n| n <= isize::MAX as usize)
+        .ok_or_else(|| {
+            DataError::Thrown(
+                ErrorValue::new(203, "encoded bytes too long")
+                    .with_context("bytesEncodeBase64".into()),
+            )
+        })?;
+    let mut out = Vec::with_capacity(size);
+    let mut bytes = input;
+    while let Some(a) = bytes.next() {
+        let b = bytes.next();
+        let c = bytes.next();
+        out.push(BASE64_ALPHABET[(a >> 2) as usize]);
+        out.push(BASE64_ALPHABET[(((a & 3) << 4) | (b.unwrap_or(0) >> 4)) as usize]);
+        out.push(b.map_or(b'=', |b| {
+            BASE64_ALPHABET[(((b & 15) << 2) | (c.unwrap_or(0) >> 6)) as usize]
+        }));
+        out.push(c.map_or(b'=', |c| BASE64_ALPHABET[(c & 63) as usize]));
+    }
+    Ok(out)
+}
+
+fn decode_base64(mut bytes: impl Iterator<Item = u8>, length: usize) -> Option<Vec<u8>> {
+    fn digit(v: u8) -> Option<u8> {
+        Some(match v {
+            b'A'..=b'Z' => v - b'A',
+            b'a'..=b'z' => v - b'a' + 26,
+            b'0'..=b'9' => v - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        })
+    }
+    if !length.is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(length / 4 * 3);
+    for index in (0..length).step_by(4) {
+        let a = digit(bytes.next()?)?;
+        let b = digit(bytes.next()?)?;
+        let third = bytes.next()?;
+        let fourth = bytes.next()?;
+        out.push((a << 2) | (b >> 4));
+        if third == b'=' {
+            return (index + 4 == length && fourth == b'=' && b & 15 == 0).then_some(out);
+        }
+        let c = digit(third)?;
+        out.push((b << 4) | (c >> 2));
+        if fourth == b'=' {
+            return (index + 4 == length && c & 3 == 0).then_some(out);
+        }
+        out.push((c << 6) | digit(fourth)?);
+    }
+    Some(out)
+}
+
 impl ManagedData {
     pub(super) fn bytes_operation(
         &mut self,
@@ -74,7 +138,7 @@ impl ManagedData {
         slots: &[ManagedSlot],
     ) -> Result<ManagedSlot, DataError> {
         use DataOperation::*;
-        if op == BytesPackInt64LE {
+        if matches!(op, BytesPackInt64LE | BytesPackUInt32LE | BytesPackUInt32BE) {
             let ValueType::List(child) = self.value_schema()?.ty(types[0])? else {
                 return Err(DataError::WrongKind);
             };
@@ -82,7 +146,8 @@ impl ManagedData {
             if !matches!(
                 self.value_schema()?.ty(child)?,
                 ValueType::Scalar(ScalarKind::I64)
-            ) || !matches!(self.value_schema()?.ty(result)?, ValueType::DynamicBytes)
+            ) || (op == BytesPackInt64LE
+                && !matches!(self.value_schema()?.ty(result)?, ValueType::DynamicBytes))
             {
                 return Err(DataError::WrongKind);
             }
@@ -96,7 +161,7 @@ impl ManagedData {
             }
             let length = fields
                 .len()
-                .checked_mul(8)
+                .checked_mul(if op != BytesPackInt64LE { 4 } else { 8 })
                 .filter(|length| *length <= i64::MAX as usize)
                 .ok_or(DataError::AddressSpaceExhausted)?;
             let mut bytes = Vec::new();
@@ -109,7 +174,28 @@ impl ManagedData {
                 else {
                     return Err(DataError::WrongKind);
                 };
-                bytes.extend_from_slice(&value.bits().to_le_bytes());
+                if op != BytesPackInt64LE {
+                    let Ok(word) = u32::try_from(value.bits()) else {
+                        return self
+                            .create_composite(heap, result, Some(0), &[])
+                            .map(ManagedSlot::Reference);
+                    };
+                    let encoded = if op == BytesPackUInt32BE {
+                        word.to_be_bytes()
+                    } else {
+                        word.to_le_bytes()
+                    };
+                    bytes.extend_from_slice(&encoded);
+                } else {
+                    bytes.extend_from_slice(&value.bits().to_le_bytes());
+                }
+            }
+            if op != BytesPackInt64LE {
+                let handle = self.create_bytes(heap, length as u64, &bytes)?;
+                let option =
+                    self.create_composite(heap, result, Some(1), &[ManagedSlot::Reference(handle)]);
+                self.release(heap, handle)?;
+                return option.map(ManagedSlot::Reference);
             }
             return self
                 .create_bytes(heap, length as u64, &bytes)
@@ -243,7 +329,18 @@ impl ManagedData {
         }
         if matches!(
             op,
-            BytesGet | BytesFindAny | BytesFindNotAny | BytesSlice | BytesReadInt64LE
+            BytesGet
+                | BytesFindAny
+                | BytesFindNotAny
+                | BytesSlice
+                | BytesReadInt64LE
+                | BytesRepeat
+                | BytesEncodeBase64
+                | BytesDecodeBase64
+                | BytesParseUInt
+                | BytesIntAt
+                | BytesReadUIntLE
+                | BytesReadUIntBE
         ) {
             return self.bytes_query(heap, op, result, slots);
         }
@@ -433,7 +530,92 @@ impl ManagedData {
                 _ => Err(DataError::WrongKind),
             }
         };
+        let scalar =
+            |v: u64| ManagedSlot::Scalar(ScalarValue::from_bits(ScalarKind::I64, v).unwrap());
         let value = match op {
+            BytesIntAt => {
+                let i = index(1)?.filter(|&i| i < length).ok_or_else(|| {
+                    DataError::Thrown(
+                        ErrorValue::new(1, "byte index out of range")
+                            .with_context("bytesIntAt".into()),
+                    )
+                })?;
+                let word = integer(fields.clone().nth(i / 8).as_ref())? as u64;
+                return Ok(scalar((word >> (i % 8 * 8)) & 255));
+            }
+            BytesRepeat => {
+                let times = index(1)?.unwrap_or(0);
+                if times == 1 || length == 0 {
+                    let (reference, kind) = self.any_reference(heap, handle)?;
+                    return self.root(heap, reference, kind).map(ManagedSlot::Reference);
+                }
+                let size = length
+                    .checked_mul(times)
+                    .filter(|&n| n <= isize::MAX as usize)
+                    .ok_or_else(|| {
+                        DataError::Thrown(
+                            ErrorValue::new(203, "repeated bytes too long")
+                                .with_context("bytesRepeat".into()),
+                        )
+                    })?;
+                let mut out = Vec::with_capacity(size);
+                if size > 0 {
+                    out.extend(packed_bytes_from(fields, length, 0));
+                    while out.len() < size {
+                        out.extend_from_within(..out.len().min(size - out.len()));
+                    }
+                }
+                return self
+                    .create_bytes(heap, size as u64, &out)
+                    .map(ManagedSlot::Reference);
+            }
+            BytesEncodeBase64 => {
+                let out = encode_base64(packed_bytes_from(fields, length, 0), length)?;
+                return self
+                    .create_bytes(heap, out.len() as u64, &out)
+                    .map(ManagedSlot::Reference);
+            }
+            BytesDecodeBase64 => {
+                let decoded = decode_base64(packed_bytes_from(fields, length, 0), length);
+                decoded
+                    .map(|out| {
+                        self.create_bytes(heap, out.len() as u64, &out)
+                            .map(ManagedSlot::Reference)
+                    })
+                    .transpose()?
+            }
+            BytesReadUIntLE | BytesReadUIntBE => index(1)?
+                .zip(index(2)?)
+                .filter(|&(start, width)| {
+                    (1..=7).contains(&width) && start <= length && width <= length - start
+                })
+                .map(|(start, width)| {
+                    let mut bytes = [0u8; 8];
+                    for (output, byte) in bytes[..width]
+                        .iter_mut()
+                        .zip(packed_bytes_from(fields, length, start))
+                    {
+                        *output = byte;
+                    }
+                    if op == BytesReadUIntBE {
+                        bytes[..width].reverse();
+                    }
+                    scalar(u64::from_le_bytes(bytes))
+                }),
+            BytesParseUInt => index(1)?
+                .zip(index(2)?)
+                .filter(|&(base, _)| length > 0 && (2..=16).contains(&base))
+                .and_then(|(base, maximum)| {
+                    packed_bytes_from(fields, length, 0)
+                        .try_fold(0usize, |value, b| {
+                            let digit = char::from(b).to_digit(base as u32)? as usize;
+                            value
+                                .checked_mul(base)?
+                                .checked_add(digit)
+                                .filter(|&n| n <= maximum)
+                        })
+                        .map(|v| scalar(v as u64))
+                }),
             BytesFindAny | BytesFindNotAny => {
                 let ManagedSlot::Reference(set) = slots[1] else {
                     return Err(DataError::WrongKind);

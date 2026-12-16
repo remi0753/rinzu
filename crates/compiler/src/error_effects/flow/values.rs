@@ -293,6 +293,16 @@ impl Analyzer<'_> {
             }
         };
         Some(match operation {
+            ListAt => {
+                let at = expression.range;
+                first.project(
+                    Projection::Element(
+                        collection_type.into(),
+                        (at.file_id.0, at.start_byte, at.end_byte, at.instance, 0),
+                    ),
+                    self.typed(self.checked.expression_type(expression.range)?),
+                )
+            }
             ListGet | MapGet => {
                 let fallback =
                     self.variant_field(self.checked.expression_type(expression.range), "Some", 0);

@@ -2,16 +2,16 @@
 
 The compiler supplies the modules below. Import a module to use its qualified name or give it an alias with `as`. The unqualified spellings listed below are available without imports.
 
-| Module           | Public functions                                                                                                                                                                                                                                  |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rinzu.error`    | `create`, `message`, `code`, `context`, `withContext`, `withCause`, `cause`, `cleanup`, `sourceFileId`, `sourceStartByte`, `sourceEndByte`, `nativeStatus`                                                                                        |
-| `rinzu.string`   | `length`, `isEmpty`, `get`, `slice`, `find`, `split`, `count`, `afterLast`, `repeat`, `join`, `contains`, `startsWith`, `endsWith`, `containsAny`, `allIn`, `trimAscii`, `lowerAscii`, `upperAscii`, `utf8ByteLength`, `encodeUtf8`, `decodeUtf8` |
-| `rinzu.bytes`    | `from`, `byteLength`, `length`, `get`, `slice`, `concat`, `concatAll`, `concatAllWithLimit`, `copy`, `xor`, `findAny`, `findNotAny`, `containsAny`, `allIn`, `trim`, `lowerAscii`                                                                 |
-| `rinzu.number`   | `parseInt`, `tryParseInt`, `formatInt`, `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shiftLeft`, `shiftRight`, `wrappingAdd`, `wrappingSub`, `wrappingMul`, `checkedAdd`, `checkedSub`, `checkedMul`, `abs`, `sqrt`, `isNaN`                           |
-| `rinzu.future`   | `isReady`, `cancel`, `timeout`                                                                                                                                                                                                                    |
-| `rinzu.native`   | `completed`, `transferred`, `checkStatus`                                                                                                                                                                                                         |
-| `rinzu.shutdown` | `request`, alongside the existing SDK exports                                                                                                                                                                                                     |
-| `rinzu.core`     | `panic`                                                                                                                                                                                                                                           |
+| Module           | Public functions                                                                                                                                                                                                                                                                                                                            |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rinzu.error`    | `create`, `message`, `code`, `context`, `withContext`, `withCause`, `cause`, `cleanup`, `sourceFileId`, `sourceStartByte`, `sourceEndByte`, `nativeStatus`                                                                                                                                                                                  |
+| `rinzu.string`   | `length`, `isEmpty`, `get`, `slice`, `find`, `split`, `count`, `afterLast`, `repeat`, `join`, `contains`, `startsWith`, `stripPrefix`, `endsWith`, `compare`, `containsAny`, `allIn`, `trimAscii`, `lowerAscii`, `upperAscii`, `utf8ByteLength`, `utf16Length`, `utf8OffsetAtUtf16`, `encodeUtf8`, `decodeUtf8`                             |
+| `rinzu.bytes`    | `from`, `byteLength`, `length`, `get`, `intAt`, `repeat`, `encodeBase64`, `decodeBase64`, `parseUInt`, `packUInt32LE`, `packUInt32BE`, `readUIntBE`, `readUIntLE`, `packInt64LE`, `readInt64LE`, `slice`, `concat`, `concatAll`, `concatAllWithLimit`, `copy`, `xor`, `findAny`, `findNotAny`, `containsAny`, `allIn`, `trim`, `lowerAscii` |
+| `rinzu.number`   | `parseInt`, `tryParseInt`, `formatInt`, `formatHex`, `floor`, `ceil`, `round`, `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shiftLeft`, `shiftRight`, `wrappingAdd`, `wrappingSub`, `wrappingMul`, `checkedAdd`, `checkedSub`, `checkedMul`, `abs`, `sqrt`, `isNaN`                                                                              |
+| `rinzu.future`   | `isReady`, `cancel`, `timeout`                                                                                                                                                                                                                                                                                                              |
+| `rinzu.native`   | `completed`, `transferred`, `checkStatus`                                                                                                                                                                                                                                                                                                   |
+| `rinzu.shutdown` | `request`, alongside the existing SDK exports                                                                                                                                                                                                                                                                                               |
+| `rinzu.core`     | `panic`                                                                                                                                                                                                                                                                                                                                     |
 
 Use `rinzu.io.readSize` for packaged resource size and `rinzu.process.setExitStatus` for process exit status.
 
@@ -48,6 +48,17 @@ an Error with the supplied message when it is `None`. Use
 | `rinzu.bytes.copy(ByteArray)` / `rinzu.bytes.xor(ByteArray, CUInt8)`                          | ByteArray                                     |
 
 ### String queries and transformations
+
+`rinzu.string.compare(a, b)` returns −1, 0 or 1 in Unicode scalar order.
+It performs no normalization or locale-specific collation.
+`stripPrefix(text, prefix)` returns the remaining string in `Some` or `None`
+for a mismatch. An empty prefix matches every string.
+
+`utf16Length(text)` counts UTF-16 code units directly from UTF-8.
+`utf8OffsetAtUtf16(text, index)` returns an `Option<Int>` containing the
+corresponding byte offset. Both endpoints are valid. Negative indices,
+positions beyond the end and positions between surrogates return `None`.
+For `"a😀"`, indices 1, 2 and 3 yield `Some(1)`, `None` and `Some(5)`.
 
 `contains`, `startsWith`, and `endsWith` match literal strings, including embedded NUL.
 An empty needle matches every string. Use `find` when you also need the scalar index.
@@ -98,6 +109,26 @@ fn main() {
 
 ### Binary fields
 
+`rinzu.bytes.intAt(data, index)` reads one unsigned byte as an `Int` or
+throws error 1 for an invalid index. `repeat(data, count)` repeats the
+bytes, yielding an empty array for nonpositive counts. Length overflow
+raises error 203.
+
+`encodeBase64(data)` returns a padded ASCII `ByteArray` using the standard
+alphabet. `decodeBase64(data)` returns an `Option<ByteArray>`. It rejects
+whitespace, missing or misplaced padding and nonzero unused bits.
+
+`parseUInt(data, radix, maximum)` returns an `Option<Int>` for a nonempty
+sequence of ASCII digits in bases 2 through 16. Letters can use either
+case. Signs, whitespace, out-of-range digits and results above the
+inclusive maximum give `None`.
+
+`packUInt32LE(words)` returns `Some` with four bytes per `Int`, or `None`
+if any input is outside 0 through 4294967295. `rinzu.bytes.readUIntLE`
+has the same contract as the endian SDK function below. The corresponding
+`packUInt32BE` and `readUIntBE` functions use big-endian byte order and the
+same bounds.
+
 `rinzu.bytes.packInt64LE(words)` packs each `Int` in a `List<Int>` as eight little-endian bytes, using its two's-complement bit pattern. An empty list produces an empty `ByteArray`. `rinzu.bytes.readInt64LE(data, offset)` reads eight bytes at a byte offset as a two's-complement `Int`. It returns `None` when the offset is negative or fewer than eight bytes remain.
 
 Import the source SDK `rinzu.bytes.endian` to work with unsigned little-endian fields.
@@ -137,7 +168,20 @@ hexadecimal digit to `Some(0)` through `Some(15)`. It accepts both letter cases
 and returns `None` for other values. `rinzu.int.sum(values)` adds a `List<Int>`
 in order starting at zero. Ordinary integer overflow traps.
 
+`rinzu.int.abs(value)` throws on the smallest representable integer.
+`fromBool(value)` returns 1 or 0. `hasAnyBits(value, mask)` tests for an
+overlap and `withBits(value, mask, enabled)` sets or clears all masked bits.
+`isAsciiDigit` and `isAsciiLetter` accept an integer scalar or byte value.
+
+`rinzu.number.formatHex(value, minimumWidth)` formats a nonnegative `Int`
+in lowercase with leading zeros. The width must be 1 through 16. The result
+keeps all significant digits. Invalid arguments raise error 204.
+
 ### Floating point
+
+`rinzu.number.floor`, `ceil` and `round` preserve the floating-point type.
+They round toward negative infinity, toward positive infinity and to the
+nearest integer respectively. Halfway values round away from zero.
 
 Import `rinzu.float` for the following `Float` functions.
 

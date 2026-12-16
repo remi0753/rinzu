@@ -80,6 +80,40 @@ fn decimals() nothrow {
 }
 
 fn main() nothrow {
+    let mixed = "A😀日\u{0}";
+    require(text.utf16Length(mixed) == 5, "UTF-16 length");
+    require(text.utf8OffsetAtUtf16(mixed, 3) == Option<Int>.Some(value: 5), "byte offset");
+    require(text.utf8OffsetAtUtf16(mixed, 2) == Option<Int>.None(), "inside surrogate pair");
+    require(text.utf8OffsetAtUtf16(mixed, 5) == Option<Int>.Some(value: 9), "end offset");
+    require(text.utf8OffsetAtUtf16("", 0) == Option<Int>.Some(value: 0), "empty");
+    require(
+        text.utf8OffsetAtUtf16(mixed, -1) == Option<Int>.None()
+            && text.utf8OffsetAtUtf16(mixed, 6) == Option<Int>.None(),
+        "outside text"
+    );
+    require(
+        text.compare("a", "ab") == -1 && text.compare("😀", "\u{ffff}") == 1 && text.compare(mixed, mixed) == 0,
+        "scalar order"
+    );
+    require(text.stripPrefix(mixed, "A😀") == Option<String>.Some(value: "日\u{0}"), "prefix");
+    require(text.stripPrefix("abc", "x") == Option<String>.None(), "unmatched prefix");
+    require(number.floor(-2.1) == -3.0 && number.ceil(-2.1) == -2.0, "floor and ceil");
+    require(
+        number.round(-1.5) == -2.0 && number.round(1.5) == 2.0 && number.round(0.49999999999999994) == 0.0,
+        "round ties away"
+    );
+    require(number.round(4503599627370497.0) == 4503599627370497.0, "round exact integer");
+    try {
+        require(number.formatHex(175, 4) == "00af" && number.formatHex(256, 1) == "100", "hex formatting");
+    }
+    catch errors {
+        panic("formatHex");
+    }
+    try {
+        let invalid = number.formatHex(1, 17);
+        panic("invalid hex width");
+    }
+    catch errors {}
     predicates();
     occurrences();
     transforms();

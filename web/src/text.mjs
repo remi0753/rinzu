@@ -7,6 +7,38 @@ function space(c) {
 
 export function textOperation(operation, [input, argument]) {
   switch (operation) {
+    case textOp.utf16Length:
+      return BigInt(input.length);
+    case textOp.utf8OffsetAtUtf16: {
+      if (argument < 0n || argument > BigInt(input.length)) return option();
+      const end = Number(argument);
+      let bytes = 0;
+      for (let i = 0; i < end; i++) {
+        const c = input.codePointAt(i);
+        if (c > 0xffff && ++i === end) return option();
+        bytes += c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4;
+      }
+      return option(BigInt(bytes));
+    }
+    case textOp.compare: {
+      // Compare scalars, including supplementary planes, in UTF-8 order.
+      let i = 0;
+      while (i < input.length && i < argument.length) {
+        const a = input.codePointAt(i),
+          b = argument.codePointAt(i);
+        if (a !== b) return a < b ? -1n : 1n;
+        i += a > 0xffff ? 2 : 1;
+      }
+      return BigInt(Math.sign(input.length - argument.length));
+    }
+    case textOp.stripPrefix:
+      return option(
+        input.startsWith(argument) ? input.slice(argument.length) : undefined,
+      );
+    case textOp.formatHex:
+      if (input < 0n || argument < 1n || argument > 16n)
+        throw createError(204n, "invalid hexadecimal value or width");
+      return input.toString(16).padStart(Number(argument), "0");
     case textOp.count: {
       if (!argument.length) return 0n;
       let count = 0;

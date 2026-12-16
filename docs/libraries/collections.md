@@ -18,6 +18,9 @@ Import `rinzu.list` or `rinzu.map` and qualify calls with the module name. Colle
 | `rinzu.list.drop(List<T>, Int)`                      | Suffix after skipping at most the given count. Nonpositive counts keep all elements |
 | `rinzu.list.frequencies(List<K>)`                    | `Map<K, Int>` of occurrence counts in first-seen key order                          |
 | `rinzu.list.get(List<T>, Int)`                       | `Option<T>`                                                                         |
+| `rinzu.list.at(List<T>, Int)`                        | Element at a zero-based index. Throws error 1 for an invalid index                  |
+| `rinzu.list.generate(Int, fn (Int) -> T)`            | Build a list from ascending indices, empty for nonpositive counts                   |
+| `rinzu.list.sorted(List<Int> or List<Float>)`        | Return values in ascending order, leaving the input unchanged                       |
 | `rinzu.list.append(List<T>, T)`                      | `List<T>`                                                                           |
 | `rinzu.list.set(List<T>, Int, T)`                    | `Option<List<T>>`                                                                   |
 | `rinzu.list.remove(List<T>, Int)`                    | `Option<List<T>>`                                                                   |
@@ -30,6 +33,10 @@ Import `rinzu.list` or `rinzu.map` and qualify calls with the module name. Colle
 | `rinzu.list.find(List<T>, fn (T) -> Bool)`           | First matching element as `Some`, or `None`                                         |
 | `rinzu.list.any(List<T>, fn (T) -> Bool)`            | Whether any element matches. An empty input returns `false`                         |
 | `rinzu.list.all(List<T>, fn (T) -> Bool)`            | Whether every element matches. An empty input returns `true`                        |
+
+`generate` reserves space once and calls the initializer once per index.
+`sorted` uses integer order or IEEE 754 total order for floats, including
+negative zero before positive zero. An ordered input can be reused.
 
 `take` and `drop` copy only the retained range and reuse an unchanged list.
 Use `drop(entries, n)` to evict a prefix in one operation. `mapIndexed`
@@ -60,6 +67,20 @@ fn main() {
 ```
 
 Negative and out-of-range indices return `Option.None`. Updates preserve existing snapshots. List callbacks run synchronously, once per visited element, from the start of the input. `fold` passes the accumulator first and the element second. `find` and `any` stop at the first match, and `all` stops at the first nonmatch. A callback Error propagates immediately with its original failure information.
+
+## rinzu.collections
+
+Import `rinzu.collections` for mutable indexed storage. Copies of a class
+reference share the same storage. Negative sizes and invalid indices
+raise error 1.
+
+- `Slots<T>.create(length, initial)` calls `initial(index)` once per slot.
+  Use `length()`, `at(index)` and `put(index, value)` for constant-time access.
+- `Ring<T>.create(capacity)` creates a bounded FIFO. `push(value)` grows
+  storage as needed and returns false when full. `at(0)` reads the oldest
+  value. `drop()` releases it and does nothing on an empty ring. `length()`
+  reports the number of entries and `clear()` releases the backing slots.
+  Reads and drops take constant time. Pushes take amortized constant time.
 
 ## rinzu.map
 

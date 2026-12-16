@@ -57,6 +57,6 @@ A constrained method call uses its interface's declared Error bound, including a
 
 An SDK can export generic functions, classes, and enums. Its source templates are instantiated by the consumer. Export types used by public signatures too. An unused template body is not proof that every possible instantiation will type-check.
 
-Higher-kinded types, native generic declarations, and retaining an unspecialized polymorphic function value are unavailable. An expected concrete function type can specialize a generic function reference; `identity<Int>` explicitly names one specialization. Specialization has implementation limits, including a maximum of 256 instances and nesting depth 32.
+Higher-kinded types, native generic declarations, and retaining an unspecialized polymorphic function value are unavailable. An expected concrete function type can specialize a generic function reference; `identity<Int>` explicitly names one specialization. Specialization has implementation limits, including a maximum of 512 instances and nesting depth 32.
 
 Next: [Lists and maps](collections.md).

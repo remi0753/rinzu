@@ -11,8 +11,9 @@ use rinzu_abi::target::Target;
 pub const TARGET: &str = Target::Aarch64AppleDarwin.triple();
 pub const REVISION: u32 = 8;
 /// Shared by the embedded registry and its distribution fingerprint.
-pub const RUNTIME_CODEGEN_REVISION: u32 = 197;
-pub const SOURCE_PACKAGES: [&str; 14] = [
+pub const RUNTIME_CODEGEN_REVISION: u32 = 198;
+pub const SOURCE_PACKAGES: [&str; 15] = [
+    "rinzu.collections",
     "rinzu.float",
     "rinzu.int",
     "rinzu.bytes.endian",
@@ -230,6 +231,8 @@ pub(crate) fn resources_for_target(target: Target) -> BTreeMap<&'static str, &'s
         sdk_resource!("option", "src/option.rinzu"),
         sdk_resource!("float", "rinzu.toml"),
         sdk_resource!("float", "src/float.rinzu"),
+        sdk_resource!("collections", "rinzu.toml"),
+        sdk_resource!("collections", "src/collections.rinzu"),
         sdk_resource!("int", "rinzu.toml"),
         sdk_resource!("int", "src/int.rinzu"),
         sdk_resource!("unicode", "rinzu.toml"),

@@ -5,6 +5,7 @@ These pages describe public source declarations. Standard and bundled official S
 | Package                      | Reference                                                                                                   |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `rinzu.codec`                | [API](sdk-codec.md)                                                                                         |
+| `rinzu.collections`          | [API](../libraries/collections.md#rinzucollections)                                                         |
 | `rinzu.consumption`          | [API](sdk-consumption.md)                                                                                   |
 | `rinzu.http`                 | [API](sdk-http.md)                                                                                          |
 | `rinzu.httpcodec`            | [API](sdk-httpcodec.md)                                                                                     |

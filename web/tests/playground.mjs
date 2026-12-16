@@ -825,6 +825,18 @@ fn main() {
     }
     let values = ["🙂", "a", "🙂"];
     let counts = rinzu.list.frequencies(values);
+    if text.utf16Length("日🙂") != 3 || text.utf8OffsetAtUtf16("日🙂", 2) != Option<Int>.None()
+        || text.utf8OffsetAtUtf16("日🙂", 3) != Option<Int>.Some(value: 7)
+        || text.stripPrefix("日🙂", "日") != Option<String>.Some(value: "🙂")
+        || text.compare("🙂", "\u{ffff}") != 1 || rinzu.list.sorted([3, -1, 3]) != [-1, 3, 3] {
+        panic("text and ordering");
+    }
+    try {
+        if rinzu.number.formatHex(255, 4) != "00ff" || rinzu.list.at(values, 0) != "🙂" { panic("hex or at"); }
+    }
+    catch errors { panic("unexpected error"); }
+    try { let outside = rinzu.list.at(values, 3); panic("index"); }
+    catch errors {}
     if text.count("aaaaa", "aa") != 2 || text.count(word, "") != 0
         || text.afterLast("a🙂b🙂日", "🙂") != "日" || text.afterLast("aaa", "aa") != "" {
         panic("substring operations");

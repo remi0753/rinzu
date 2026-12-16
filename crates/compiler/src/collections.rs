@@ -19,6 +19,9 @@ pub(crate) const LIST_SYMBOLS: &[&str] = &[
     "mapIndexed",
     "filterMap",
     "frequencies",
+    "generate",
+    "at",
+    "sorted",
     "get",
     "append",
     "set",
@@ -103,6 +106,18 @@ fn countWhere<T>(values: List<T>, predicate: fn (T) -> Bool) -> Int {
         }
     }
     return matches;
+}
+
+fn generate<T>(length: Int, initial: fn (Int) -> T) -> List<T> {
+    let empty: List<T> = [];
+    if length <= 0 { return empty; }
+    var output = reserveList(empty, length);
+    var index = 0;
+    while index < length {
+        output = pushList(output, initial(index));
+        index = index + 1;
+    }
+    return finish(output);
 }
 
 fn take<T>(values: List<T>, limit: Int) nothrow -> List<T> {
@@ -257,6 +272,7 @@ fn prelude() -> &'static Module {
                 "count" => "rinzu.list::count",
                 "findIndex" => "rinzu.list::findIndex",
                 "countWhere" => "rinzu.list::countWhere",
+                "generate" => "rinzu.list::generate",
                 "take" => "rinzu.list::take",
                 "drop" => "rinzu.list::drop",
                 "sliceList" => crate::DataOperation::ListSlice.name(),

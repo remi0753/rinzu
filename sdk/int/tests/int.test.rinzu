@@ -50,7 +50,22 @@ fn digitsAndSums() {
     }
 }
 
+fn bitHelpers() {
+    test.assertTrue(rinzu.int.fromBool(true) == 1 && rinzu.int.fromBool(false) == 0, "bool flags");
+    test.assertTrue(rinzu.int.withBits(4, 3, true) == 7 && rinzu.int.withBits(7, 3, false) == 4, "set and clear");
+    test.assertTrue(rinzu.int.hasAnyBits(-1, 8) && !rinzu.int.hasAnyBits(0, 3), "bit mask");
+    test.assertTrue(rinzu.int.isAsciiDigit(57) && !rinzu.int.isAsciiDigit(58), "digit");
+    test.assertTrue(rinzu.int.isAsciiLetter(97) && !rinzu.int.isAsciiLetter(95), "letter");
+    test.assertTrue(rinzu.int.abs(-42) == 42, "integer absolute value");
+    try {
+        let overflow = rinzu.int.abs(-9223372036854775807 - 1);
+        test.assertTrue(false, "minimum Int magnitude overflows");
+    }
+    catch errors {}
+}
+
 fn main() {
+    test.runCase("bits and ASCII", bitHelpers);
     test.runCase("validate half-open ranges and spans without overflow", indexRanges);
     test.runCase("hexadecimal digits and integer sums", digitsAndSums);
     test.runCase("calculate within inclusive Int bounds", orderedBounds);

@@ -2282,6 +2282,26 @@ impl Engine<'_> {
                     },
                 )
             }
+            ListAt => {
+                let field = self.type_at(expression.range);
+                let key = values.get(1).and_then(Tracked::key);
+                if let (Tracked::List(entries), Some(Key::Int(index))) = (first, &key)
+                    && let Some(entry) = usize::try_from(*index).ok().and_then(|i| entries.get(i))
+                {
+                    return vec![entry.clone()];
+                }
+                let input = self.call_input_type(expression);
+                let access = if let Some(Key::Iteration(at)) = &key
+                    && matches!(first,Tracked::Iteration{at:owner,path,..} if owner==at&&path.is_empty())
+                {
+                    Access::Each(input.into())
+                } else {
+                    Access::Element(input.into(), key, self.at(expression.range))
+                };
+                first
+                    .project(access, self.typed(&field), matches!(field, Type::Future(_)))
+                    .alternatives()
+            }
             ListGet | MapGet => {
                 let result = self.type_at(expression.range);
                 let field = self

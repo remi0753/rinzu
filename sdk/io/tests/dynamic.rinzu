@@ -35,6 +35,27 @@ async fn chunkedWrites() {
     if await rinzu.io.readBytes("chunked.bin", 131073) != data {
         rinzu.core.panic("chunked write lost bytes");
     }
+    let input = await rinzu.io.openRead("chunked.bin");
+    try {
+        if await rinzu.io.readExact(input, 0) != Option<ByteArray>.Some(value: bytesApi.from(b""))
+            || await rinzu.io.readExact(input, 65537) != bytesApi.slice(data, 0, 65537)
+            || await rinzu.io.readToEnd(input, 65536) != bytesApi.slice(data, 65537, 131073)
+            || await rinzu.io.readExact(input, 1) != Option<ByteArray>.None() {
+            rinzu.core.panic("frame boundary or eof");
+        }
+    }
+    finally {
+        okay(await rinzu.io.close(input));
+    }
+    let limited = await rinzu.io.openRead("chunked.bin");
+    try {
+        if await rinzu.io.readToEnd(limited, 65535) != Option<ByteArray>.None() {
+            rinzu.core.panic("read past bound");
+        }
+    }
+    finally {
+        okay(await rinzu.io.close(limited));
+    }
     okay(await rinzu.io.remove("chunked.bin"));
 }
 
@@ -44,6 +65,7 @@ async fn main() {
         let data = bytesApi.from(b"\x00\xff\x01\x7fabc");
         let empty: List<CUInt8> = [];
         let start = rinzu.io.monotonicMillis();
+        let nanos = rinzu.io.uptimeNanos();
         let output = file(await rinzu.io.openWrite("output.bin"));
         try all {
             if count(await rinzu.io.write(output, bytesApi.from(empty))) != 0 {
@@ -73,7 +95,10 @@ async fn main() {
         if total != data || rinzu.io.liveFiles() != 0 || rinzu.io.liveBuffers() != 0 {
             rinzu.core.panic("failure7");
         }
-        if rinzu.io.monotonicMillis() < start || rinzu.io.unixMillis() <= 0 {
+        if nanos < 0
+            || rinzu.io.uptimeNanos() < nanos
+            || rinzu.io.monotonicMillis() < start
+            || rinzu.io.unixMillis() <= 0 {
             rinzu.core.panic("failure8");
         }
         okay(await rinzu.io.rename("output.bin", "renamed.bin"));

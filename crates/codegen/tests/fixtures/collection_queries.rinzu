@@ -2,7 +2,112 @@ import rinzu.list;
 import rinzu.map;
 import rinzu.bytes;
 
+fn indexed() nothrow {
+    let generated = rinzu.list.generate(
+        20,
+        fn (i: Int) nothrow -> Int {
+            return 19 - i;
+        }
+    );
+    let ordered = rinzu.list.sorted(generated);
+    if rinzu.list.sorted([3, -2, 3, 0]) != [-2, 0, 3, 3] || rinzu.list.sorted([2.25, -1.0, 0.5]) != [-1.0, 0.5, 2.25] {
+        panic("numeric order");
+    }
+    try {
+        if rinzu.list.at(ordered, 19) != 19
+            || rinzu.list.at(generated, 19) != 0
+            || rinzu.list.at(["a", "日"], 1) != "日" {
+            panic("immutable sorted copy");
+        }
+        let bad = rinzu.list.at(ordered, -1);
+        panic("negative index");
+    }
+    catch errors {}
+}
+
+fn binary() nothrow {
+    let data = rinzu.bytes.from(b"\x00\xff\x01");
+    let empty = rinzu.bytes.from(b"");
+    let one = rinzu.bytes.from(b"f");
+    let two = rinzu.bytes.from(b"fo");
+    try {
+        if rinzu.bytes.intAt(data, 1) != 255
+            || rinzu.bytes.repeat(data, 2) != rinzu.bytes.concat(data, data)
+            || rinzu.bytes.repeat(data, -1) != empty
+            || rinzu.bytes.repeat(empty, 9223372036854775807) != empty {
+            panic("byte operations");
+        }
+        if rinzu.bytes.encodeBase64(one) != rinzu.bytes.from(b"Zg==")
+            || rinzu.bytes.encodeBase64(two) != rinzu.bytes.from(b"Zm8=")
+            || rinzu.bytes.encodeBase64(data) != rinzu.bytes.from(b"AP8B") {
+            panic("base64 vectors");
+        }
+        for input in [empty, one, two, data, rinzu.bytes.repeat(data, 257)] {
+            if rinzu.bytes.decodeBase64(rinzu.bytes.encodeBase64(input)) != Option<ByteArray>.Some(value: input) {
+                panic("base64 round trip");
+            }
+        }
+    }
+    catch errors {
+        panic("unexpected byte error");
+    }
+    for bad in [
+        rinzu.bytes.from(b"AAA"),
+        rinzu.bytes.from(b"AB=="),
+        rinzu.bytes.from(b"ABC="),
+        rinzu.bytes.from(b"AA=A"),
+        rinzu.bytes.from(b"=AAA"),
+        rinzu.bytes.from(b"AA==AAAA"),
+        rinzu.bytes.from(b"AA\r\n")
+    ] {
+        if rinzu.bytes.decodeBase64(bad) != Option<ByteArray>.None() {
+            panic("base64 must be canonical");
+        }
+    }
+    let words = rinzu.bytes.from(b"\x00\x11\x22\x33\x44\x55\x66\x77");
+    if rinzu.bytes.packUInt32BE([0x112233, 0x44556677]) != Option<ByteArray>.Some(value: words)
+        || rinzu.bytes.packUInt32BE([-1]) != Option<ByteArray>.None()
+        || rinzu.bytes.packUInt32BE([4294967296]) != Option<ByteArray>.None()
+        || rinzu.bytes.readUIntBE(words, 1, 7) != Option<Int>.Some(value: 0x11223344556677)
+        || rinzu.bytes.readUIntBE(words, 1, 4) != Option<Int>.Some(value: 0x11223344)
+        || rinzu.bytes.readUIntLE(words, 1, 4) != Option<Int>.Some(value: 0x44332211)
+        || rinzu.bytes.readUIntBE(words, 5, 4) != Option<Int>.None()
+        || rinzu.bytes.readUIntBE(words, 0, 0) != Option<Int>.None() {
+        panic("big-endian fields");
+    }
+    if rinzu.bytes.packUInt32LE([0, 4294967295]) != Option<ByteArray>.Some(
+        value: rinzu.bytes.from(b"\x00\x00\x00\x00\xff\xff\xff\xff")
+    )
+        || rinzu.bytes.packUInt32LE([-1]) != Option<ByteArray>.None()
+        || rinzu.bytes.packUInt32LE([4294967296]) != Option<ByteArray>.None()
+        || rinzu.bytes.readUIntLE(data, 1, 2) != Option<Int>.Some(value: 511)
+        || rinzu.bytes.readUIntLE(data, 2, 2) != Option<Int>.None()
+        || rinzu.bytes.readUIntLE(data, 0, 8) != Option<Int>.None() {
+        panic("unsigned wire fields");
+    }
+    if rinzu.bytes.parseUInt(rinzu.bytes.from(b"aF"), 16, 175) != Option<Int>.Some(value: 175)
+        || rinzu.bytes.parseUInt(rinzu.bytes.from(b"101"), 2, 4) != Option<Int>.None()
+        || rinzu.bytes.parseUInt(rinzu.bytes.from(b"9223372036854775808"), 10, 9223372036854775807) != Option<Int>
+        .None()
+        || rinzu.bytes.parseUInt(empty, 10, 99) != Option<Int>.None()
+        || rinzu.bytes.parseUInt(one, 17, 99) != Option<Int>.None() {
+        panic("parse unsigned field");
+    }
+    try {
+        let v = rinzu.bytes.intAt(data, 3);
+        panic("missing bound check");
+    }
+    catch errors {}
+    try {
+        let overflowing = rinzu.bytes.repeat(data, 9223372036854775807);
+        panic("size overflow");
+    }
+    catch errors {}
+}
+
 fn main() nothrow {
+    indexed();
+    binary();
     let nan = 0.0 / 0.0;
     let floats = [nan, -0.0, 0.0, nan];
     if rinzu.list.contains(floats, nan) || rinzu.list.count(floats, 0.0) != 2 {

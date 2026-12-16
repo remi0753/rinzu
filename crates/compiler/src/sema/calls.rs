@@ -390,12 +390,27 @@ impl Checker<'_> {
             let payload = match (op, &input) {
                 (ListGet, Type::List(t)) => Some(t.as_ref()),
                 (ListSet | ListRemove, _) => Some(&input),
-                (StringGet | StringSlice, _) => Some(&Type::String),
+                (StringGet | StringSlice | StringStripPrefix, _) => Some(&Type::String),
                 (
-                    StringFind | TryParseInt | BytesFindAny | BytesFindNotAny | BytesReadInt64LE,
+                    StringFind
+                    | StringUtf8OffsetAtUtf16
+                    | BytesReadUIntLE
+                    | BytesReadUIntBE
+                    | BytesParseUInt
+                    | TryParseInt
+                    | BytesFindAny
+                    | BytesFindNotAny
+                    | BytesReadInt64LE,
                     _,
                 ) => Some(&Type::Int),
-                (BytesSlice | BytesConcatAllWithLimit, _) => Some(&Type::Bytes),
+                (
+                    BytesSlice
+                    | BytesConcatAllWithLimit
+                    | BytesPackUInt32LE
+                    | BytesPackUInt32BE
+                    | BytesDecodeBase64,
+                    _,
+                ) => Some(&Type::Bytes),
                 (BytesGet, _) => Some(&Type::Scalar(AbiScalar::U8)),
                 (ErrorCause | ErrorWithContextOption | ErrorWithCauseOption, _) => {
                     Some(&Type::Error)

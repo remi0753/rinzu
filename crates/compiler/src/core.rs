@@ -24,6 +24,10 @@ pub(crate) const PUBLIC_MODULES: &[(&str, &[(&str, &str)])] = &[
     (
         "rinzu.string",
         &[
+            ("utf16Length", "stringUtf16Length"),
+            ("utf8OffsetAtUtf16", "stringUtf8OffsetAtUtf16"),
+            ("compare", "stringCompare"),
+            ("stripPrefix", "stringStripPrefix"),
             ("length", "stringLength"),
             ("get", "stringGet"),
             ("slice", "stringSlice"),
@@ -52,6 +56,15 @@ pub(crate) const PUBLIC_MODULES: &[(&str, &[(&str, &str)])] = &[
         &[
             ("from", "byteArray"),
             ("byteLength", "byteLength"),
+            ("intAt", "bytesIntAt"),
+            ("repeat", "bytesRepeat"),
+            ("encodeBase64", "bytesEncodeBase64"),
+            ("decodeBase64", "bytesDecodeBase64"),
+            ("parseUInt", "bytesParseUInt"),
+            ("packUInt32LE", "bytesPackUInt32LE"),
+            ("readUIntLE", "bytesReadUIntLE"),
+            ("packUInt32BE", "bytesPackUInt32BE"),
+            ("readUIntBE", "bytesReadUIntBE"),
             ("length", "bytesLength"),
             ("get", "bytesGet"),
             ("readInt64LE", "bytesReadInt64LE"),
@@ -88,6 +101,10 @@ pub(crate) const PUBLIC_MODULES: &[(&str, &[(&str, &str)])] = &[
             ("checkedAdd", "checkedAdd"),
             ("checkedSub", "checkedSub"),
             ("checkedMul", "checkedMul"),
+            ("formatHex", "formatHex"),
+            ("floor", "mathFloor"),
+            ("ceil", "mathCeil"),
+            ("round", "mathRound"),
             ("abs", "mathAbs"),
             ("sqrt", "mathSqrt"),
             ("isNaN", "floatIsNan"),
@@ -160,7 +177,30 @@ pub(crate) fn data_signature(op: crate::DataOperation, input: &Type) -> Option<(
     let option = |ty: &Type| Type::Named(option_name(ty));
     Some(match (op, input) {
         (Panic, Type::String) => (vec![Type::String], Type::Unit),
+        (ListSorted, Type::List(element)) if matches!(**element, Type::Int | Type::Float) => {
+            (vec![input.clone()], input.clone())
+        }
+        (BytesIntAt, Type::Bytes) => (vec![Type::Bytes, Type::Int], Type::Int),
+        (BytesRepeat, Type::Bytes) => (vec![Type::Bytes, Type::Int], Type::Bytes),
+        (BytesEncodeBase64, Type::Bytes) => (vec![Type::Bytes], Type::Bytes),
+        (BytesDecodeBase64, Type::Bytes) => (vec![Type::Bytes], option(&Type::Bytes)),
+        (BytesParseUInt | BytesReadUIntLE | BytesReadUIntBE, Type::Bytes) => {
+            (vec![Type::Bytes, Type::Int, Type::Int], option(&Type::Int))
+        }
+        (BytesPackUInt32LE | BytesPackUInt32BE, Type::List(element)) if **element == Type::Int => {
+            (vec![input.clone()], option(&Type::Bytes))
+        }
+        (StringUtf16Length, Type::String) => (vec![Type::String], Type::Int),
+        (StringUtf8OffsetAtUtf16, Type::String) => {
+            (vec![Type::String, Type::Int], option(&Type::Int))
+        }
+        (StringCompare, Type::String) => (vec![Type::String, Type::String], Type::Int),
+        (StringStripPrefix, Type::String) => {
+            (vec![Type::String, Type::String], option(&Type::String))
+        }
+        (FormatHex, Type::Int) => (vec![Type::Int, Type::Int], Type::String),
         (ListLength, Type::List(_)) => (vec![input.clone()], Type::Int),
+        (ListAt, Type::List(element)) => (vec![input.clone(), Type::Int], *element.clone()),
         (ListGet, Type::List(element)) => (vec![input.clone(), Type::Int], option(element)),
         (ListIndex | ListCount, Type::List(element)) => {
             (vec![input.clone(), *element.clone()], Type::Int)
@@ -298,7 +338,7 @@ pub(crate) fn data_signature(op: crate::DataOperation, input: &Type) -> Option<(
         (CheckedAdd | CheckedSub | CheckedMul, _) if input.is_integer() => {
             (vec![input.clone(), input.clone()], input.clone())
         }
-        (MathAbs | MathSqrt | FloatIsNan, _)
+        (MathAbs | MathSqrt | MathFloor | MathCeil | MathRound | FloatIsNan, _)
             if input
                 .scalar()
                 .is_some_and(|s| matches!(s, AbiScalar::F32 | AbiScalar::F64)) =>

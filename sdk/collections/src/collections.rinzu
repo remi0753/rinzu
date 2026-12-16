@@ -1,0 +1,130 @@
+import rinzu.list;
+
+class Slot<T> {
+    value: T
+}
+
+/// Fixed-size indexed storage. Each index owns a distinct mutable slot.
+class Slots<T> {
+    private const entries: List<Slot<T>>
+
+    fn create(length: Int, initial: fn (Int) -> T) -> Slots<T> {
+        if length < 0 {
+            throw error(1, "negative slot count");
+        }
+        let entries = rinzu.list.generate(
+            length,
+            fn (index: Int) -> Slot<T> {
+                return Slot<T>(value: initial(index));
+            }
+        );
+        return Slots<T>(entries: entries);
+    }
+
+    fn length(self: Slots<T>) -> Int {
+        return rinzu.list.length(self.entries);
+    }
+
+    fn at(self: Slots<T>, index: Int) -> T {
+        let slot = rinzu.list.at(self.entries, index);
+        return slot.value;
+    }
+
+    fn put(self: Slots<T>, index: Int, value: T) {
+        let slot = rinzu.list.at(self.entries, index);
+        slot.value = value;
+    }
+}
+
+// Keep the index arithmetic independent of the element specialization.
+fn position(capacity: Int, head: Int, index: Int) nothrow -> Int {
+    let remaining = capacity - head;
+    if index >= remaining {
+        return index - remaining;
+    }
+    return head + index;
+}
+
+/// Bounded FIFO with indexed reads, lazy geometric growth and no shifting.
+/// Logical indices always start at zero, including after wrapping.
+class Ring<T> {
+    private slots: List<Slot<Option<T>>>,
+    private head: Int,
+    private size: Int,
+    const capacity: Int
+
+    fn create(capacity: Int) -> Ring<T> {
+        if capacity < 0 {
+            throw error(1, "negative ring capacity");
+        }
+        return Ring<T>(slots: [], head: 0, size: 0, capacity: capacity);
+    }
+
+    fn length(self: Ring<T>) -> Int {
+        return self.size;
+    }
+
+    fn at(self: Ring<T>, index: Int) -> T {
+        if index < 0 || index >= self.size {
+            throw error(1, "ring index out of range");
+        }
+        let slot = rinzu.list.at(self.slots, position(self.capacity, self.head, index));
+        switch slot.value {
+            case Option.Some(value): {
+                return value;
+            }
+            case Option.None: {
+                throw error(1, "missing ring entry");
+            }
+        }
+    }
+
+    private fn grow(self: Ring<T>, length: Int) {
+        var extra = length;
+        if extra == 0 {
+            extra = 1;
+        }
+        if extra > self.capacity - length {
+            extra = self.capacity - length;
+        }
+        let added = rinzu.list.generate(
+            extra,
+            fn (index: Int) -> Slot<Option<T>> {
+                return Slot<Option<T>>(value: Option<T>.None());
+            }
+        );
+        self.slots = rinzu.list.concatAll([self.slots, added]);
+    }
+
+    fn push(self: Ring<T>, value: T) -> Bool {
+        if self.size == self.capacity {
+            return false;
+        }
+        let index = position(self.capacity, self.head, self.size);
+        if index == rinzu.list.length(self.slots) {
+            self.grow(index);
+        }
+        let slot = rinzu.list.at(self.slots, index);
+        slot.value = Option<T>.Some(value: value);
+        self.size = self.size + 1;
+        return true;
+    }
+
+    fn drop(self: Ring<T>) {
+        if self.size > 0 {
+            let slot = rinzu.list.at(self.slots, self.head);
+            slot.value = Option<T>.None();
+            self.head = position(self.capacity, self.head, 1);
+            self.size = self.size - 1;
+        }
+    }
+
+    fn clear(self: Ring<T>) {
+        self.slots = [];
+        self.head = 0;
+        self.size = 0;
+    }
+}
+
+export Slots;
+export Ring;

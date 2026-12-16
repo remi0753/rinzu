@@ -65,6 +65,15 @@ impl ManagedData {
                 | BytesConcatAllWithLimit
                 | BytesPackInt64LE
                 | BytesReadInt64LE
+                | BytesIntAt
+                | BytesRepeat
+                | BytesEncodeBase64
+                | BytesDecodeBase64
+                | BytesParseUInt
+                | BytesPackUInt32LE
+                | BytesPackUInt32BE
+                | BytesReadUIntLE
+                | BytesReadUIntBE
         ) {
             return self.bytes_operation(heap, op, result, types, slots);
         }
@@ -72,11 +81,21 @@ impl ManagedData {
             return self.error_operation(heap, op, result, types, slots);
         }
         if (StringIsEmpty as u32..=TryParseInt as u32).contains(&(op as u32))
-            || matches!(op, StringCount | StringAfterLast | StringRepeat)
+            || matches!(
+                op,
+                StringCount
+                    | StringAfterLast
+                    | StringRepeat
+                    | StringUtf16Length
+                    | StringUtf8OffsetAtUtf16
+                    | StringCompare
+                    | StringStripPrefix
+                    | FormatHex
+            )
         {
             return self.text_operation(heap, op, result, types, slots);
         }
-        if (ByteArray as u32..=FloatIsNan as u32).contains(&(op as u32)) {
+        if op.is_float_math() || (ByteArray as u32..=FloatIsNan as u32).contains(&(op as u32)) {
             if op as u32 >= BitAnd as u32 {
                 return self.numeric_operation(heap, op, result, slots);
             }
@@ -107,6 +126,42 @@ impl ManagedData {
             return Ok(ManagedSlot::Scalar(
                 ScalarValue::from_bits(ScalarKind::I64, count as u64).expect("nonnegative length"),
             ));
+        }
+        if op == ListSorted {
+            let ValueType::List(element) = layout else {
+                return Err(DataError::WrongKind);
+            };
+            if result != types[0]
+                || !matches!(
+                    self.value_schema()?.ty(element)?,
+                    ValueType::Scalar(ScalarKind::I64 | ScalarKind::F64)
+                )
+            {
+                return Err(DataError::WrongKind);
+            }
+            let mut items = fields
+                .map(|field| self.decode_slot_field(heap, element, field))
+                .collect::<Result<Vec<_>, _>>()?;
+            let key = |item: &super::composite::DecodedSlot| {
+                let super::composite::DecodedSlot::Value(ManagedSlot::Scalar(v)) = item else {
+                    unreachable!()
+                };
+                let bits = v.bits() as i64;
+                if v.kind() == ScalarKind::F64 && bits < 0 {
+                    bits ^ i64::MAX
+                } else {
+                    bits
+                }
+            };
+            if items.is_sorted_by_key(key) {
+                return self
+                    .root(heap, reference, DataKind::Composite(result))
+                    .map(ManagedSlot::Reference);
+            }
+            items.sort_unstable_by_key(key);
+            return self
+                .create_composite_decoded_hashed(heap, result, None, &items, remap_hash)
+                .map(ManagedSlot::Reference);
         }
         if op == ListSlice {
             let ValueType::List(element) = layout else {
@@ -176,6 +231,29 @@ impl ManagedData {
             return Ok(ManagedSlot::Scalar(
                 ScalarValue::from_bits(ScalarKind::I64, answer as u64).expect("list query"),
             ));
+        }
+        if op == ListAt {
+            let ValueType::List(element) = layout else {
+                return Err(DataError::WrongKind);
+            };
+            let ManagedSlot::Scalar(index) = slots[1] else {
+                return Err(DataError::WrongKind);
+            };
+            if result != element || index.kind() != ScalarKind::I64 {
+                return Err(DataError::WrongKind);
+            }
+            if index.bits() >= count as u64 {
+                return Err(DataError::Thrown(
+                    crate::error_value::ErrorValue::new(1, "list index out of range")
+                        .with_context("listAt".into()),
+                ));
+            }
+            let field = fields
+                .into_iter()
+                .nth(index.bits() as usize)
+                .ok_or(DataError::InvalidEncoding)?;
+            let item = self.decode_slot_field(heap, element, field)?;
+            return self.root_decoded_slot(heap, item);
         }
         if matches!(op, ListGet | MapGet | MapContainsKey) {
             let field = self.collection_get_field(heap, op, &layout, fields, slots, remap_hash)?;

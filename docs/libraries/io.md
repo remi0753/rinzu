@@ -43,6 +43,13 @@ Open modes are `openRead(path)` and `openWrite(path)`. A path is a nonempty Stri
 
 `await read(file,maximum)` returns `ReadChunk` with `data: ByteArray` and `eof: Bool`. Request between 1 and 65536 bytes. Consume actual returned bytes and use the EOF flag; a request does not promise to fill its buffer.
 
+`await readExact(file, count)` reads exactly that many bytes without
+consuming the next frame. Early EOF returns `None` and consumes the partial
+frame. A zero count returns an empty array immediately.
+`await readToEnd(file, maxBytes)` reads through EOF and returns `None` when
+it consumes one byte beyond the limit. Both return `Option<ByteArray>`,
+throw for negative limits or I/O failures and leave the handle open.
+
 `await write(file,data)` can return a partial byte count. `writeAll` advances through partial writes. Both accept at most 64 KiB per request.
 
 For larger buffers, `await writeChunks(file, data)` splits the input into
@@ -53,7 +60,10 @@ the file. Use `replaceBytes` for atomic replacement.
 
 `standardInput()` and `standardOutput()` acquire owned File handles for binary pipes or terminals. Use byte APIs to preserve NUL and arbitrary binary content. For simple value display, use `rinzu.stdio`.
 
-`rename(from,to)` and `remove(path)` are async filesystem operations. `monotonicMillis()` measures elapsed time; `unixMillis()` returns wall-clock time. Neither clock should be substituted for the other in deadlines.
+`rename(from,to)` and `remove(path)` are async filesystem operations. `monotonicMillis()` measures elapsed time and `unixMillis()` returns wall-clock time.
+Use `uptimeNanos()` for high-resolution intervals excluding system sleep.
+It reads `CLOCK_UPTIME_RAW` on macOS and `CLOCK_MONOTONIC_RAW` on Linux.
+Compute differences using the same clock at both ends.
 
 ## Pull a file in chunks
 

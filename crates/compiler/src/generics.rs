@@ -312,10 +312,10 @@ impl<'a> Expander<'a> {
         if let Some(instance) = self.instances.get(&identity) {
             return Ok(instance.clone());
         }
-        if self.instances.len() >= 256 || self.depth >= 32 {
+        if self.instances.len() >= 512 || self.depth >= 32 {
             return Err(error(
                 range,
-                "generic specialization limit exceeded (256 instances / depth 32)",
+                "generic specialization limit exceeded (512 instances / depth 32)",
             ));
         }
         self.instances.insert(identity.clone(), identity.clone());

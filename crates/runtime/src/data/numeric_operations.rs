@@ -19,14 +19,21 @@ impl ManagedData {
         let ManagedSlot::Scalar(input) = slots[0] else {
             return Err(DataError::WrongKind);
         };
-        if matches!(op, MathAbs | MathSqrt | FloatIsNan) {
+        if op.is_float_math() {
             let value = match input.kind() {
                 ScalarKind::F32 => {
                     let n = f32::from_bits(input.bits() as u32);
                     if op == FloatIsNan {
                         ScalarValue::from_bool(n.is_nan())
                     } else {
-                        ScalarValue::from_f32(if op == MathAbs { n.abs() } else { n.sqrt() })
+                        ScalarValue::from_f32(match op {
+                            MathAbs => n.abs(),
+                            MathFloor => n.floor(),
+                            MathCeil => n.ceil(),
+                            MathRound => n.round(),
+                            MathSqrt => n.sqrt(),
+                            _ => unreachable!(),
+                        })
                     }
                 }
                 ScalarKind::F64 => {
@@ -34,7 +41,14 @@ impl ManagedData {
                     if op == FloatIsNan {
                         ScalarValue::from_bool(n.is_nan())
                     } else {
-                        ScalarValue::from_f64(if op == MathAbs { n.abs() } else { n.sqrt() })
+                        ScalarValue::from_f64(match op {
+                            MathAbs => n.abs(),
+                            MathFloor => n.floor(),
+                            MathCeil => n.ceil(),
+                            MathRound => n.round(),
+                            MathSqrt => n.sqrt(),
+                            _ => unreachable!(),
+                        })
                     }
                 }
                 _ => return Err(DataError::WrongKind),

@@ -109,6 +109,20 @@ impl ManagedData {
         let scalar = |value: i64| {
             ManagedSlot::Scalar(ScalarValue::from_bits(ScalarKind::I64, value as u64).unwrap())
         };
+        if op == FormatHex {
+            let value = integer(0)?;
+            let width = integer(1)?;
+            if value < 0 || !(1..=16).contains(&width) {
+                return Err(DataError::Thrown(
+                    ErrorValue::new(204, "invalid hexadecimal value or width")
+                        .with_context("formatHex".into()),
+                ));
+            }
+            let digits = format!("{value:0width$x}", width = width as usize);
+            return self
+                .create_string(heap, &digits)
+                .map(ManagedSlot::Reference);
+        }
         if op == FormatInt {
             return Ok(ManagedSlot::Reference(
                 self.create_string(heap, &integer(0)?.to_string())?,
@@ -136,6 +150,65 @@ impl ManagedData {
         let text = Self::string_view(heap, source)?;
         let boolean = |value| Ok(ManagedSlot::Scalar(ScalarValue::from_bool(value)));
         match op {
+            StringUtf16Length => {
+                return Ok(scalar(text.encode_utf16().count() as i64));
+            }
+            StringUtf8OffsetAtUtf16 => {
+                let offset = usize::try_from(integer(1)?)
+                    .ok()
+                    .and_then(|mut remaining| {
+                        if remaining > text.len() {
+                            return None;
+                        }
+                        for (index, ch) in text.char_indices() {
+                            if remaining == 0 {
+                                return Some(index);
+                            }
+                            remaining = remaining.checked_sub(ch.len_utf16())?;
+                        }
+                        (remaining == 0).then_some(text.len())
+                    })
+                    .map(|index| scalar(index as i64));
+                return self
+                    .create_composite(
+                        heap,
+                        result,
+                        Some(u32::from(offset.is_some())),
+                        offset.as_slice(),
+                    )
+                    .map(ManagedSlot::Reference);
+            }
+            StringCompare => {
+                let other = Self::string_view(heap, text_ref(slots[1])?)?;
+                return Ok(scalar(text.cmp(other) as i64));
+            }
+            StringStripPrefix => {
+                let prefix = Self::string_view(heap, text_ref(slots[1])?)?;
+                let value = if text.starts_with(prefix) {
+                    let suffix = if prefix.is_empty() {
+                        source
+                    } else {
+                        heap.copy_packed_bytes(STRING_TYPE, source, prefix.len()..text.len())?
+                    };
+                    Some(ManagedSlot::Reference(self.root(
+                        heap,
+                        suffix,
+                        DataKind::String,
+                    )?))
+                } else {
+                    None
+                };
+                let option = self.create_composite(
+                    heap,
+                    result,
+                    Some(u32::from(value.is_some())),
+                    value.as_slice(),
+                );
+                if let Some(ManagedSlot::Reference(handle)) = value {
+                    self.release(heap, handle)?;
+                }
+                return option.map(ManagedSlot::Reference);
+            }
             StringCount => {
                 let needle = Self::string_view(heap, text_ref(slots[1])?)?;
                 let count = match needle.as_bytes() {

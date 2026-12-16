@@ -4102,6 +4102,9 @@ enum FloatUnary {
     Negate,
     Abs,
     Sqrt,
+    Floor,
+    Ceil,
+    Round,
     IsNan,
 }
 
@@ -4111,6 +4114,26 @@ impl FloatUnary {
         let value = match self {
             Self::Negate => builder.ins().fneg(operand),
             Self::Abs => builder.ins().fabs(operand),
+            Self::Floor => builder.ins().floor(operand),
+            Self::Ceil => builder.ins().ceil(operand),
+            Self::Round => {
+                // Use the exact fractional part. Adding 0.5 first would round
+                // values just below a half or disturb already integral inputs.
+                let whole = builder.ins().trunc(operand);
+                let fraction = builder.ins().fsub(operand, whole);
+                let magnitude = builder.ins().fabs(fraction);
+                let (half, one) = if ty == types::F32 {
+                    (builder.ins().f32const(0.5), builder.ins().f32const(1.0))
+                } else {
+                    (builder.ins().f64const(0.5), builder.ins().f64const(1.0))
+                };
+                let up = builder
+                    .ins()
+                    .fcmp(FloatCC::GreaterThanOrEqual, magnitude, half);
+                let step = builder.ins().fcopysign(one, operand);
+                let away = builder.ins().fadd(whole, step);
+                builder.ins().select(up, away, whole)
+            }
             Self::Sqrt => builder.ins().sqrt(operand),
             Self::IsNan => {
                 let unordered = builder.ins().fcmp(FloatCC::Unordered, operand, operand);
@@ -4196,6 +4219,9 @@ impl NativeScalar {
     fn intrinsic(kind: DataOperation, scalar: AbiScalar) -> Self {
         let float = match kind {
             DataOperation::MathAbs => FloatUnary::Abs,
+            DataOperation::MathFloor => FloatUnary::Floor,
+            DataOperation::MathCeil => FloatUnary::Ceil,
+            DataOperation::MathRound => FloatUnary::Round,
             DataOperation::MathSqrt => FloatUnary::Sqrt,
             DataOperation::FloatIsNan => FloatUnary::IsNan,
             _ => return Self::Bitwise(crate::scalar_backend::kind(scalar), kind),

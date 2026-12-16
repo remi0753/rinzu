@@ -40,6 +40,7 @@ const rinzu_native_byte_array_t *rinzu_io_read_bytes(void *file);
 void rinzu_io_cancel(void *file);
 void rinzu_io_finish(void *file);
 int64_t rinzu_io_monotonic(void);
+int64_t rinzu_io_uptime_nanos(void);
 int64_t rinzu_io_unix(void);
 int64_t rinzu_io_live_files(void);
 int64_t rinzu_io_live_buffers(void);

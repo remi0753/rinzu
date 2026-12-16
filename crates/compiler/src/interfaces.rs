@@ -817,6 +817,7 @@ impl Resolver<'_> {
             };
             use crate::DataOperation::*;
             match (operation, &input.kind) {
+                (ListAt, TypeRefKind::List(t)) => return Some(*t.clone()),
                 (ListGet, TypeRefKind::List(t)) | (MapGet, TypeRefKind::Map(_, t)) => {
                     return Some(option(*t.clone()));
                 }

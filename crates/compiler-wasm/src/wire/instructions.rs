@@ -233,6 +233,11 @@ pub(super) fn encode(
                 | Intrinsic::StringJoin
                 | Intrinsic::StringCount
                 | Intrinsic::StringAfterLast
+                | Intrinsic::StringUtf16Length
+                | Intrinsic::StringUtf8OffsetAtUtf16
+                | Intrinsic::StringCompare
+                | Intrinsic::StringStripPrefix
+                | Intrinsic::FormatHex
                 | Intrinsic::StringRepeat
                 | Intrinsic::TryParseInt),
             arguments,
@@ -254,6 +259,8 @@ pub(super) fn encode(
                 | Intrinsic::MapBufferIncrement
                 | Intrinsic::ListIndex
                 | Intrinsic::ListCount
+                | Intrinsic::ListAt
+                | Intrinsic::ListSorted
                 | Intrinsic::ListSlice
                 | Intrinsic::MapContainsKey
                 | Intrinsic::MapBufferIndex

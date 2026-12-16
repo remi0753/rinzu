@@ -58,6 +58,8 @@ native {
 
     fn monotonicMillis() -> Int symbol "rinzu_io_monotonic";
 
+    fn uptimeNanos() -> Int symbol "rinzu_io_uptime_nanos";
+
     fn unixMillis() -> Int symbol "rinzu_io_unix";
 
     fn liveFiles() -> Int symbol "rinzu_io_live_files";
@@ -280,6 +282,58 @@ async fn writeAll(file: File, data: ByteArray) -> Int {
     throw problem(-7104, "io.writeAll.unreachable");
 }
 
+/// Read exactly count bytes, returning None on premature EOF. In bounded
+/// mode, read up to one byte past the limit to distinguish EOF from excess.
+async fn collectBytes(file: File, count: Int, exact: Bool) throws(Error) -> Option<ByteArray> {
+    if count < 0 {
+        throw problem(-7104, "io.readCount");
+    }
+    if exact && count == 0 {
+        return Option<ByteArray>.Some(value: bytesApi.from(b""));
+    }
+    var remaining = count;
+    var parts: List<ByteArray> = [];
+    while true {
+        var request = 65536;
+        if remaining < request {
+            request = remaining;
+            if !exact {
+                request = request + 1;
+            }
+        }
+        let chunk = await read(file, request);
+        if chunk.eof {
+            if exact {
+                return Option<ByteArray>.None();
+            }
+            break;
+        }
+        let received = bytesApi.length(chunk.data);
+        if received > remaining {
+            return Option<ByteArray>.None();
+        }
+        remaining = remaining - received;
+        if exact && remaining == 0 && listApi.isEmpty(parts) {
+            return Option<ByteArray>.Some(value: chunk.data);
+        }
+        parts = listApi.append(parts, chunk.data);
+        if exact && remaining == 0 {
+            break;
+        }
+    }
+    return Option<ByteArray>.Some(value: bytesApi.concatAll(parts));
+}
+
+/// Never read past the requested frame. The caller retains the open file.
+async fn readExact(file: File, count: Int) throws(Error) -> Option<ByteArray> {
+    return await collectBytes(file, count, true);
+}
+
+/// Read to EOF with a byte limit. None means the limit was exceeded.
+async fn readToEnd(file: File, maxBytes: Int) throws(Error) -> Option<ByteArray> {
+    return await collectBytes(file, maxBytes, false);
+}
+
 /// Write an arbitrary ByteArray using bounded native requests. The caller owns
 /// the file across all writes and decides when to flush or close it.
 async fn writeChunks(file: File, data: ByteArray) throws(Error) -> Int {
@@ -395,11 +449,14 @@ export read;
 export write;
 export writeAll;
 export writeChunks;
+export readExact;
+export readToEnd;
 export flush;
 export close;
 export rename;
 export remove;
 export monotonicMillis;
+export uptimeNanos;
 export unixMillis;
 export liveFiles;
 export liveBuffers;

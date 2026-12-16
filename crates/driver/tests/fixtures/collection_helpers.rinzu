@@ -1,5 +1,6 @@
 import rinzu.map;
 import rinzu.list;
+import rinzu.collections;
 import rinzu.option;
 import rinzu.core;
 import rinzu.error as err;
@@ -160,6 +161,33 @@ fn checkErrors() nothrow {
 }
 
 fn main() nothrow {
+    try {
+        let slots = rinzu.collections.Slots<Int>.create(
+            4,
+            fn (i: Int) -> Int {
+                return i * 2;
+            }
+        );
+        slots.put(1, 17);
+        require(slots.at(1) == 17 && slots.at(3) == 6 && slots.length() == 4, "fixed slots");
+        let ring = rinzu.collections.Ring<String>.create(3);
+        require(ring.push("a") && ring.push("b") && ring.push("c") && !ring.push("d"), "full ring");
+        ring.drop();
+        require(ring.push("d") && ring.at(0) == "b" && ring.at(2) == "d", "wrapped ring");
+        try {
+            let invalid = ring.at(3);
+            rinzu.core.panic("ring alias");
+        }
+        catch errors {}
+        ring.clear();
+        require(ring.length() == 0 && ring.push("new") && ring.at(0) == "new", "ring reuse");
+        let empty = rinzu.collections.Ring<Int>.create(0);
+        empty.drop();
+        require(!empty.push(1), "zero capacity");
+    }
+    catch errors {
+        rinzu.core.panic("collections");
+    }
     checkList();
     checkOption();
     checkQueries();

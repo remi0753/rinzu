@@ -9,6 +9,8 @@ fn collection_modules_require_imports_and_preserve_nominal_error_bounds() {
     for text in [
         "fn main() { let count = rinzu.list.length([1]); }",
         "fn main() { let count = rinzu.map.length({1: 2}); }",
+        "import rinzu.list; fn main() { let bad = rinzu.list.sorted([true, false]); }",
+        "import rinzu.list; fn main() nothrow { let bad = rinzu.list.at([1], 0); }",
         "import rinzu.List; fn main() { let count = rinzu.List.length([1]); }",
         "import rinzu.Map; fn main() { let count = rinzu.Map.length({1: 2}); }",
         "fn main() { let count = listLength([1]); }",

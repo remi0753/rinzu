@@ -438,24 +438,22 @@ function* execute(
       case op.map:
         values.set(reader.word(), RinzuMap.literal(frame.readValues()));
         break;
+      case op.collection:
       case op.text: {
         const result = reader.word();
         const operation = reader.byte();
         const args = frame.readValues();
         try {
-          values.set(result, textOperation(operation, args));
+          values.set(
+            result,
+            (opcode === op.text ? textOperation : collection)(operation, args),
+          );
         } catch (error) {
           if (error instanceof Error) throw error;
           frame.raise([error], routes);
         }
         break;
       }
-      case op.collection:
-        values.set(
-          reader.word(),
-          collection(reader.byte(), frame.readValues()),
-        );
-        break;
       case op.listElement: {
         const result = reader.word();
         const list = frame.readValue();

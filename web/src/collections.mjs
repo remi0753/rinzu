@@ -1,4 +1,4 @@
-import { option, some } from "./errors.mjs";
+import { createError, option, some } from "./errors.mjs";
 import { collectionOp } from "./wire.mjs";
 
 // Key is checked by the compiler. A length-prefixed encoding keeps structural
@@ -124,6 +124,13 @@ export function collection(operation, [source, argument, value]) {
     }
     case collectionOp.mapBufferIndex:
       return BigInt(source.index.get(keyId(argument)) ?? -1);
+    case collectionOp.listAt: {
+      if (argument < 0n || argument >= BigInt(source.length))
+        throw createError(1n, "list index out of range");
+      return source[Number(argument)];
+    }
+    case collectionOp.listSorted:
+      return source.slice().sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     case collectionOp.listSlice: {
       const start = argument > 0n ? Number(argument) : 0;
       const end = value > 0n ? Number(value) : 0;

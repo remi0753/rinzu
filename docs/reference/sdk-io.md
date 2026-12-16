@@ -2,7 +2,7 @@
 
 Generated from checked public exports and captured source comments.
 
-Language: `rinzu-0.5` · target: `aarch64-apple-darwin` · semantics: `rinzu-language-0.5-r85`.
+Language: `rinzu-0.5` · target: `aarch64-apple-darwin` · semantics: `rinzu-language-0.5-r86`.
 
 ## rinzu.io.File
 
@@ -18,7 +18,7 @@ opaque File;
 
 Checked type: `{path:String,phase:FilePhase,status:Option<Int>,temporaryName:Option<String>}`.
 
-type-alias · [source](../../sdk/io/src/io.rinzu#L408).
+type-alias · [source](../../sdk/io/src/io.rinzu#L486).
 
 ```rinzu
 type FileFailure = {
@@ -31,7 +31,7 @@ type FileFailure = {
 
 ## rinzu.io.FileOperationFailed
 
-error · [source](../../sdk/io/src/io.rinzu#L415).
+error · [source](../../sdk/io/src/io.rinzu#L493).
 
 ```rinzu
 error FileOperationFailed
@@ -39,7 +39,7 @@ error FileOperationFailed
 
 ### field payload
 
-[source](../../sdk/io/src/io.rinzu#L416).
+[source](../../sdk/io/src/io.rinzu#L494).
 
 ```rinzu
 payload: FileFailure
@@ -47,7 +47,7 @@ payload: FileFailure
 
 ## rinzu.io.FilePhase
 
-enum · [source](../../sdk/io/src/io.rinzu#L391).
+enum · [source](../../sdk/io/src/io.rinzu#L469).
 
 ```rinzu
 enum FilePhase
@@ -55,7 +55,7 @@ enum FilePhase
 
 ### variant ValidatePath
 
-[source](../../sdk/io/src/io.rinzu#L392).
+[source](../../sdk/io/src/io.rinzu#L470).
 
 ```rinzu
 ValidatePath
@@ -63,7 +63,7 @@ ValidatePath
 
 ### variant Submit
 
-[source](../../sdk/io/src/io.rinzu#L393).
+[source](../../sdk/io/src/io.rinzu#L471).
 
 ```rinzu
 Submit
@@ -71,7 +71,7 @@ Submit
 
 ### variant OpenFile
 
-[source](../../sdk/io/src/io.rinzu#L394).
+[source](../../sdk/io/src/io.rinzu#L472).
 
 ```rinzu
 OpenFile
@@ -79,7 +79,7 @@ OpenFile
 
 ### variant Read
 
-[source](../../sdk/io/src/io.rinzu#L395).
+[source](../../sdk/io/src/io.rinzu#L473).
 
 ```rinzu
 Read
@@ -87,7 +87,7 @@ Read
 
 ### variant OpenDirectory
 
-[source](../../sdk/io/src/io.rinzu#L396).
+[source](../../sdk/io/src/io.rinzu#L474).
 
 ```rinzu
 OpenDirectory
@@ -95,7 +95,7 @@ OpenDirectory
 
 ### variant InspectDestination
 
-[source](../../sdk/io/src/io.rinzu#L397).
+[source](../../sdk/io/src/io.rinzu#L475).
 
 ```rinzu
 InspectDestination
@@ -103,7 +103,7 @@ InspectDestination
 
 ### variant CreateTemporary
 
-[source](../../sdk/io/src/io.rinzu#L398).
+[source](../../sdk/io/src/io.rinzu#L476).
 
 ```rinzu
 CreateTemporary
@@ -111,7 +111,7 @@ CreateTemporary
 
 ### variant Write
 
-[source](../../sdk/io/src/io.rinzu#L399).
+[source](../../sdk/io/src/io.rinzu#L477).
 
 ```rinzu
 Write
@@ -119,7 +119,7 @@ Write
 
 ### variant CopyMetadata
 
-[source](../../sdk/io/src/io.rinzu#L400).
+[source](../../sdk/io/src/io.rinzu#L478).
 
 ```rinzu
 CopyMetadata
@@ -127,7 +127,7 @@ CopyMetadata
 
 ### variant Flush
 
-[source](../../sdk/io/src/io.rinzu#L401).
+[source](../../sdk/io/src/io.rinzu#L479).
 
 ```rinzu
 Flush
@@ -135,7 +135,7 @@ Flush
 
 ### variant Install
 
-[source](../../sdk/io/src/io.rinzu#L402).
+[source](../../sdk/io/src/io.rinzu#L480).
 
 ```rinzu
 Install
@@ -143,7 +143,7 @@ Install
 
 ### variant CloseFile
 
-[source](../../sdk/io/src/io.rinzu#L403).
+[source](../../sdk/io/src/io.rinzu#L481).
 
 ```rinzu
 CloseFile
@@ -151,7 +151,7 @@ CloseFile
 
 ### variant RemoveTemporary
 
-[source](../../sdk/io/src/io.rinzu#L404).
+[source](../../sdk/io/src/io.rinzu#L482).
 
 ```rinzu
 RemoveTemporary
@@ -159,7 +159,7 @@ RemoveTemporary
 
 ### variant CloseDirectory
 
-[source](../../sdk/io/src/io.rinzu#L405).
+[source](../../sdk/io/src/io.rinzu#L483).
 
 ```rinzu
 CloseDirectory
@@ -167,7 +167,7 @@ CloseDirectory
 
 ## rinzu.io.InstallUncertain
 
-error · [source](../../sdk/io/src/io.rinzu#L431).
+error · [source](../../sdk/io/src/io.rinzu#L509).
 
 ```rinzu
 error InstallUncertain
@@ -175,7 +175,7 @@ error InstallUncertain
 
 ### field payload
 
-[source](../../sdk/io/src/io.rinzu#L432).
+[source](../../sdk/io/src/io.rinzu#L510).
 
 ```rinzu
 payload: FileFailure
@@ -183,7 +183,7 @@ payload: FileFailure
 
 ## rinzu.io.InvalidFileUtf8
 
-error · [source](../../sdk/io/src/io.rinzu#L427).
+error · [source](../../sdk/io/src/io.rinzu#L505).
 
 ```rinzu
 error InvalidFileUtf8
@@ -191,7 +191,7 @@ error InvalidFileUtf8
 
 ### field payload
 
-[source](../../sdk/io/src/io.rinzu#L428).
+[source](../../sdk/io/src/io.rinzu#L506).
 
 ```rinzu
 payload: { path: String }
@@ -199,7 +199,7 @@ payload: { path: String }
 
 ## rinzu.io.InvalidReadLimit
 
-error · [source](../../sdk/io/src/io.rinzu#L419).
+error · [source](../../sdk/io/src/io.rinzu#L497).
 
 ```rinzu
 error InvalidReadLimit
@@ -207,7 +207,7 @@ error InvalidReadLimit
 
 ### field payload
 
-[source](../../sdk/io/src/io.rinzu#L420).
+[source](../../sdk/io/src/io.rinzu#L498).
 
 ```rinzu
 payload: { maxBytes: Int }
@@ -215,7 +215,7 @@ payload: { maxBytes: Int }
 
 ## rinzu.io.ReadChunk
 
-class · [source](../../sdk/io/src/io.rinzu#L74).
+class · [source](../../sdk/io/src/io.rinzu#L76).
 
 ```rinzu
 class ReadChunk
@@ -223,7 +223,7 @@ class ReadChunk
 
 ### field data
 
-[source](../../sdk/io/src/io.rinzu#L75).
+[source](../../sdk/io/src/io.rinzu#L77).
 
 ```rinzu
 const data: ByteArray
@@ -231,7 +231,7 @@ const data: ByteArray
 
 ### field eof
 
-[source](../../sdk/io/src/io.rinzu#L76).
+[source](../../sdk/io/src/io.rinzu#L78).
 
 ```rinzu
 const eof: Bool
@@ -239,7 +239,7 @@ const eof: Bool
 
 ## rinzu.io.ReadLimitExceeded
 
-error · [source](../../sdk/io/src/io.rinzu#L423).
+error · [source](../../sdk/io/src/io.rinzu#L501).
 
 ```rinzu
 error ReadLimitExceeded
@@ -247,7 +247,7 @@ error ReadLimitExceeded
 
 ### field payload
 
-[source](../../sdk/io/src/io.rinzu#L424).
+[source](../../sdk/io/src/io.rinzu#L502).
 
 ```rinzu
 payload: { path: String, maxBytes: Int }
@@ -257,7 +257,7 @@ payload: { path: String, maxBytes: Int }
 
 Checked type: `{bytesWritten:Int,cleanupErrors:List<FileOperationFailed>}`.
 
-type-alias · [source](../../sdk/io/src/io.rinzu#L435).
+type-alias · [source](../../sdk/io/src/io.rinzu#L513).
 
 ```rinzu
 type ReplaceReceipt = {
@@ -272,7 +272,7 @@ Checked type: `async(File)->Int`.
 
 Error contract: `throws(Error)` (inferred).
 
-function · [source](../../sdk/io/src/io.rinzu#L323).
+function · [source](../../sdk/io/src/io.rinzu#L397).
 
 ```rinzu
 async fn close(file: File) -> Int
@@ -284,7 +284,7 @@ Checked type: `async()->Int`.
 
 Error contract: `throws(Error)` (inferred).
 
-function · [source](../../sdk/io/src/io.rinzu#L327).
+function · [source](../../sdk/io/src/io.rinzu#L401).
 
 ```rinzu
 async fn closeOwnerFiles() -> Int
@@ -296,7 +296,7 @@ Checked type: `async(File)->Int`.
 
 Error contract: `throws(Error)` (inferred).
 
-function · [source](../../sdk/io/src/io.rinzu#L319).
+function · [source](../../sdk/io/src/io.rinzu#L393).
 
 ```rinzu
 async fn flush(file: File) -> Int
@@ -308,7 +308,7 @@ Checked type: `async(File,String)->Int`.
 
 Error contract: `throws(Error)` (inferred).
 
-function · [source](../../sdk/io/src/io.rinzu#L165).
+function · [source](../../sdk/io/src/io.rinzu#L157).
 
 ```rinzu
 async fn installTemporary(file: File, destination: String) -> Int
@@ -320,7 +320,7 @@ Atomically rename an open temporary file, preserving it after close.
 
 Checked type: `native()->Int`.
 
-native-function · [source](../../sdk/io/src/io.rinzu#L65).
+native-function · [source](../../sdk/io/src/io.rinzu#L67).
 
 ```rinzu
 fn liveBuffers() -> Int symbol "rinzu_io_live_buffers";
@@ -330,7 +330,7 @@ fn liveBuffers() -> Int symbol "rinzu_io_live_buffers";
 
 Checked type: `native()->Int`.
 
-native-function · [source](../../sdk/io/src/io.rinzu#L63).
+native-function · [source](../../sdk/io/src/io.rinzu#L65).
 
 ```rinzu
 fn liveFiles() -> Int symbol "rinzu_io_live_files";
@@ -340,7 +340,7 @@ fn liveFiles() -> Int symbol "rinzu_io_live_files";
 
 Checked type: `native()->Int`.
 
-native-function · [source](../../sdk/io/src/io.rinzu#L67).
+native-function · [source](../../sdk/io/src/io.rinzu#L69).
 
 ```rinzu
 fn liveOperations() -> Int symbol "rinzu_io_live_operations";
@@ -362,7 +362,7 @@ Checked type: `async(String)->File`.
 
 Error contract: `throws(Error)` (inferred).
 
-function · [source](../../sdk/io/src/io.rinzu#L134).
+function · [source](../../sdk/io/src/io.rinzu#L126).
 
 ```rinzu
 async fn openRead(path: String) -> File
@@ -374,7 +374,7 @@ Checked type: `async(String)->File`.
 
 Error contract: `throws(Error)` (inferred).
 
-function · [source](../../sdk/io/src/io.rinzu#L144).
+function · [source](../../sdk/io/src/io.rinzu#L136).
 
 ```rinzu
 async fn openTemporary(template: String) -> File
@@ -389,7 +389,7 @@ Checked type: `async(String)->File`.
 
 Error contract: `throws(Error)` (inferred).
 
-function · [source](../../sdk/io/src/io.rinzu#L138).
+function · [source](../../sdk/io/src/io.rinzu#L130).
 
 ```rinzu
 async fn openWrite(path: String) -> File
@@ -401,7 +401,7 @@ Checked type: `async(File,Int)->ReadChunk`.
 
 Error contract: `throws(Error)` (inferred).
 
-function · [source](../../sdk/io/src/io.rinzu#L207).
+function · [source](../../sdk/io/src/io.rinzu#L199).
 
 ```rinzu
 async fn read(file: File, maximum: Int) -> ReadChunk
@@ -413,7 +413,7 @@ Checked type: `async(String,Int) throws(FileOperationFailed,InvalidReadLimit,Rea
 
 Error contract: `throws(FileOperationFailed, InvalidReadLimit, ReadLimitExceeded)` (declared).
 
-function · [source](../../sdk/io/src/io.rinzu#L634).
+function · [source](../../sdk/io/src/io.rinzu#L712).
 
 ```rinzu
 async fn readBytes(path: String, maxBytes: Int) throws(InvalidReadLimit, ReadLimitExceeded, FileOperationFailed)
@@ -421,6 +421,20 @@ async fn readBytes(path: String, maxBytes: Int) throws(InvalidReadLimit, ReadLim
 ```
 
 Read a regular file completely, up to the required byte limit.
+
+## rinzu.io.readExact
+
+Checked type: `async(File,Int) throws(Error)->Option<ByteArray>`.
+
+Error contract: `throws(Error)` (declared).
+
+function · [source](../../sdk/io/src/io.rinzu#L328).
+
+```rinzu
+async fn readExact(file: File, count: Int) throws(Error) -> Option<ByteArray>
+```
+
+Never read past the requested frame. The caller retains the open file.
 
 ## rinzu.io.readSize
 
@@ -440,7 +454,7 @@ Checked type: `async(String,Int) throws(FileOperationFailed,InvalidFileUtf8,Inva
 
 Error contract: `throws(FileOperationFailed, InvalidFileUtf8, InvalidReadLimit, ReadLimitExceeded)` (declared).
 
-function · [source](../../sdk/io/src/io.rinzu#L647).
+function · [source](../../sdk/io/src/io.rinzu#L725).
 
 ```rinzu
 async fn readText(path: String, maxBytes: Int) throws(
@@ -453,13 +467,27 @@ async fn readText(path: String, maxBytes: Int) throws(
 
 Read and strictly decode a regular file as UTF-8, preserving its BOM, NULs and newlines.
 
+## rinzu.io.readToEnd
+
+Checked type: `async(File,Int) throws(Error)->Option<ByteArray>`.
+
+Error contract: `throws(Error)` (declared).
+
+function · [source](../../sdk/io/src/io.rinzu#L333).
+
+```rinzu
+async fn readToEnd(file: File, maxBytes: Int) throws(Error) -> Option<ByteArray>
+```
+
+Read to EOF with a byte limit. None means the limit was exceeded.
+
 ## rinzu.io.remove
 
 Checked type: `async(String)->Int`.
 
 Error contract: `throws(Error)` (inferred).
 
-function · [source](../../sdk/io/src/io.rinzu#L364).
+function · [source](../../sdk/io/src/io.rinzu#L438).
 
 ```rinzu
 async fn remove(path: String) -> Int
@@ -471,7 +499,7 @@ Checked type: `async(String,String)->Int`.
 
 Error contract: `throws(Error)` (inferred).
 
-function · [source](../../sdk/io/src/io.rinzu#L360).
+function · [source](../../sdk/io/src/io.rinzu#L434).
 
 ```rinzu
 async fn rename(from: String, to: String) -> Int
@@ -483,7 +511,7 @@ Checked type: `async(String,ByteArray) throws(FileOperationFailed,InstallUncerta
 
 Error contract: `throws(FileOperationFailed, InstallUncertain)` (declared).
 
-function · [source](../../sdk/io/src/io.rinzu#L693).
+function · [source](../../sdk/io/src/io.rinzu#L771).
 
 ```rinzu
 async fn replaceBytes(path: String, data: ByteArray) throws(FileOperationFailed, InstallUncertain) -> ReplaceReceipt
@@ -497,7 +525,7 @@ Checked type: `async(String,String) throws(FileOperationFailed,InstallUncertain)
 
 Error contract: `throws(FileOperationFailed, InstallUncertain)` (declared).
 
-function · [source](../../sdk/io/src/io.rinzu#L754).
+function · [source](../../sdk/io/src/io.rinzu#L832).
 
 ```rinzu
 async fn replaceText(path: String, text: String) throws(FileOperationFailed, InstallUncertain) -> ReplaceReceipt
@@ -509,7 +537,7 @@ Encode UTF-8 and atomically install the resulting bytes.
 
 Checked type: `native()->Int`.
 
-native-function · [source](../../sdk/io/src/io.rinzu#L69).
+native-function · [source](../../sdk/io/src/io.rinzu#L71).
 
 ```rinzu
 fn retainedControlBytes() -> Int symbol "rinzu_io_retained_controls";
@@ -521,7 +549,7 @@ Checked type: `async()->File`.
 
 Error contract: `throws(Error)` (inferred).
 
-function · [source](../../sdk/io/src/io.rinzu#L199).
+function · [source](../../sdk/io/src/io.rinzu#L191).
 
 ```rinzu
 async fn standardInput() -> File
@@ -533,7 +561,7 @@ Checked type: `async()->File`.
 
 Error contract: `throws(Error)` (inferred).
 
-function · [source](../../sdk/io/src/io.rinzu#L203).
+function · [source](../../sdk/io/src/io.rinzu#L195).
 
 ```rinzu
 async fn standardOutput() -> File
@@ -543,10 +571,20 @@ async fn standardOutput() -> File
 
 Checked type: `native()->Int`.
 
-native-function · [source](../../sdk/io/src/io.rinzu#L61).
+native-function · [source](../../sdk/io/src/io.rinzu#L63).
 
 ```rinzu
 fn unixMillis() -> Int symbol "rinzu_io_unix";
+```
+
+## rinzu.io.uptimeNanos
+
+Checked type: `native()->Int`.
+
+native-function · [source](../../sdk/io/src/io.rinzu#L61).
+
+```rinzu
+fn uptimeNanos() -> Int symbol "rinzu_io_uptime_nanos";
 ```
 
 ## rinzu.io.write
@@ -555,7 +593,7 @@ Checked type: `async(File,ByteArray)->Int`.
 
 Error contract: `throws(Error)` (inferred).
 
-function · [source](../../sdk/io/src/io.rinzu#L241).
+function · [source](../../sdk/io/src/io.rinzu#L234).
 
 ```rinzu
 async fn write(file: File, data: ByteArray) -> Int
@@ -567,8 +605,23 @@ Checked type: `async(File,ByteArray)->Int`.
 
 Error contract: `throws(Error)` (inferred).
 
-function · [source](../../sdk/io/src/io.rinzu#L266).
+function · [source](../../sdk/io/src/io.rinzu#L259).
 
 ```rinzu
 async fn writeAll(file: File, data: ByteArray) -> Int
 ```
+
+## rinzu.io.writeChunks
+
+Checked type: `async(File,ByteArray) throws(Error)->Int`.
+
+Error contract: `throws(Error)` (declared).
+
+function · [source](../../sdk/io/src/io.rinzu#L339).
+
+```rinzu
+async fn writeChunks(file: File, data: ByteArray) throws(Error) -> Int
+```
+
+Write an arbitrary ByteArray using bounded native requests. The caller owns
+the file across all writes and decides when to flush or close it.

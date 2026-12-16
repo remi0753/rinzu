@@ -673,6 +673,20 @@ static int64_t millis(clockid_t kind) {
 int64_t rinzu_io_monotonic(void) {
   return millis(CLOCK_MONOTONIC);
 }
+int64_t rinzu_io_uptime_nanos(void) {
+#ifdef __APPLE__
+  uint64_t nanos = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+  if (nanos > INT64_MAX)
+    fatal();
+  return (int64_t)nanos;
+#else
+  struct timespec time;
+  if (clock_gettime(CLOCK_MONOTONIC_RAW, &time) || time.tv_sec < 0 ||
+      time.tv_sec > (INT64_MAX - time.tv_nsec) / 1000000000)
+    fatal();
+  return (int64_t)time.tv_sec * 1000000000 + time.tv_nsec;
+#endif
+}
 int64_t rinzu_io_unix(void) {
   return millis(CLOCK_REALTIME);
 }
