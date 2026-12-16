@@ -218,6 +218,30 @@ static rinzu_managed_slot_t json_value(RinzuContext *context, rinzu_managed_data
   return json_composite(context, data, type, -1, &representation, 1);
 }
 
+/* Build a List<Value> in one allocation for intArray and stringArray. Values
+   use the same representation as array(map(...)), with no managed callbacks. */
+static uint64_t json_scalar_array(RinzuContext *context, rinzu_managed_data_t *data, size_t result,
+                                  const rinzu_managed_value_t *source, unsigned tag) {
+  const rinzu_value_type_t *layout = &data->schema->types[result];
+  if (!source || source->kind != RINZU_MANAGED_COMPOSITE || source->collection_building ||
+      layout->kind != RINZU_VALUE_STATE || layout->field_count != 1)
+    rinzu_failure_fatal();
+  const rinzu_value_type_t *rep = &data->schema->types[layout->fields[0]];
+  if (rep->kind != RINZU_VALUE_ENUM || rep->variant_count <= JSON_ARRAY ||
+      rep->variants[JSON_ARRAY].count != 1)
+    rinzu_failure_fatal();
+  size_t list = rep->variants[JSON_ARRAY].types[0];
+  if (data->schema->types[list].kind != RINZU_VALUE_LIST ||
+      data->schema->types[list].element != result)
+    rinzu_failure_fatal();
+  rinzu_managed_value_t *items = rinzu_managed_collection_allocate_owned(data, list, source->count);
+  context->allocations++;
+  for (size_t i = 0; i < source->count; ++i)
+    items->slots[items->count++] = json_value(context, data, result, tag, &source->slots[i], 1);
+  rinzu_managed_slot_t child = json_ref(items->identity);
+  return json_value(context, data, result, JSON_ARRAY, &child, 1).bits;
+}
+
 static rinzu_managed_slot_t json_parsed(RinzuContext *context, rinzu_managed_data_t *data,
                                         size_t type, unsigned tag, uint64_t input, uint64_t index,
                                         uint32_t node) {
@@ -593,9 +617,15 @@ static uint64_t json_query(RinzuContext *context, rinzu_managed_data_t *data, in
       case RINZU_VALUE_STRING:
         tag = JSON_TEXT;
         break;
-      case RINZU_VALUE_LIST:
+      case RINZU_VALUE_LIST: {
+        const rinzu_value_type_t *element = &data->schema->types[input->element];
+        if (element->kind == RINZU_VALUE_STRING)
+          return json_scalar_array(context, data, result, values[0], JSON_TEXT);
+        if (element->kind == RINZU_VALUE_SCALAR && element->scalar_kind == RINZU_SCALAR_I64)
+          return json_scalar_array(context, data, result, values[0], JSON_INT);
         tag = JSON_ARRAY;
         break;
+      }
       case RINZU_VALUE_MAP:
         tag = JSON_OBJECT;
         break;

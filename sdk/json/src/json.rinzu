@@ -269,6 +269,15 @@ fn array(values: List<Value>) nothrow -> Value {
     return jsonConstruct(values);
 }
 
+/// Build the final array directly from scalar elements in input order.
+fn intArray(values: List<Int>) nothrow -> Value {
+    return jsonConstruct(values);
+}
+
+fn stringArray(values: List<String>) nothrow -> Value {
+    return jsonConstruct(values);
+}
+
 fn object(fields: Map<String, Value>) nothrow -> Value {
     return jsonConstruct(fields);
 }
@@ -317,6 +326,8 @@ export intValue;
 export floatValue;
 export number;
 export array;
+export intArray;
+export stringArray;
 export object;
 export encode;
 export stringify;

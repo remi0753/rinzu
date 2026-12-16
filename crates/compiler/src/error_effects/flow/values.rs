@@ -323,7 +323,7 @@ impl Analyzer<'_> {
                 }
             }
             ListRemove => option(first.clone()),
-            MapRemove | ListBufferReserve | CollectionFinish => first.clone(),
+            MapRemove | ListBufferReserve | ListSlice | CollectionFinish => first.clone(),
             ListConcatAll => {
                 let Type::List(element) = self.checked.expression_type(expression.range)? else {
                     return None;

@@ -395,7 +395,7 @@ impl Checker<'_> {
                     StringFind | TryParseInt | BytesFindAny | BytesFindNotAny | BytesReadInt64LE,
                     _,
                 ) => Some(&Type::Int),
-                (BytesSlice, _) => Some(&Type::Bytes),
+                (BytesSlice | BytesConcatAllWithLimit, _) => Some(&Type::Bytes),
                 (BytesGet, _) => Some(&Type::Scalar(AbiScalar::U8)),
                 (ErrorCause | ErrorWithContextOption | ErrorWithCauseOption, _) => {
                     Some(&Type::Error)

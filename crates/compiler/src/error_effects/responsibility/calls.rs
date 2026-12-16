@@ -2435,7 +2435,7 @@ impl Engine<'_> {
                     vec![self.unknown_collection(expression, values)]
                 }
             }
-            ListBufferReserve | CollectionFinish => vec![first.clone()],
+            ListBufferReserve | ListSlice | CollectionFinish => vec![first.clone()],
             _ => vec![self.pure(expression.range)],
         }
     }

@@ -502,6 +502,49 @@ impl ManagedData {
         }
     }
 
+    fn json_scalar_array(
+        &mut self,
+        heap: &mut DomainHeap,
+        call: &JsonCall<'_>,
+        element: usize,
+        tag: u32,
+    ) -> Result<ManagedSlot> {
+        let result = call.result;
+        let schema = self.value_schema()?;
+        let ValueType::Enum { variants, .. } = schema.ty(self.json_rep_type(result)?)? else {
+            return Err(DataError::WrongKind.into());
+        };
+        let Some(&[list]) = variants.get(ARRAY as usize).map(Vec::as_slice) else {
+            return Err(DataError::InvalidEncoding.into());
+        };
+        if !matches!(schema.ty(list)?, ValueType::List(ty) if *ty == result) {
+            return Err(DataError::WrongKind.into());
+        }
+        let input = call.types[0];
+        let source = self.reference(heap, reference(call.slots[0])?, DataKind::Composite(input))?;
+        let (_, fields) = self.composite_fields_iter(heap, source, input)?;
+        let mut children = fields
+            .map(|field| self.decode_slot_field(heap, element, field))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for item in &mut children {
+            let child = self.json_value(heap, result, tag, &[*item])?;
+            // The source is rooted for the operation and the heap cannot move
+            // until it returns. Keep decoded children without per-item roots.
+            *item = self.decode_rooted_slot(heap, child)?;
+            self.release(heap, reference(child)?)?;
+        }
+        let handle =
+            self.create_composite_decoded_hashed(heap, list, None, &children, |hash| hash)?;
+        let array = self.json_value(
+            heap,
+            result,
+            ARRAY,
+            &[DecodedSlot::Value(ManagedSlot::Reference(handle))],
+        );
+        self.release(heap, handle)?;
+        array
+    }
+
     fn json_query(&mut self, heap: &mut DomainHeap, call: &JsonCall<'_>) -> Result<ManagedSlot> {
         use DataOperation::*;
         let JsonCall {
@@ -531,7 +574,18 @@ impl ManagedData {
                     (JsonConstruct, ValueType::Scalar(ScalarKind::Bool)) => BOOLEAN,
                     (JsonConstruct, ValueType::String) => TEXT,
                     (JsonConstruct, ValueType::Scalar(ScalarKind::I64)) => INTEGER,
-                    (JsonConstruct, ValueType::List(_)) => ARRAY,
+                    (JsonConstruct, ValueType::List(element)) => {
+                        let tag = match self.value_schema()?.ty(*element)? {
+                            ValueType::String => TEXT,
+                            ValueType::Scalar(ScalarKind::I64) => INTEGER,
+                            _ if *element == result => ARRAY,
+                            _ => return Err(DataError::WrongKind.into()),
+                        };
+                        if tag != ARRAY {
+                            return self.json_scalar_array(heap, call, *element, tag);
+                        }
+                        ARRAY
+                    }
                     (JsonConstruct, ValueType::Map { .. }) => OBJECT,
                     _ => return Err(DataError::WrongKind.into()),
                 };

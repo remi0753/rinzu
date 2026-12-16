@@ -42,6 +42,32 @@ fn transforms() nothrow {
     require(mixed == "Az_É日\u{0}ß🙂", "immutable input");
 }
 
+fn occurrences() nothrow {
+    let sample = "🙂\u{0}日🙂\u{0}日";
+    require(text.count("aaaaa", "aa") == 2, "non-overlapping count");
+    require(text.count(sample, "🙂\u{0}") == 2 && text.count(sample, "\u{0}") == 2, "UTF-8 and NUL");
+    require(text.count("", "x") == 0 && text.count(sample, "") == 0, "empty count");
+    require(text.afterLast("aaa", "aa") == "", "overlapping last delimiter");
+    require(text.afterLast(sample, "🙂\u{0}") == "日", "suffix after last delimiter");
+    require(text.afterLast(sample, "") == sample && text.afterLast(sample, "/") == sample, "no separator");
+    require(text.afterLast("path/", "/") == "" && text.afterLast("", "/") == "", "empty suffix");
+    try {
+        require(text.repeat("🙂\u{0}日", 2) == sample && text.repeat(sample, 1) == sample, "repeat Unicode");
+        require(text.repeat("x", -1) == "" && text.repeat(sample, 0) == "", "nonpositive count");
+        require(text.repeat("", 9223372036854775807) == "", "empty unit");
+        let many = text.repeat("日\n", 777);
+        require(text.count(many, "\n") == 777 && text.length(many) == 1554, "repeat length");
+    }
+    catch errors {
+        panic("unexpected repeat error");
+    }
+    try {
+        let invalid = text.repeat("日", 9223372036854775807);
+        panic("repeat overflow accepted");
+    }
+    catch errors {}
+}
+
 fn decimals() nothrow {
     let low = -9223372036854775807 - 1;
     require(number.tryParseInt("-9223372036854775808") == Option<Int>.Some(value: low), "lowest Int");
@@ -55,6 +81,7 @@ fn decimals() nothrow {
 
 fn main() nothrow {
     predicates();
+    occurrences();
     transforms();
     decimals();
 }

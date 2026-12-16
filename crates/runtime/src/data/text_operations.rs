@@ -136,6 +136,50 @@ impl ManagedData {
         let text = Self::string_view(heap, source)?;
         let boolean = |value| Ok(ManagedSlot::Scalar(ScalarValue::from_bool(value)));
         match op {
+            StringCount => {
+                let needle = Self::string_view(heap, text_ref(slots[1])?)?;
+                let count = match needle.as_bytes() {
+                    [] => 0,
+                    [byte] => text.bytes().filter(|b| b == byte).count(),
+                    _ => text.matches(needle).count(),
+                };
+                return Ok(scalar(count as i64));
+            }
+            StringAfterLast => {
+                let separator = Self::string_view(heap, text_ref(slots[1])?)?;
+                let suffix = if !separator.is_empty()
+                    && let Some(index) = text.rfind(separator)
+                {
+                    heap.copy_packed_bytes(
+                        STRING_TYPE,
+                        source,
+                        index + separator.len()..text.len(),
+                    )?
+                } else {
+                    source
+                };
+                return self
+                    .root(heap, suffix, DataKind::String)
+                    .map(ManagedSlot::Reference);
+            }
+            StringRepeat => {
+                let count = integer(1)?.max(0) as usize;
+                if count == 1 || text.is_empty() {
+                    return self
+                        .root(heap, source, DataKind::String)
+                        .map(ManagedSlot::Reference);
+                }
+                if count > isize::MAX as usize / text.len() {
+                    return Err(DataError::Thrown(
+                        ErrorValue::new(203, "repeated string too long")
+                            .with_context("stringRepeat".into()),
+                    ));
+                }
+                let repeated = text.repeat(count);
+                return self
+                    .create_string(heap, &repeated)
+                    .map(ManagedSlot::Reference);
+            }
             StringIsEmpty => return boolean(text.is_empty()),
             StringLength => return Ok(scalar(text.chars().count() as i64)),
             StringContains | StringStartsWith | StringEndsWith | StringContainsAny

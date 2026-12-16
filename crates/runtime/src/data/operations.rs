@@ -62,6 +62,7 @@ impl ManagedData {
                 | BytesAllIn
                 | BytesTrim
                 | BytesConcatAll
+                | BytesConcatAllWithLimit
                 | BytesPackInt64LE
                 | BytesReadInt64LE
         ) {
@@ -70,7 +71,9 @@ impl ManagedData {
         if op.is_optional_error_metadata() {
             return self.error_operation(heap, op, result, types, slots);
         }
-        if (StringIsEmpty as u32..=TryParseInt as u32).contains(&(op as u32)) {
+        if (StringIsEmpty as u32..=TryParseInt as u32).contains(&(op as u32))
+            || matches!(op, StringCount | StringAfterLast | StringRepeat)
+        {
             return self.text_operation(heap, op, result, types, slots);
         }
         if (ByteArray as u32..=FloatIsNan as u32).contains(&(op as u32)) {
@@ -104,6 +107,35 @@ impl ManagedData {
             return Ok(ManagedSlot::Scalar(
                 ScalarValue::from_bits(ScalarKind::I64, count as u64).expect("nonnegative length"),
             ));
+        }
+        if op == ListSlice {
+            let ValueType::List(element) = layout else {
+                return Err(DataError::WrongKind);
+            };
+            if result != types[0] {
+                return Err(DataError::WrongKind);
+            }
+            let bound = |slot| match slot {
+                ManagedSlot::Scalar(v) if v.kind() == ScalarKind::I64 => {
+                    Ok(((v.bits() as i64).max(0) as usize).min(count))
+                }
+                _ => Err(DataError::WrongKind),
+            };
+            let start = bound(slots[1])?;
+            let end = bound(slots[2])?;
+            if start == 0 && end == count {
+                return self
+                    .root(heap, reference, DataKind::Composite(result))
+                    .map(ManagedSlot::Reference);
+            }
+            let selected = fields
+                .skip(start)
+                .take(end.saturating_sub(start))
+                .map(|field| self.decode_slot_field(heap, element, field))
+                .collect::<Result<Vec<_>, _>>()?;
+            return self
+                .create_composite_decoded_hashed(heap, result, None, &selected, remap_hash)
+                .map(ManagedSlot::Reference);
         }
         if matches!(op, ListIndex | ListCount) {
             let ValueType::List(element) = layout else {

@@ -825,6 +825,24 @@ fn main() {
     }
     let values = ["🙂", "a", "🙂"];
     let counts = rinzu.list.frequencies(values);
+    if text.count("aaaaa", "aa") != 2 || text.count(word, "") != 0
+        || text.afterLast("a🙂b🙂日", "🙂") != "日" || text.afterLast("aaa", "aa") != "" {
+        panic("substring operations");
+    }
+    if rinzu.list.drop(values, 1) != ["a", "🙂"] || rinzu.list.take(values, 2) != ["🙂", "a"] {
+        panic("list slices");
+    }
+    try {
+        if text.repeat("日🙂", 2) != "日🙂日🙂" || text.repeat("x", -1) != "" {
+            panic("string repeat");
+        }
+    }
+    catch errors { panic("repeat"); }
+    try {
+        let overflow = text.repeat("日", 9223372036854775807);
+        panic("repeat overflow");
+    }
+    catch errors {}
     if rinzu.map.get(counts, "🙂") != Option<Int>.Some(value: 2) || rinzu.list.indexOf(values, "a") != Option<Int>.Some(value: 1) {
         panic("frequencies and index");
     }

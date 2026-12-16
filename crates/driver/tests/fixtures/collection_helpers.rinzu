@@ -2,6 +2,7 @@ import rinzu.map;
 import rinzu.list;
 import rinzu.option;
 import rinzu.core;
+import rinzu.error as err;
 
 class Visits {
     order: Int
@@ -104,6 +105,19 @@ fn checkOption() nothrow {
 }
 
 fn checkErrors() nothrow {
+    try {
+        let kept = rinzu.option.requireWithCode(Option<Int>.Some(value: 9), -42, "missing");
+        require(kept == 9, "requireWithCode preserves the value");
+        let missing = rinzu.option.requireWithCode(Option<Int>.None(), -42, "missing");
+        rinzu.core.panic("expected missing value");
+    }
+    catch [failure: Error, ...remaining] {
+        require(
+            err.code(failure) == Option<Int>.Some(value: -42) && err.message(failure) == "missing",
+            "custom status"
+        );
+        require(rinzu.list.isEmpty(remaining), "one missing value");
+    }
     let validate = fn (digit: Int) throws(Rejected) -> Bool {
         if digit == 2 {
             throw Rejected(message: "rejected item", payload: digit);

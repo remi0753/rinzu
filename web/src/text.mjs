@@ -1,4 +1,4 @@
-import { option } from "./errors.mjs";
+import { createError, option } from "./errors.mjs";
 import { textOp } from "./wire.mjs";
 
 function space(c) {
@@ -7,6 +7,30 @@ function space(c) {
 
 export function textOperation(operation, [input, argument]) {
   switch (operation) {
+    case textOp.count: {
+      if (!argument.length) return 0n;
+      let count = 0;
+      let start = 0;
+      while ((start = input.indexOf(argument, start)) !== -1) {
+        count++;
+        start += argument.length;
+      }
+      return BigInt(count);
+    }
+    case textOp.afterLast: {
+      const index = argument.length ? input.lastIndexOf(argument) : -1;
+      return index < 0 ? input : input.slice(index + argument.length);
+    }
+    case textOp.repeat: {
+      if (!input.length || argument <= 0n) return "";
+      if (
+        argument > 0x7fffffffn &&
+        argument * BigInt(new TextEncoder().encode(input).length) >
+          0x7fffffffffffffffn
+      )
+        throw createError(203n, "repeated string too long");
+      return input.repeat(Number(argument));
+    }
     case textOp.isEmpty:
       return input.length === 0;
     case textOp.contains:

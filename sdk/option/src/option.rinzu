@@ -48,12 +48,17 @@ fn getOrElse<T>(value: Option<T>, onNone: fn () -> T) -> T {
 
 /// Return the value in Some. Raise an Error with the supplied message on None.
 fn require<T>(value: Option<T>, message: String) throws(Error) -> T {
+    return requireWithCode(value, 1, message);
+}
+
+/// Preserve a caller-defined status without constructing an Error on success.
+fn requireWithCode<T>(value: Option<T>, code: Int, message: String) throws(Error) -> T {
     switch value {
         case Option.Some(item): {
             return item;
         }
         case Option.None: {
-            throw error(1, message);
+            throw error(code, message);
         }
     }
 }
@@ -63,3 +68,4 @@ export andThen;
 export getOr;
 export getOrElse;
 export require;
+export requireWithCode;

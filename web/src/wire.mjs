@@ -105,6 +105,9 @@ export const textOp = Object.freeze({
   trimAscii: 107,
   join: 108,
   tryParseInt: 109,
+  count: 114,
+  afterLast: 115,
+  repeat: 116,
 });
 
 export const collectionOp = Object.freeze({
@@ -128,6 +131,7 @@ export const collectionOp = Object.freeze({
   listIndex: 111,
   listCount: 112,
   mapContainsKey: 113,
+  listSlice: 117,
 });
 
 // Matches the compiler's TaskControlKind enumeration.

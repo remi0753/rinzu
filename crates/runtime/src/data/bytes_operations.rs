@@ -115,71 +115,43 @@ impl ManagedData {
                 .create_bytes(heap, length as u64, &bytes)
                 .map(ManagedSlot::Reference);
         }
-        if op == BytesConcatAll {
+        if matches!(op, BytesConcatAll | BytesConcatAllWithLimit) {
             let ValueType::List(child) = self.value_schema()?.ty(types[0])? else {
                 return Err(DataError::WrongKind);
             };
-            let child = *child;
-            if !matches!(self.value_schema()?.ty(child)?, ValueType::DynamicBytes)
-                || !matches!(self.value_schema()?.ty(result)?, ValueType::DynamicBytes)
-            {
+            if !matches!(self.value_schema()?.ty(*child)?, ValueType::DynamicBytes) {
                 return Err(DataError::WrongKind);
             }
-            let ManagedSlot::Reference(handle) = slots[0] else {
+            if op == BytesConcatAll {
+                if !matches!(self.value_schema()?.ty(result)?, ValueType::DynamicBytes) {
+                    return Err(DataError::WrongKind);
+                }
+                return self
+                    .concat_bytes(heap, types[0], *child, slots[0], None)?
+                    .map(ManagedSlot::Reference)
+                    .ok_or(DataError::AddressSpaceExhausted);
+            }
+            let ManagedSlot::Scalar(maximum) = slots[1] else {
                 return Err(DataError::WrongKind);
             };
-            let reference = self.reference(heap, handle, DataKind::Composite(types[0]))?;
-            let (variant, fields) = self.composite_fields_iter(heap, reference, types[0])?;
-            if variant.is_some() {
+            if maximum.kind() != ScalarKind::I64 {
                 return Err(DataError::WrongKind);
             }
-            let mut parts = Vec::new();
-            parts
-                .try_reserve_exact(fields.len())
-                .unwrap_or_else(|_| std::process::abort());
-            let mut total = 0usize;
-            let mut nonempty = 0usize;
-            let mut shared = None;
-            for field in fields {
-                let DecodedSlot::Reference(reference, kind) =
-                    self.decode_slot_field(heap, child, field)?
-                else {
-                    return Err(DataError::WrongKind);
-                };
-                let (length, _) = self.checked_byte_reference_fields(heap, reference, kind)?;
-                total = total
-                    .checked_add(length)
-                    .filter(|n| *n <= i64::MAX as usize)
-                    .ok_or(DataError::AddressSpaceExhausted)?;
-                if length != 0 {
-                    nonempty += 1;
-                    shared = Some((reference, kind));
-                }
-                parts.push((reference, length));
+            let handle = match usize::try_from(maximum.bits() as i64) {
+                Ok(limit) => self.concat_bytes(heap, types[0], *child, slots[0], Some(limit))?,
+                Err(_) => None,
+            };
+            let bytes = handle.map(ManagedSlot::Reference);
+            let option = self.create_composite(
+                heap,
+                result,
+                Some(u32::from(bytes.is_some())),
+                bytes.as_slice(),
+            );
+            if let Some(handle) = handle {
+                self.release(heap, handle)?;
             }
-            if total == 0 {
-                shared = parts
-                    .first()
-                    .map(|(reference, _)| (*reference, DataKind::Bytes(0)));
-            }
-            if nonempty <= 1
-                && let Some((reference, kind)) = shared
-            {
-                return self.root(heap, reference, kind).map(ManagedSlot::Reference);
-            }
-            let mut bytes = Vec::new();
-            bytes
-                .try_reserve_exact(total)
-                .unwrap_or_else(|_| std::process::abort());
-            // No allocation/GC can move these borrowed inputs during copying.
-            for (reference, length) in parts {
-                let mut fields = heap.fields_iter(reference)?;
-                fields.next();
-                bytes.extend(packed_bytes_from(fields, length, 0));
-            }
-            return self
-                .create_bytes(heap, total as u64, &bytes)
-                .map(ManagedSlot::Reference);
+            return option.map(ManagedSlot::Reference);
         }
         if op == BytesLength {
             let ManagedSlot::Reference(handle) = slots[0] else {
@@ -369,6 +341,76 @@ impl ManagedData {
             bytes.len() as u64,
             &bytes,
         )?))
+    }
+
+    // Resolve and measure each part before allocating the output. None means
+    // the caller's bound was exceeded, including when the total would overflow.
+    fn concat_bytes(
+        &mut self,
+        heap: &mut DomainHeap,
+        input: usize,
+        child: usize,
+        source: ManagedSlot,
+        limit: Option<usize>,
+    ) -> Result<Option<ManagedHandle>, DataError> {
+        let ManagedSlot::Reference(handle) = source else {
+            return Err(DataError::WrongKind);
+        };
+        let reference = self.reference(heap, handle, DataKind::Composite(input))?;
+        let (variant, fields) = self.composite_fields_iter(heap, reference, input)?;
+        if variant.is_some() {
+            return Err(DataError::WrongKind);
+        }
+        let mut parts = Vec::new();
+        parts
+            .try_reserve_exact(fields.len())
+            .unwrap_or_else(|_| std::process::abort());
+        let mut total = 0usize;
+        let mut nonempty = 0usize;
+        let mut shared = None;
+        for field in fields {
+            let DecodedSlot::Reference(reference, kind) =
+                self.decode_slot_field(heap, child, field)?
+            else {
+                return Err(DataError::WrongKind);
+            };
+            let (length, _) = self.checked_byte_reference_fields(heap, reference, kind)?;
+            if let Some(maximum) = limit
+                && length > maximum - total
+            {
+                return Ok(None);
+            }
+            total = total
+                .checked_add(length)
+                .filter(|n| *n <= i64::MAX as usize)
+                .ok_or(DataError::AddressSpaceExhausted)?;
+            if length != 0 {
+                nonempty += 1;
+                shared = Some((reference, kind));
+            }
+            parts.push((reference, length));
+        }
+        if total == 0 {
+            shared = parts
+                .first()
+                .map(|(reference, _)| (*reference, DataKind::Bytes(0)));
+        }
+        if nonempty <= 1
+            && let Some((reference, kind)) = shared
+        {
+            return self.root(heap, reference, kind).map(Some);
+        }
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(total)
+            .unwrap_or_else(|_| std::process::abort());
+        // No allocation/GC can move these borrowed inputs during copying.
+        for (reference, length) in parts {
+            let mut fields = heap.fields_iter(reference)?;
+            fields.next();
+            bytes.extend(packed_bytes_from(fields, length, 0));
+        }
+        self.create_bytes(heap, total as u64, &bytes).map(Some)
     }
 
     fn bytes_query(

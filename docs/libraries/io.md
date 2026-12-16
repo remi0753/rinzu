@@ -43,7 +43,13 @@ Open modes are `openRead(path)` and `openWrite(path)`. A path is a nonempty Stri
 
 `await read(file,maximum)` returns `ReadChunk` with `data: ByteArray` and `eof: Bool`. Request between 1 and 65536 bytes. Consume actual returned bytes and use the EOF flag; a request does not promise to fill its buffer.
 
-`await write(file,data)` can return a partial byte count. `writeAll` advances through partial writes. Individual native operations are bounded to 64 KiB; follow the public API's input limits rather than assuming arbitrary-size operations. Flush is normal stream flushing, not a crash-durability guarantee.
+`await write(file,data)` can return a partial byte count. `writeAll` advances through partial writes. Both accept at most 64 KiB per request.
+
+For larger buffers, `await writeChunks(file, data)` splits the input into
+requests of at most 64 KiB and returns the total byte count. Keep exclusive
+use of the handle until completion. If a write fails or is cancelled, a
+prefix may already have been written. The caller owns flushing and closing
+the file. Use `replaceBytes` for atomic replacement.
 
 `standardInput()` and `standardOutput()` acquire owned File handles for binary pipes or terminals. Use byte APIs to preserve NUL and arbitrary binary content. For simple value display, use `rinzu.stdio`.
 

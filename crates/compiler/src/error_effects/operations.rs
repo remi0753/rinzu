@@ -103,8 +103,8 @@ fn data_errors(checked: &CheckedModule, operation: crate::DataOperation) -> Lang
     // contract here. Invalid collection indices return Option; overflow in ordinary
     // arithmetic remains a trap.
     match operation {
-        ErrorWithCauseOption | NativeStatus | ParseInt | Utf8Decode | ShiftLeft | ShiftRight
-        | CheckedAdd | CheckedSub | CheckedMul => language::one(Tag::Any),
+        ErrorWithCauseOption | NativeStatus | ParseInt | StringRepeat | Utf8Decode | ShiftLeft
+        | ShiftRight | CheckedAdd | CheckedSub | CheckedMul => language::one(Tag::Any),
         ListAppend | ListConcatAll | MapInsert => {
             language::one(Tag::Named(operation.length_overflow().unwrap().into()))
         }
@@ -129,6 +129,7 @@ fn data_errors(checked: &CheckedModule, operation: crate::DataOperation) -> Lang
         | BytesSlice
         | BytesConcat
         | BytesConcatAll
+        | BytesConcatAllWithLimit
         | BytesPackInt64LE
         | BytesCopy
         | BytesXor
@@ -153,6 +154,9 @@ fn data_errors(checked: &CheckedModule, operation: crate::DataOperation) -> Lang
         | StringGet
         | StringSlice
         | StringFind
+        | StringCount
+        | StringAfterLast
+        | ListSlice
         | StringSplit
         | StringIsEmpty
         | StringContains

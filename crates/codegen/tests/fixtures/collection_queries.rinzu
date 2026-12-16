@@ -12,9 +12,55 @@ fn main() nothrow {
     if rinzu.list.indexOf(nested, [2, 3]) != Option<Int>.Some(value: 1) || rinzu.list.count(nested, [1]) != 2 {
         panic("structural equality");
     }
+    if rinzu.list.drop(nested, 1) != [[2, 3], [1]]
+        || rinzu.list.drop(nested, -1) != nested
+        || rinzu.list.take(nested, 9223372036854775807) != nested
+        || !rinzu.list.isEmpty(rinzu.list.take(nested, -1))
+        || !rinzu.list.isEmpty(rinzu.list.drop(nested, 9223372036854775807)) {
+        panic("bounded list ranges");
+    }
+    let indexed = rinzu.list.mapIndexed(
+        ["a", "b", "c"],
+        fn (index: Int, item: String) nothrow -> String {
+            return f"{index}{item}";
+        }
+    );
+    let selected = rinzu.list.filterMap(
+        indexed,
+        fn (item: String) nothrow -> Option<String> {
+            if item == "1b" {
+                return Option<String>.None();
+            }
+            return Option<String>.Some(value: item);
+        }
+    );
+    if selected != ["0a", "2c"] || indexed != ["0a", "1b", "2c"] {
+        panic("ordered indexed and optional transforms");
+    }
     let bytes = [rinzu.bytes.from(b"a"), rinzu.bytes.from(b"b")];
     if !rinzu.list.contains(bytes, rinzu.bytes.from(b"b")) {
         panic("binary content equality");
+    }
+    let empty: List<ByteArray> = [];
+    if rinzu.bytes.concatAllWithLimit(bytes, 2) != Option<ByteArray>.Some(value: rinzu.bytes.from(b"ab"))
+        || rinzu.bytes.concatAllWithLimit(bytes, 1) != Option<ByteArray>.None()
+        || rinzu.bytes.concatAllWithLimit([rinzu.bytes.from(b"a")], 0) != Option<ByteArray>.None()
+        || rinzu.bytes.concatAllWithLimit(empty, 0) != Option<ByteArray>.Some(value: rinzu.bytes.from(b""))
+        || rinzu.bytes.concatAllWithLimit(empty, -1) != Option<ByteArray>.None() {
+        panic("bounded byte concatenation");
+    }
+    try {
+        var many = bytes;
+        while rinzu.list.length(many) < 512 {
+            many = rinzu.list.concatAll([many, many]);
+        }
+        if rinzu.bytes.concatAllWithLimit(many, 511) != Option<ByteArray>.None()
+            || rinzu.bytes.concatAllWithLimit(many, 512) != Option<ByteArray>.Some(value: rinzu.bytes.concatAll(many)) {
+            panic("byte concatenation across the cached prefix");
+        }
+    }
+    catch errors {
+        panic("unexpected byte part overflow");
     }
     let words = ["repeat", "日", "repeat", "日", "repeat"];
     let counts = rinzu.list.frequencies(words);

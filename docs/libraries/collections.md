@@ -4,29 +4,37 @@ Import `rinzu.list` or `rinzu.map` and qualify calls with the module name. Colle
 
 ## rinzu.list
 
-| Function                                         | Result                                                                    |
-| ------------------------------------------------ | ------------------------------------------------------------------------- |
-| `rinzu.list.length(List<T>)`                     | `Int`                                                                     |
-| `rinzu.list.isEmpty(List<T>)`                    | Whether the list has no elements                                          |
-| `rinzu.list.first(List<T>)` / `last(List<T>)`    | `Option<T>`. Both return `None` for an empty list                         |
-| `rinzu.list.contains(List<T>, T)`                | Whether an equal element exists                                           |
-| `rinzu.list.indexOf(List<T>, T)`                 | First equal element's zero-based index as `Option<Int>`                   |
-| `rinzu.list.count(List<T>, T)`                   | Number of equal elements as `Int`                                         |
-| `rinzu.list.findIndex(List<T>, fn (T) -> Bool)`  | First matching index as `Option<Int>`                                     |
-| `rinzu.list.countWhere(List<T>, fn (T) -> Bool)` | Number of matching elements as `Int`                                      |
-| `rinzu.list.take(List<T>, Int)`                  | Prefix of at most the given length. Nonpositive limits give an empty list |
-| `rinzu.list.frequencies(List<K>)`                | `Map<K, Int>` of occurrence counts in first-seen key order                |
-| `rinzu.list.get(List<T>, Int)`                   | `Option<T>`                                                               |
-| `rinzu.list.append(List<T>, T)`                  | `List<T>`                                                                 |
-| `rinzu.list.set(List<T>, Int, T)`                | `Option<List<T>>`                                                         |
-| `rinzu.list.remove(List<T>, Int)`                | `Option<List<T>>`                                                         |
-| `rinzu.list.map(List<T>, fn (T) -> U)`           | `List<U>` in input order                                                  |
-| `rinzu.list.filter(List<T>, fn (T) -> Bool)`     | Matching elements in input order                                          |
-| `rinzu.list.concatAll(List<List<T>>)`            | `List<T>` in part and element order                                       |
-| `rinzu.list.fold(List<T>, A, fn (A, T) -> A)`    | Accumulated result. An empty input returns the initial value              |
-| `rinzu.list.find(List<T>, fn (T) -> Bool)`       | First matching element as `Some`, or `None`                               |
-| `rinzu.list.any(List<T>, fn (T) -> Bool)`        | Whether any element matches. An empty input returns `false`               |
-| `rinzu.list.all(List<T>, fn (T) -> Bool)`        | Whether every element matches. An empty input returns `true`              |
+| Function                                             | Result                                                                              |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `rinzu.list.length(List<T>)`                         | `Int`                                                                               |
+| `rinzu.list.isEmpty(List<T>)`                        | Whether the list has no elements                                                    |
+| `rinzu.list.first(List<T>)` / `last(List<T>)`        | `Option<T>`. Both return `None` for an empty list                                   |
+| `rinzu.list.contains(List<T>, T)`                    | Whether an equal element exists                                                     |
+| `rinzu.list.indexOf(List<T>, T)`                     | First equal element's zero-based index as `Option<Int>`                             |
+| `rinzu.list.count(List<T>, T)`                       | Number of equal elements as `Int`                                                   |
+| `rinzu.list.findIndex(List<T>, fn (T) -> Bool)`      | First matching index as `Option<Int>`                                               |
+| `rinzu.list.countWhere(List<T>, fn (T) -> Bool)`     | Number of matching elements as `Int`                                                |
+| `rinzu.list.take(List<T>, Int)`                      | Prefix of at most the given length. Nonpositive limits give an empty list           |
+| `rinzu.list.drop(List<T>, Int)`                      | Suffix after skipping at most the given count. Nonpositive counts keep all elements |
+| `rinzu.list.frequencies(List<K>)`                    | `Map<K, Int>` of occurrence counts in first-seen key order                          |
+| `rinzu.list.get(List<T>, Int)`                       | `Option<T>`                                                                         |
+| `rinzu.list.append(List<T>, T)`                      | `List<T>`                                                                           |
+| `rinzu.list.set(List<T>, Int, T)`                    | `Option<List<T>>`                                                                   |
+| `rinzu.list.remove(List<T>, Int)`                    | `Option<List<T>>`                                                                   |
+| `rinzu.list.map(List<T>, fn (T) -> U)`               | `List<U>` in input order                                                            |
+| `rinzu.list.mapIndexed(List<T>, fn (Int, T) -> U)`   | Transform each zero-based index and element into a `List<U>`                        |
+| `rinzu.list.filterMap(List<T>, fn (T) -> Option<U>)` | Keep the values inside `Some` in input order and skip `None`                        |
+| `rinzu.list.filter(List<T>, fn (T) -> Bool)`         | Matching elements in input order                                                    |
+| `rinzu.list.concatAll(List<List<T>>)`                | `List<T>` in part and element order                                                 |
+| `rinzu.list.fold(List<T>, A, fn (A, T) -> A)`        | Accumulated result. An empty input returns the initial value                        |
+| `rinzu.list.find(List<T>, fn (T) -> Bool)`           | First matching element as `Some`, or `None`                                         |
+| `rinzu.list.any(List<T>, fn (T) -> Bool)`            | Whether any element matches. An empty input returns `false`                         |
+| `rinzu.list.all(List<T>, fn (T) -> Bool)`            | Whether every element matches. An empty input returns `true`                        |
+
+`take` and `drop` copy only the retained range and reuse an unchanged list.
+Use `drop(entries, n)` to evict a prefix in one operation. `mapIndexed`
+reserves the output size up front. `filterMap` runs the callback once per
+element and grows a single result buffer.
 
 `contains`, `indexOf` and `count` require `T: Equality`. Both index queries
 return `None` on a miss. `contains`, `indexOf` and `findIndex` stop as soon

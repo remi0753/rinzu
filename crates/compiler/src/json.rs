@@ -67,7 +67,10 @@ pub(crate) fn signature(op: DataOperation, arguments: &[Type], result: &Type) ->
         (JsonConstruct, [Type::Bool | Type::String | Type::Int])
         | (JsonFloatValue, [Type::Float])
         | (JsonNumber, [Type::String]) => value(result),
-        (JsonConstruct, [Type::List(element)]) => value(element) && value(result),
+        (JsonConstruct, [Type::List(element)]) => {
+            (value(element) || matches!(element.as_ref(), Type::Int | Type::String))
+                && value(result)
+        }
         (JsonConstruct, [Type::Map(key, element)]) => {
             **key == Type::String && value(element) && value(result)
         }

@@ -2,22 +2,23 @@
 
 The compiler supplies the modules below. Import a module to use its qualified name or give it an alias with `as`. The unqualified spellings listed below are available without imports.
 
-| Module           | Public functions                                                                                                                                                                                                        |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rinzu.error`    | `create`, `message`, `code`, `context`, `withContext`, `withCause`, `cause`, `cleanup`, `sourceFileId`, `sourceStartByte`, `sourceEndByte`, `nativeStatus`                                                              |
-| `rinzu.string`   | `length`, `isEmpty`, `get`, `slice`, `find`, `split`, `join`, `contains`, `startsWith`, `endsWith`, `containsAny`, `allIn`, `trimAscii`, `lowerAscii`, `upperAscii`, `utf8ByteLength`, `encodeUtf8`, `decodeUtf8`       |
-| `rinzu.bytes`    | `from`, `byteLength`, `length`, `get`, `slice`, `concat`, `concatAll`, `copy`, `xor`, `findAny`, `findNotAny`, `containsAny`, `allIn`, `trim`, `lowerAscii`                                                             |
-| `rinzu.number`   | `parseInt`, `tryParseInt`, `formatInt`, `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shiftLeft`, `shiftRight`, `wrappingAdd`, `wrappingSub`, `wrappingMul`, `checkedAdd`, `checkedSub`, `checkedMul`, `abs`, `sqrt`, `isNaN` |
-| `rinzu.future`   | `isReady`, `cancel`, `timeout`                                                                                                                                                                                          |
-| `rinzu.native`   | `completed`, `transferred`, `checkStatus`                                                                                                                                                                               |
-| `rinzu.shutdown` | `request`, alongside the existing SDK exports                                                                                                                                                                           |
-| `rinzu.core`     | `panic`                                                                                                                                                                                                                 |
+| Module           | Public functions                                                                                                                                                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rinzu.error`    | `create`, `message`, `code`, `context`, `withContext`, `withCause`, `cause`, `cleanup`, `sourceFileId`, `sourceStartByte`, `sourceEndByte`, `nativeStatus`                                                                                        |
+| `rinzu.string`   | `length`, `isEmpty`, `get`, `slice`, `find`, `split`, `count`, `afterLast`, `repeat`, `join`, `contains`, `startsWith`, `endsWith`, `containsAny`, `allIn`, `trimAscii`, `lowerAscii`, `upperAscii`, `utf8ByteLength`, `encodeUtf8`, `decodeUtf8` |
+| `rinzu.bytes`    | `from`, `byteLength`, `length`, `get`, `slice`, `concat`, `concatAll`, `concatAllWithLimit`, `copy`, `xor`, `findAny`, `findNotAny`, `containsAny`, `allIn`, `trim`, `lowerAscii`                                                                 |
+| `rinzu.number`   | `parseInt`, `tryParseInt`, `formatInt`, `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shiftLeft`, `shiftRight`, `wrappingAdd`, `wrappingSub`, `wrappingMul`, `checkedAdd`, `checkedSub`, `checkedMul`, `abs`, `sqrt`, `isNaN`                           |
+| `rinzu.future`   | `isReady`, `cancel`, `timeout`                                                                                                                                                                                                                    |
+| `rinzu.native`   | `completed`, `transferred`, `checkStatus`                                                                                                                                                                                                         |
+| `rinzu.shutdown` | `request`, alongside the existing SDK exports                                                                                                                                                                                                     |
+| `rinzu.core`     | `panic`                                                                                                                                                                                                                                           |
 
 Use `rinzu.io.readSize` for packaged resource size and `rinzu.process.setExitStatus` for process exit status.
 
 List and Map operations are documented in the [collection API reference](collections.md).
 Use `rinzu.option.require(value, message)` to unwrap an `Option<T>` or raise
-an Error with the supplied message when it is `None`.
+an Error with the supplied message when it is `None`. Use
+`rinzu.option.requireWithCode(value, code, message)` to choose the Error code.
 
 ## Text and binary data
 
@@ -27,6 +28,9 @@ an Error with the supplied message when it is `None`.
 | `rinzu.string.get(String, Int)` / `rinzu.string.slice(String, Int, Int)`                      | Option<String>                                |
 | `rinzu.string.find(String, String, Int)`                                                      | Option<Int>                                   |
 | `rinzu.string.split(String, String)`                                                          | List<String>                                  |
+| `rinzu.string.count(text, needle)`                                                            | Int                                           |
+| `rinzu.string.afterLast(text, separator)`                                                     | String                                        |
+| `rinzu.string.repeat(text, count)`                                                            | String                                        |
 | `rinzu.string.isEmpty(String)`                                                                | Bool                                          |
 | `rinzu.string.contains(text, needle)` / `startsWith(text, needle)` / `endsWith(text, needle)` | Bool                                          |
 | `rinzu.string.containsAny(text, characters)` / `allIn(text, characters)`                      | Bool                                          |
@@ -40,12 +44,29 @@ an Error with the supplied message when it is `None`.
 | `rinzu.bytes.get(ByteArray, Int)`                                                             | Option<CUInt8>                                |
 | `rinzu.bytes.slice(ByteArray, Int, Int)`                                                      | Option<ByteArray>                             |
 | `rinzu.bytes.concat(ByteArray, ByteArray)` / `rinzu.bytes.concatAll(List<ByteArray>)`         | ByteArray                                     |
+| `rinzu.bytes.concatAllWithLimit(List<ByteArray>, Int)`                                        | Option<ByteArray>                             |
 | `rinzu.bytes.copy(ByteArray)` / `rinzu.bytes.xor(ByteArray, CUInt8)`                          | ByteArray                                     |
 
 ### String queries and transformations
 
 `contains`, `startsWith`, and `endsWith` match literal strings, including embedded NUL.
 An empty needle matches every string. Use `find` when you also need the scalar index.
+
+`count` counts non-overlapping matches from left to right without constructing
+substrings. An empty needle gives zero. For LF-delimited editor text,
+`count(text, "\n") + 1` includes an empty final line, even for an empty document.
+
+`afterLast` returns the suffix after the rightmost occurrence of a separator.
+A trailing separator gives an empty string. An absent or empty separator leaves
+the input unchanged. For example, `afterLast("aaa", "aa")` returns `""`.
+
+`repeat` concatenates the input the requested number of times. Nonpositive
+counts give an empty string. A byte length that would overflow Int raises an Error.
+
+`rinzu.bytes.concatAllWithLimit(parts, maxBytes)` measures the parts before
+allocating the combined buffer. A negative limit or a total above the limit
+returns `None`. Otherwise the result is `Some(concatAll(parts))`, including
+an empty buffer when the list is empty and the limit is zero.
 
 `containsAny` tests whether at least one scalar of the input occurs in the second
 String. `allIn` tests every scalar. The empty input gives `false` and `true`, respectively.
@@ -99,6 +120,12 @@ In `rinzu.number`, `bitAnd/Or/Xor/Not`, `shiftLeft/Right`, `wrappingAdd/Sub/Mul`
 Import the source SDK `rinzu.int` for `minimum(a, b)`, `maximum(a, b)`,
 `between(value, low, high)`, and `clamp(value, low, high)`. Bounds are inclusive.
 `between` returns false for reversed bounds. `clamp` raises an Error for reversed bounds.
+
+Use `rinzu.int.validRange(start, end, length)` for half-open indices satisfying
+`0 <= start <= end <= length`. When you have an offset and a count, use
+`rinzu.int.validSpan(offset, size, length)`. It rejects negative values and
+checks the available space without adding untrusted integers. Both allow an
+empty range at the end.
 
 `rinzu.number.tryParseInt(text)` accepts the same decimal syntax as `parseInt`.
 An optional ASCII sign must be followed by one or more ASCII decimal digits.

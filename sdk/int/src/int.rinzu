@@ -19,6 +19,16 @@ fn between(value: Int, low: Int, high: Int) nothrow -> Bool {
     return low <= value && value <= high;
 }
 
+/// Validate a half-open range without subtracting potentially untrusted offsets.
+fn validRange(start: Int, end: Int, length: Int) nothrow -> Bool {
+    return start >= 0 && start <= end && end <= length;
+}
+
+/// Validate [offset, offset + size) without overflowing on the addition.
+fn validSpan(offset: Int, size: Int, length: Int) nothrow -> Bool {
+    return offset >= 0 && size >= 0 && offset <= length && size <= length - offset;
+}
+
 /// Limit the value to the inclusive interval. Reversed bounds raise an Error.
 fn clamp(value: Int, low: Int, high: Int) throws(Error) -> Int {
     if low > high {
@@ -59,6 +69,8 @@ fn hexDigit(value: Int) nothrow -> Option<Int> {
 export minimum;
 export maximum;
 export between;
+export validRange;
+export validSpan;
 export clamp;
 export sum;
 export hexDigit;

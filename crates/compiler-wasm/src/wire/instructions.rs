@@ -231,6 +231,9 @@ pub(super) fn encode(
                 | Intrinsic::StringUpperAscii
                 | Intrinsic::StringTrimAscii
                 | Intrinsic::StringJoin
+                | Intrinsic::StringCount
+                | Intrinsic::StringAfterLast
+                | Intrinsic::StringRepeat
                 | Intrinsic::TryParseInt),
             arguments,
             ..
@@ -251,6 +254,7 @@ pub(super) fn encode(
                 | Intrinsic::MapBufferIncrement
                 | Intrinsic::ListIndex
                 | Intrinsic::ListCount
+                | Intrinsic::ListSlice
                 | Intrinsic::MapContainsKey
                 | Intrinsic::MapBufferIndex
                 | Intrinsic::ListGet

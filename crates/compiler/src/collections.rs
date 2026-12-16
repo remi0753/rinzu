@@ -15,6 +15,9 @@ pub(crate) const LIST_SYMBOLS: &[&str] = &[
     "findIndex",
     "countWhere",
     "take",
+    "drop",
+    "mapIndexed",
+    "filterMap",
     "frequencies",
     "get",
     "append",
@@ -103,23 +106,11 @@ fn countWhere<T>(values: List<T>, predicate: fn (T) -> Bool) -> Int {
 }
 
 fn take<T>(values: List<T>, limit: Int) nothrow -> List<T> {
-    if limit >= lengthList(values) {
-        return values;
-    }
-    let empty: List<T> = [];
-    if limit <= 0 {
-        return empty;
-    }
-    var output = reserveList(empty, limit);
-    var remaining = limit;
-    for value in values {
-        output = pushList(output, value);
-        remaining = remaining - 1;
-        if remaining == 0 {
-            break;
-        }
-    }
-    return finish(output);
+    return sliceList(values, 0, limit);
+}
+
+fn drop<T>(values: List<T>, count: Int) nothrow -> List<T> {
+    return sliceList(values, count, lengthList(values));
 }
 
 fn frequencies<K: Key>(values: List<K>) nothrow -> Map<K, Int> {
@@ -139,6 +130,30 @@ fn map<T, U>(values: List<T>, transform: fn (T) -> U) -> List<U> {
     var output = reserveList(empty, lengthList(values));
     for value in values {
         output = pushList(output, transform(value));
+    }
+    return finish(output);
+}
+
+fn mapIndexed<T, U>(values: List<T>, transform: fn (Int, T) -> U) -> List<U> {
+    let empty: List<U> = [];
+    var output = reserveList(empty, lengthList(values));
+    var index = 0;
+    for value in values {
+        output = pushList(output, transform(index, value));
+        index = index + 1;
+    }
+    return finish(output);
+}
+
+fn filterMap<T, U>(values: List<T>, transform: fn (T) -> Option<U>) -> List<U> {
+    var output: List<U> = [];
+    for value in values {
+        switch transform(value) {
+            case Option.Some(item): {
+                output = pushList(output, item);
+            }
+            case Option.None: {}
+        }
     }
     return finish(output);
 }
@@ -243,6 +258,10 @@ fn prelude() -> &'static Module {
                 "findIndex" => "rinzu.list::findIndex",
                 "countWhere" => "rinzu.list::countWhere",
                 "take" => "rinzu.list::take",
+                "drop" => "rinzu.list::drop",
+                "sliceList" => crate::DataOperation::ListSlice.name(),
+                "mapIndexed" => "rinzu.list::mapIndexed",
+                "filterMap" => "rinzu.list::filterMap",
                 "frequencies" => "rinzu.list::frequencies",
                 "emptyMap" => "rinzu.map::isEmpty",
                 "getList" => crate::DataOperation::ListGet.name(),

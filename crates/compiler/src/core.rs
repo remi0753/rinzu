@@ -29,6 +29,9 @@ pub(crate) const PUBLIC_MODULES: &[(&str, &[(&str, &str)])] = &[
             ("slice", "stringSlice"),
             ("find", "stringFind"),
             ("split", "stringSplit"),
+            ("count", "stringCount"),
+            ("afterLast", "stringAfterLast"),
+            ("repeat", "stringRepeat"),
             ("isEmpty", "stringIsEmpty"),
             ("contains", "stringContains"),
             ("startsWith", "stringStartsWith"),
@@ -55,6 +58,7 @@ pub(crate) const PUBLIC_MODULES: &[(&str, &[(&str, &str)])] = &[
             ("slice", "bytesSlice"),
             ("concat", "bytesConcat"),
             ("concatAll", "bytesConcatAll"),
+            ("concatAllWithLimit", "bytesConcatAllWithLimit"),
             ("packInt64LE", "bytesPackInt64LE"),
             ("copy", "bytesCopy"),
             ("xor", "bytesXor"),
@@ -164,6 +168,7 @@ pub(crate) fn data_signature(op: crate::DataOperation, input: &Type) -> Option<(
         (ListAppend | ListBufferAppend, Type::List(element)) => {
             (vec![input.clone(), *element.clone()], input.clone())
         }
+        (ListSlice, Type::List(_)) => (vec![input.clone(), Type::Int, Type::Int], input.clone()),
         (ListBufferReserve, Type::List(_)) => (vec![input.clone(), Type::Int], input.clone()),
         (ListConcatAll, Type::List(part)) if matches!(part.as_ref(), Type::List(_)) => {
             (vec![input.clone()], *part.clone())
@@ -212,6 +217,9 @@ pub(crate) fn data_signature(op: crate::DataOperation, input: &Type) -> Option<(
         (BytesConcatAll, Type::List(element)) if **element == Type::Bytes => {
             (vec![input.clone()], Type::Bytes)
         }
+        (BytesConcatAllWithLimit, Type::List(element)) if **element == Type::Bytes => {
+            (vec![input.clone(), Type::Int], option(&Type::Bytes))
+        }
         (BytesPackInt64LE, Type::List(element)) if **element == Type::Int => {
             (vec![input.clone()], Type::Bytes)
         }
@@ -255,6 +263,9 @@ pub(crate) fn data_signature(op: crate::DataOperation, input: &Type) -> Option<(
             vec![Type::String, Type::String, Type::Int],
             option(&Type::Int),
         ),
+        (StringCount, Type::String) => (vec![Type::String, Type::String], Type::Int),
+        (StringAfterLast, Type::String) => (vec![Type::String, Type::String], Type::String),
+        (StringRepeat, Type::String) => (vec![Type::String, Type::Int], Type::String),
         (StringSplit, Type::String) => (
             vec![Type::String, Type::String],
             Type::List(Box::new(Type::String)),

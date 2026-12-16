@@ -1,4 +1,5 @@
 import rinzu.io;
+import rinzu.string;
 import rinzu.stdio;
 import rinzu.bytes as bytesApi;
 import rinzu.core;
@@ -19,8 +20,27 @@ fn chunk(result: rinzu.io.ReadChunk) -> rinzu.io.ReadChunk {
     return result;
 }
 
+async fn chunkedWrites() {
+    let data = rinzu.string.encodeUtf8(rinzu.string.repeat("日", 43691));
+    let output = await rinzu.io.openWrite("chunked.bin");
+    try {
+        if await rinzu.io.writeChunks(output, bytesApi.from(b"")) != 0
+            || await rinzu.io.writeChunks(output, data) != 131073 {
+            rinzu.core.panic("wrong chunk length");
+        }
+    }
+    finally {
+        okay(await rinzu.io.close(output));
+    }
+    if await rinzu.io.readBytes("chunked.bin", 131073) != data {
+        rinzu.core.panic("chunked write lost bytes");
+    }
+    okay(await rinzu.io.remove("chunked.bin"));
+}
+
 async fn main() {
     try {
+        await chunkedWrites();
         let data = bytesApi.from(b"\x00\xff\x01\x7fabc");
         let empty: List<CUInt8> = [];
         let start = rinzu.io.monotonicMillis();

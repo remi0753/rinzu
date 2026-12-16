@@ -46,6 +46,48 @@ static size_t rinzu_text_match(const rinzu_managed_value_t *text,
   }
   return SIZE_MAX;
 }
+/* The one-byte case includes LF and NUL. A simple reduction lets the compiler
+   vectorize the scan without allocating a list of matching substrings. */
+static int64_t rinzu_text_count(const rinzu_managed_value_t *text,
+                                const rinzu_managed_value_t *needle) {
+  if (!needle->length)
+    return 0;
+  int64_t count = 0;
+  if (needle->length == 1) {
+    for (size_t i = 0; i < text->length; ++i)
+      count += text->bytes[i] == needle->bytes[0];
+  } else {
+    size_t start = 0, hit;
+    while ((hit = rinzu_text_match(text, needle, start)) != SIZE_MAX) {
+      ++count;
+      start = hit + needle->length;
+    }
+  }
+  return count;
+}
+
+static int64_t rinzu_text_after_last(RinzuContext *context, rinzu_managed_data_t *data,
+                                     const rinzu_managed_value_t *text,
+                                     const rinzu_managed_value_t *separator) {
+  if (!separator->length || separator->length > text->length)
+    return (int64_t)text->identity;
+  size_t end = text->length;
+  while (end >= separator->length) {
+    const unsigned char *start = text->bytes + (end - separator->length);
+    if (*start == separator->bytes[0] &&
+        (separator->length == 1 || !memcmp(start, separator->bytes, separator->length))) {
+      const size_t length = text->length - end;
+      const unsigned char *bytes = text->bytes + end;
+      const size_t scalars =
+          text->scalar_length == text->length ? length : rinzu_utf8_scalar_length(bytes, length);
+      context->allocations++;
+      return (int64_t)rinzu_managed_string_copy_owned(data, bytes, length, scalars);
+    }
+    --end;
+  }
+  return (int64_t)text->identity;
+}
+
 /* Read one scalar from a managed String whose UTF-8 was validated at creation. */
 static uint32_t rinzu_text_scalar(const unsigned char *bytes, size_t *offset) {
   uint32_t value = bytes[(*offset)++];
@@ -256,10 +298,35 @@ static int64_t rinzu_text_operation(RinzuContext *context, rinzu_managed_data_t 
       }
       if (operation == RINZU_DATA_STRING_IS_EMPTY)
         return text->length == 0;
-      if (operation >= RINZU_DATA_STRING_CONTAINS && operation <= RINZU_DATA_STRING_ALL_IN) {
+      if (operation == RINZU_DATA_STRING_REPEAT) {
+        size_t times = (int64_t)bits[1] > 0 ? (size_t)bits[1] : 0;
+        if (times == 1 || !text->length)
+          return (int64_t)text->identity;
+        if (times > INT64_MAX / text->length)
+          return rinzu_data_failure(context, 203, "repeated string too long", "stringRepeat");
+        size_t length = times * text->length;
+        rinzu_managed_value_t *out =
+            rinzu_managed_string_allocate_owned(data, length, times * text->scalar_length);
+        if (length) {
+          memcpy(out->bytes, text->bytes, text->length);
+          for (size_t done = text->length; done < length;) {
+            size_t chunk = done < length - done ? done : length - done;
+            memcpy(out->bytes + done, out->bytes, chunk);
+            done += chunk;
+          }
+        }
+        context->allocations++;
+        return (int64_t)out->identity;
+      }
+      if ((operation >= RINZU_DATA_STRING_CONTAINS && operation <= RINZU_DATA_STRING_ALL_IN) ||
+          operation == RINZU_DATA_STRING_COUNT || operation == RINZU_DATA_STRING_AFTER_LAST) {
         const rinzu_managed_value_t *needle = resolved[1];
         if (!needle || needle->kind != RINZU_MANAGED_STRING || needle->scalar_length == SIZE_MAX)
           rinzu_failure_fatal();
+        if (operation == RINZU_DATA_STRING_COUNT)
+          return rinzu_text_count(text, needle);
+        if (operation == RINZU_DATA_STRING_AFTER_LAST)
+          return rinzu_text_after_last(context, data, text, needle);
         if (operation == RINZU_DATA_STRING_CONTAINS_ANY || operation == RINZU_DATA_STRING_ALL_IN)
           return rinzu_text_members(text, needle, operation == RINZU_DATA_STRING_CONTAINS_ANY);
         if (operation == RINZU_DATA_STRING_CONTAINS)
@@ -478,8 +545,8 @@ static uint64_t rinzu_error_prefix(rinzu_managed_data_t *data, const unsigned ch
   free(copy.bytes);
   return result;
 }
-static uint64_t rinzu_error_option(RinzuContext *context, rinzu_managed_data_t *data, size_t result,
-                                   int present, rinzu_managed_slot_t child) {
+static uint64_t rinzu_data_option(RinzuContext *context, rinzu_managed_data_t *data, size_t result,
+                                  int present, rinzu_managed_slot_t child) {
   uint64_t output = 0;
   if (rinzu_managed_composite(data, result, present, &child, (size_t)present, &output))
     rinzu_failure_fatal();
@@ -539,15 +606,15 @@ static int64_t rinzu_error_operation(RinzuContext *context, int64_t operation, s
       uint64_t field = operation == RINZU_DATA_ERROR_SOURCE_FILE    ? source.file
                        : operation == RINZU_DATA_ERROR_SOURCE_START ? source.start_byte
                                                                     : source.end_byte;
-      return (int64_t)rinzu_error_option(context, data, result, (int)source.present,
-                                         (rinzu_managed_slot_t){field, 0});
+      return (int64_t)rinzu_data_option(context, data, result, (int)source.present,
+                                        (rinzu_managed_slot_t){field, 0});
     }
     int optional = operation >= RINZU_DATA_ERROR_CODE_OPTION &&
                    operation <= RINZU_DATA_ERROR_WITH_CAUSE_OPTION;
     if (optional && (error->kind == RINZU_MANAGED_COMPOSITE ||
                      (operation == RINZU_DATA_ERROR_WITH_CAUSE_OPTION &&
                       rinzu_managed_find(data, bits[1])->kind == RINZU_MANAGED_COMPOSITE)))
-      return (int64_t)rinzu_error_option(context, data, result, 0, (rinzu_managed_slot_t){0});
+      return (int64_t)rinzu_data_option(context, data, result, 0, (rinzu_managed_slot_t){0});
     if (error->kind == RINZU_MANAGED_COMPOSITE) {
       if (operation == RINZU_DATA_ERROR_CLEANUP) {
         if (rinzu_managed_composite(data, result, -1, NULL, 0, &output))
@@ -556,15 +623,15 @@ static int64_t rinzu_error_operation(RinzuContext *context, int64_t operation, s
         return (int64_t)output;
       }
       if (operation == RINZU_DATA_ERROR_NATIVE_STATUS)
-        return (int64_t)rinzu_error_option(context, data, result, 0, (rinzu_managed_slot_t){0});
+        return (int64_t)rinzu_data_option(context, data, result, 0, (rinzu_managed_slot_t){0});
     }
     blob = rinzu_managed_error_blob(data, error);
     uint32_t count = (uint32_t)rinzu_error_integer(blob.bytes, 4);
     rinzu_error_node_t root = rinzu_error_node(blob.bytes, blob.length, count - 1);
     if (operation == RINZU_DATA_ERROR_CODE_OPTION) {
       free(blob.bytes);
-      return (int64_t)rinzu_error_option(context, data, result, 1,
-                                         (rinzu_managed_slot_t){(uint64_t)root.code, 0});
+      return (int64_t)rinzu_data_option(context, data, result, 1,
+                                        (rinzu_managed_slot_t){(uint64_t)root.code, 0});
     }
     if (operation == RINZU_DATA_ERROR_CONTEXT_OPTION) {
       output = rinzu_managed_string(data, root.context, root.context_length);
@@ -629,8 +696,8 @@ static int64_t rinzu_error_operation(RinzuContext *context, int64_t operation, s
       if (operation != RINZU_DATA_ERROR_NATIVE_STATUS)
         rinzu_failure_fatal();
       free(blob.bytes);
-      return (int64_t)rinzu_error_option(context, data, result, (int)root.native_present,
-                                         (rinzu_managed_slot_t){(uint64_t)root.native_status, 0});
+      return (int64_t)rinzu_data_option(context, data, result, (int)root.native_present,
+                                        (rinzu_managed_slot_t){(uint64_t)root.native_status, 0});
     }
     if (optional) {
       free(blob.bytes);
@@ -638,8 +705,8 @@ static int64_t rinzu_error_operation(RinzuContext *context, int64_t operation, s
       if (operation != RINZU_DATA_ERROR_CONTEXT_OPTION)
         (void)rinzu_managed_first_error_trace(data, output,
                                               rinzu_managed_error_trace(data, bits[0]));
-      return (int64_t)rinzu_error_option(context, data, result, 1,
-                                         (rinzu_managed_slot_t){output, 1});
+      return (int64_t)rinzu_data_option(context, data, result, 1,
+                                        (rinzu_managed_slot_t){output, 1});
     }
   }
   free(blob.bytes);
@@ -650,9 +717,11 @@ static int64_t rinzu_error_operation(RinzuContext *context, int64_t operation, s
 /* The operation entry has checked the Owner and every typed argument. Keep
    those resolutions local: this path cannot yield, reenter native code or GC. */
 /* Keep bulk traversal separate from the established byte operations. */
-static __attribute__((noinline)) int64_t
-rinzu_bytes_concat_all_cached(RinzuContext *context, rinzu_managed_data_t *data, size_t element,
-                              rinzu_managed_value_t *input) {
+static __attribute__((noinline)) int64_t rinzu_bytes_concat_all_cached(RinzuContext *context,
+                                                                       rinzu_managed_data_t *data,
+                                                                       size_t element,
+                                                                       rinzu_managed_value_t *input,
+                                                                       size_t maximum) {
   enum { RINZU_CONCAT_SAVED_PARTS = 256 };
   rinzu_managed_value_t *parts[RINZU_CONCAT_SAVED_PARTS];
   size_t total = 0, nonempty = 0, tail = 0;
@@ -660,8 +729,10 @@ rinzu_bytes_concat_all_cached(RinzuContext *context, rinzu_managed_data_t *data,
   for (size_t index = 0; index < input->count; ++index) {
     rinzu_managed_value_t *part = NULL;
     if (rinzu_managed_slot_resolve_owned(data, element, input->slots[index], &part) || !part ||
-        part->kind != RINZU_MANAGED_BYTES || part->length > (size_t)INT64_MAX - total)
+        part->kind != RINZU_MANAGED_BYTES)
       rinzu_failure_fatal();
+    if (part->length > maximum - total)
+      return 0;
     total += part->length;
     if (part->length) {
       shared = part;
@@ -701,12 +772,10 @@ rinzu_bytes_concat_all_cached(RinzuContext *context, rinzu_managed_data_t *data,
 
 /* Empty and single-element Lists need no pointer scratch or stack canary.
    Validate the same closed-schema boundary before selecting either path. */
-static __attribute__((noinline)) int64_t rinzu_bytes_concat_all(RinzuContext *context,
-                                                                rinzu_managed_data_t *data,
-                                                                size_t result,
-                                                                const uint64_t *types,
-                                                                rinzu_managed_value_t *input) {
-  if (!input)
+static __attribute__((noinline)) int64_t
+rinzu_bytes_concat_all(RinzuContext *context, rinzu_managed_data_t *data, size_t result,
+                       const uint64_t *types, rinzu_managed_value_t *input, size_t maximum) {
+  if (!input || input->collection_building)
     rinzu_failure_fatal();
   const rinzu_value_type_t *layout = &data->schema->types[types[0]];
   if (input->kind != RINZU_MANAGED_COMPOSITE || layout->kind != RINZU_VALUE_LIST ||
@@ -715,13 +784,13 @@ static __attribute__((noinline)) int64_t rinzu_bytes_concat_all(RinzuContext *co
       data->schema->types[result].kind != RINZU_VALUE_DYNAMIC_BYTES)
     rinzu_failure_fatal();
   if (input->count > 1)
-    return rinzu_bytes_concat_all_cached(context, data, layout->element, input);
+    return rinzu_bytes_concat_all_cached(context, data, layout->element, input, maximum);
   if (input->count) {
     rinzu_managed_value_t *part = NULL;
     if (rinzu_managed_slot_resolve_owned(data, layout->element, input->slots[0], &part) || !part ||
         part->kind != RINZU_MANAGED_BYTES || part->length > (size_t)INT64_MAX)
       rinzu_failure_fatal();
-    return (int64_t)part->identity;
+    return part->length <= maximum ? (int64_t)part->identity : 0;
   }
   rinzu_managed_value_t *value = rinzu_managed_bytes_allocate_owned(data, 0);
   context->allocations++;
@@ -1031,13 +1100,31 @@ static inline __attribute__((always_inline)) int64_t rinzu_aot_data_operation_ow
     context->allocations++;
     return (int64_t)value->identity;
   }
+  if (operation == RINZU_DATA_BYTES_CONCAT_ALL_WITH_LIMIT) {
+    const rinzu_value_type_t *option = &data->schema->types[result];
+    if (count != 2 || option->kind != RINZU_VALUE_ENUM || option->variant_count != 2 ||
+        option->variants[0].count || option->variants[1].count != 1 ||
+        data->schema->types[types[1]].kind != RINZU_VALUE_SCALAR ||
+        data->schema->types[types[1]].scalar_kind != RINZU_SCALAR_I64)
+      rinzu_failure_fatal();
+    size_t bytes = option->variants[1].types[0];
+    int64_t joined = (int64_t)bits[1] < 0 ? 0
+                                          : rinzu_bytes_concat_all(context, data, bytes, types,
+                                                                   resolved[0], bits[1]);
+    return (int64_t)rinzu_data_option(context, data, result, joined != 0,
+                                      (rinzu_managed_slot_t){(uint64_t)joined, 1});
+  }
   if (operation == RINZU_DATA_BYTES_XOR || operation == RINZU_DATA_BYTES_FIND_ANY ||
       operation == RINZU_DATA_BYTES_FIND_NOT_ANY || operation == RINZU_DATA_BYTES_LOWER_ASCII ||
       operation == RINZU_DATA_BYTES_CONTAINS_ANY || operation == RINZU_DATA_BYTES_ALL_IN ||
       operation == RINZU_DATA_BYTES_TRIM || operation == RINZU_DATA_BYTES_CONCAT_ALL ||
       operation == RINZU_DATA_BYTES_READ_INT64_LE) {
-    if (operation == RINZU_DATA_BYTES_CONCAT_ALL)
-      return rinzu_bytes_concat_all(context, data, result, types, resolved[0]);
+    if (operation == RINZU_DATA_BYTES_CONCAT_ALL) {
+      int64_t joined = rinzu_bytes_concat_all(context, data, result, types, resolved[0], INT64_MAX);
+      if (!joined)
+        rinzu_failure_fatal();
+      return joined;
+    }
     return rinzu_byte_operation(context, data, operation, result, types, bits, resolved);
   }
   if ((operation >= RINZU_DATA_LIST_CONCAT_ALL && operation <= RINZU_DATA_COLLECTION_FINISH) ||
@@ -1046,8 +1133,30 @@ static inline __attribute__((always_inline)) int64_t rinzu_aot_data_operation_ow
                                              (size_t)count, resolved[0]);
   if (operation >= RINZU_DATA_ERROR_CODE_OPTION && operation <= RINZU_DATA_ERROR_WITH_CAUSE_OPTION)
     return rinzu_error_operation(context, operation, result, bits);
-  if (operation >= RINZU_DATA_STRING_IS_EMPTY && operation <= RINZU_DATA_TRY_PARSE_INT)
+  if ((operation >= RINZU_DATA_STRING_IS_EMPTY && operation <= RINZU_DATA_TRY_PARSE_INT) ||
+      (operation >= RINZU_DATA_STRING_COUNT && operation <= RINZU_DATA_STRING_REPEAT))
     return rinzu_text_operation(context, data, operation, result, bits, resolved);
+  if (operation == RINZU_DATA_LIST_SLICE) {
+    const rinzu_managed_value_t *list = resolved[0];
+    if (count != 3 || input != result || layout->kind != RINZU_VALUE_LIST || !list ||
+        list->collection_building || types[1] != types[2] ||
+        data->schema->types[types[1]].kind != RINZU_VALUE_SCALAR ||
+        data->schema->types[types[1]].scalar_kind != RINZU_SCALAR_I64)
+      rinzu_failure_fatal();
+    size_t start = (int64_t)bits[1] > 0 ? (size_t)bits[1] : 0;
+    size_t end = (int64_t)bits[2] > 0 ? (size_t)bits[2] : 0;
+    if (end > list->count)
+      end = list->count;
+    if (!start && end == list->count)
+      return (int64_t)list->identity;
+    size_t length = start < end ? end - start : 0;
+    rinzu_managed_value_t *out = rinzu_managed_collection_allocate_owned(data, result, length);
+    if (length)
+      memcpy(out->slots, list->slots + start, length * sizeof(*out->slots));
+    out->count = length;
+    context->allocations++;
+    return (int64_t)out->identity;
+  }
   if (operation == RINZU_DATA_LIST_INDEX || operation == RINZU_DATA_LIST_COUNT) {
     if (count != 2 || layout->kind != RINZU_VALUE_LIST || types[1] != layout->element)
       rinzu_failure_fatal();

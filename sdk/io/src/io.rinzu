@@ -280,6 +280,35 @@ async fn writeAll(file: File, data: ByteArray) -> Int {
     throw problem(-7104, "io.writeAll.unreachable");
 }
 
+/// Write an arbitrary ByteArray using bounded native requests. The caller owns
+/// the file across all writes and decides when to flush or close it.
+async fn writeChunks(file: File, data: ByteArray) throws(Error) -> Int {
+    let length = bytesApi.length(data);
+    if length <= 65536 {
+        return await writeAll(file, data);
+    }
+    var offset = 0;
+    while offset < length {
+        var end = length;
+        if length - offset > 65536 {
+            end = offset + 65536;
+        }
+        switch bytesApi.slice(data, offset, end) {
+            case Option.Some(chunk): {
+                let written = await writeAll(file, chunk);
+                if written != end - offset {
+                    throw problem(-7104, "io.writeChunks");
+                }
+                offset = end;
+            }
+            case Option.None: {
+                throw problem(-7104, "io.writeChunks");
+            }
+        }
+    }
+    return offset;
+}
+
 async fn control(file: File, flushing: Bool, label: String) -> Int {
     let ready = Int(rawReadyStatus(file));
     if ready != 0 {
@@ -365,6 +394,7 @@ export installTemporary;
 export read;
 export write;
 export writeAll;
+export writeChunks;
 export flush;
 export close;
 export rename;

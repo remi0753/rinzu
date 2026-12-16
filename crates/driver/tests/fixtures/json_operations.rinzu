@@ -187,6 +187,15 @@ fn verifyLimits() {
 }
 
 fn checkValues() {
+    let integers = rinzu.json.intArray([-9223372036854775807 - 1, 0, 9223372036854775807]);
+    let strings = rinzu.json.stringArray(["", "\u{0}😀", "\"\\"]);
+    check(rinzu.json.stringify(integers) == "[-9223372036854775808,0,9223372036854775807]", "Int array");
+    check(rinzu.json.asInt(need(rinzu.json.at(integers, 2))) == 9223372036854775807, "array indexing");
+    check(rinzu.json.arrayLength(rinzu.json.intArray([])) == 0, "empty Int array");
+    check(rinzu.json.stringify(rinzu.json.stringArray([])) == "[]", "empty String array");
+    let roundTrip = rinzu.json.parse(rinzu.json.encode(strings));
+    check(rinzu.json.asString(need(rinzu.json.at(roundTrip, 1))) == "\u{0}😀", "String array UTF-8");
+    check(rinzu.json.asString(need(rinzu.json.at(roundTrip, 2))) == "\"\\", "String array escaping");
     let slice = fragment();
     let ignored = rinzu.json.parseString("[1,2,3]");
     check(rinzu.json.kind(slice) == rinzu.json.Kind.Object(), "retained subtree");

@@ -124,6 +124,11 @@ export function collection(operation, [source, argument, value]) {
     }
     case collectionOp.mapBufferIndex:
       return BigInt(source.index.get(keyId(argument)) ?? -1);
+    case collectionOp.listSlice: {
+      const start = argument > 0n ? Number(argument) : 0;
+      const end = value > 0n ? Number(value) : 0;
+      return !start && end >= source.length ? source : source.slice(start, end);
+    }
     case collectionOp.listIndex:
     case collectionOp.listCount: {
       const search = operation === collectionOp.listIndex;

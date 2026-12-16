@@ -149,7 +149,8 @@ terminates the Worker running a long call.
   `rinzu.future`, `rinzu.list`, `rinzu.map`, `rinzu.number`, `rinzu.shutdown`, `rinzu.stdio`,
   `rinzu.string`, and `rinzu.timer`. The error helpers cover creation, code,
   message, and cause. Alongside byte and scalar lengths, the playground supports
-  String predicates, ASCII case conversion and trimming, `join`, and
+  String predicates, ASCII case conversion and trimming, `join`, `count`,
+  `afterLast`, `repeat`, and
   `rinzu.number.tryParseInt`.
 
 `supplant`, native object files, and disk-installed SDKs remain outside the browser
