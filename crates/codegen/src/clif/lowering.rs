@@ -46,7 +46,7 @@ pub(super) fn define_function<M: Module>(
             let mut description = DataDescription::new();
             description.define(bytes.to_vec().into_boxed_slice());
             module.define_data(data, &description)?;
-            Some(module.declare_data_in_func(data, &mut context.func))
+            Some(isa::data_symbol(module, data, &mut context.func))
         };
         string_literals.insert(operation.result.as_ref().unwrap().id, address);
     }

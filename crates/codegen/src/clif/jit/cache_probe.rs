@@ -36,6 +36,15 @@ fn define(
         .iter()
         .map(|reloc| ModuleReloc::from_mach_reloc(reloc, &ctx.func, id))
         .collect::<Vec<_>>();
+    #[cfg(target_arch = "aarch64")]
+    for reloc in &relocs {
+        if matches!(
+            reloc.name,
+            cranelift_module::ModuleRelocTarget::User { namespace: 1, .. }
+        ) {
+            assert_eq!(reloc.kind, cranelift_codegen::binemit::Reloc::Abs8);
+        }
+    }
     module
         .define_function_bytes(
             id,
@@ -104,7 +113,7 @@ fn compile_with_cache_rebinds_functions_constants_and_source_locations() {
             let block = builder.create_block();
             builder.switch_to_block(block);
             builder.set_srcloc(location);
-            let global = module.declare_data_in_func(data, builder.func);
+            let global = isa::data_symbol(module, data, builder.func);
             let callee = module.declare_func_in_func(answer, builder.func);
             let address = builder
                 .ins()

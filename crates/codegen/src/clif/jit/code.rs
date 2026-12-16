@@ -196,7 +196,9 @@ impl AsyncJitCode {
                 }
             }
         }
-        self.check_local_distances(module)?;
+        if aot.target == Target::X86_64UnknownLinuxGnu {
+            self.check_local_distances(module)?;
+        }
         Ok(self.compile)
     }
 
@@ -209,13 +211,8 @@ impl AsyncJitCode {
                     let from = address + i128::from(reloc.offset);
                     let to =
                         module.get_address(&reloc.target).addr() as i128 + i128::from(reloc.addend);
-                    let distance = if reloc.kind == Reloc::Aarch64AdrPrelPgHi21 {
-                        (to & !0xfff) - (from & !0xfff)
-                    } else {
-                        to - from
-                    };
                     ensure!(
-                        i32::try_from(distance).is_ok(),
+                        i32::try_from(to - from).is_ok(),
                         "cached JIT relocation is out of range"
                     );
                 }
@@ -286,7 +283,7 @@ impl Lengths {
 
 impl Relocation {
     fn needs_local_range(&self) -> bool {
-        matches!(self.kind, Reloc::X86PCRel4 | Reloc::Aarch64AdrPrelPgHi21)
+        self.kind == Reloc::X86PCRel4
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -354,12 +351,11 @@ fn relocation_field(
     length: usize,
     prior_end: usize,
 ) -> Result<(usize, i64, bool)> {
+    // Exclude old AArch64 ADRP/ADD pairs from both image and function caches.
+    // The current process may place data outside their relocation range.
     let (width, correction, call) = match (target, kind) {
         (_, Reloc::Abs8) => (8, 0, false),
         (Target::Aarch64AppleDarwin, Reloc::Arm64Call) => (4, 0, true),
-        (Target::Aarch64AppleDarwin, Reloc::Aarch64AdrPrelPgHi21 | Reloc::Aarch64AddAbsLo12Nc) => {
-            (4, 0, false)
-        }
         (Target::X86_64UnknownLinuxGnu, Reloc::X86CallPCRel4 | Reloc::X86CallPLTRel4) => {
             (4, 4, true)
         }
@@ -373,6 +369,18 @@ fn relocation_field(
         "cached JIT relocation is outside its function"
     );
     Ok((offset + width, correction, call))
+}
+
+#[test]
+fn aarch64_cache_rejects_range_dependent_data_relocations() {
+    let target = Target::Aarch64AppleDarwin;
+    for kind in [Reloc::Aarch64AdrPrelPgHi21, Reloc::Aarch64AddAbsLo12Nc] {
+        assert!(relocation_field(target, kind, 0, 8, 0).is_err());
+    }
+    assert_eq!(
+        relocation_field(target, Reloc::Abs8, 0, 8, 0).unwrap(),
+        (8, 0, false)
+    );
 }
 
 fn libcall_is_available(libcall: LibCall) -> bool {

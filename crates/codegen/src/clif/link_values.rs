@@ -56,7 +56,7 @@ impl LinkValues {
         let data = module.declare_anonymous_data(false, false)?;
         Ok(Self {
             data,
-            symbol: module.declare_data_in_func(data, function),
+            symbol: isa::data_symbol(module, data, function),
             address: Cell::new(None),
             slots: RefCell::default(),
         })

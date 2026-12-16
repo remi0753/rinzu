@@ -1,8 +1,10 @@
 use anyhow::{Context, Result, anyhow};
+use cranelift_codegen::ir::{Function, GlobalValue, GlobalValueData};
 use cranelift_codegen::isa::{self, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
+use cranelift_module::{DataId, Module};
 use rinzu_abi::target::Target;
-use target_lexicon::Triple;
+use target_lexicon::{Architecture, Triple};
 
 fn flags(pic: bool) -> Result<settings::Flags> {
     let mut flags = settings::builder();
@@ -33,6 +35,25 @@ pub(crate) fn jit_isa() -> Result<OwnedTargetIsa> {
     // Cranelift's x86 JIT uses GOT entries and call veneers to reach symbols
     // outside the code mapping's PC-relative range.
     native_isa(cfg!(target_arch = "x86_64"))
+}
+
+/// The non-PIC AArch64 JIT maps code and constants independently. Even local
+/// data can exceed Cranelift's signed 32-bit ADRP page delta. Use a full
+/// address literal (Abs8), which the JIT binds at publication on every load.
+pub(super) fn data_symbol(
+    module: &impl Module,
+    data: DataId,
+    function: &mut Function,
+) -> GlobalValue {
+    let symbol = module.declare_data_in_func(data, function);
+    let isa = module.isa();
+    if matches!(isa.triple().architecture, Architecture::Aarch64(_))
+        && !isa.flags().is_pic()
+        && let GlobalValueData::Symbol { colocated, .. } = &mut function.global_values[symbol]
+    {
+        *colocated = false;
+    }
+    symbol
 }
 
 pub(super) fn aot_isa(target: Target) -> Result<OwnedTargetIsa> {
