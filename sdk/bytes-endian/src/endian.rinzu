@@ -29,6 +29,18 @@ fn packUIntLE(value: Int, width: Int) -> Option<ByteArray> {
     if width < 1 || width > 7 || value < 0 {
         return Option<ByteArray>.None();
     }
+    // A four-byte field is common in binary frames. Construct it in one
+    // fixed-size list without allocating an incremental append buffer.
+    if width == 4 {
+        if value > 0xffffffff {
+            return Option<ByteArray>.None();
+        }
+        return Option<ByteArray>.Some(
+            value: bytes.from(
+                [CUInt8(value % 256), CUInt8(value / 256 % 256), CUInt8(value / 65536 % 256), CUInt8(value / 16777216)]
+            )
+        );
+    }
     var remaining = value;
     var octets: List<CUInt8> = [];
     var index = 0;

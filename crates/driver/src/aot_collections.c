@@ -173,9 +173,22 @@ static int64_t rinzu_aot_collection_construction(RinzuContext *context, rinzu_ma
         rinzu_failure_fatal();
       return selected == SIZE_MAX ? -1 : (int64_t)(selected / 2);
     }
-    if (operation != RINZU_DATA_MAP_BUFFER_INSERT || count != 3 || types[2] != layout->value)
-      rinzu_failure_fatal();
-    rinzu_managed_slot_t value = {bits[2], rinzu_program_slot_references[types[2]]};
+    rinzu_managed_slot_t value;
+    if (operation == RINZU_DATA_MAP_BUFFER_INCREMENT) {
+      const rinzu_value_type_t *integer = &data->schema->types[layout->value];
+      if (count != 2 || integer->kind != RINZU_VALUE_SCALAR ||
+          integer->scalar_kind != RINZU_SCALAR_I64)
+        rinzu_failure_fatal();
+      /* One probe per input element. Counts cannot exceed the source list length. */
+      uint64_t previous = selected == SIZE_MAX ? 0 : source->slots[selected + 1].bits;
+      if (previous >= INT64_MAX)
+        rinzu_failure_fatal();
+      value = (rinzu_managed_slot_t){previous + 1, 0};
+    } else {
+      if (operation != RINZU_DATA_MAP_BUFFER_INSERT || count != 3 || types[2] != layout->value)
+        rinzu_failure_fatal();
+      value = (rinzu_managed_slot_t){bits[2], rinzu_program_slot_references[types[2]]};
+    }
     if (selected == SIZE_MAX) {
       if (!rinzu_collection_length_fits(source->count / 2, 1))
         return rinzu_aot_collection_overflow(context, rinzu_map_length_overflow, source->count / 2,

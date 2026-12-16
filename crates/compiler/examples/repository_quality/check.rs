@@ -2,7 +2,7 @@ use super::{diagnostics, is_source};
 use rinzu_compiler::{
     CompilationOptions, CompilerOptions, Diagnostic, FileId, FrontendArtifact, NativeCliInputs,
     SourceCache, SourceFile, SourceSnapshot, check_input, check_input_with_sources,
-    compile_source_with_options,
+    check_package_test_file, compile_source_with_options, find_manifest,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -50,6 +50,25 @@ fn library(path: &Path) -> Result<FrontendArtifact, Vec<Diagnostic>> {
         serde_json::to_string(&path.to_string_lossy()).unwrap()
     );
     check_overlays(&entry, [(entry.clone(), text.into_bytes())].into())
+}
+
+pub(super) fn entry(path: &Path) -> Result<FrontendArtifact, Vec<Diagnostic>> {
+    // Use the same entry and Error contract as `rinzu test` for package cases.
+    if path.to_string_lossy().ends_with(".test.rinzu")
+        && let Ok(manifest) = find_manifest(path)
+        && let Some(package) = manifest.parent()
+        && path.starts_with(package.join("tests"))
+    {
+        let mut cache = SourceCache::default();
+        let mut sources = SourceSnapshot::new(&mut cache, BTreeMap::new());
+        return check_package_test_file(package, path, &mut sources)
+            .map(|(_, artifact, _)| artifact);
+    }
+    match check_input(path, &options(), &NativeCliInputs::default()) {
+        Ok(context) => Ok(context.artifact),
+        Err(errors) if errors.iter().all(|error| error.code.as_str() == "RZ0404") => library(path),
+        Err(errors) => Err(errors),
+    }
 }
 
 fn diagnostic_lines(errors: &[Diagnostic]) -> String {
@@ -155,15 +174,7 @@ pub fn repository(root: &Path, files: &BTreeSet<PathBuf>) -> Result<(), String> 
             }
             continue;
         }
-        let result = check_input(&absolute, &options(), &NativeCliInputs::default())
-            .map(|context| context.artifact);
-        let result = match result {
-            Err(errors) if errors.iter().all(|error| error.code.as_str() == "RZ0404") => {
-                library(&absolute)
-            }
-            other => other,
-        };
-        match result {
+        match entry(&absolute) {
             Ok(artifact) => {
                 cover(
                     root,

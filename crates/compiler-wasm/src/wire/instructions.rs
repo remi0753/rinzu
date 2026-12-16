@@ -221,6 +221,26 @@ pub(super) fn encode(
         }
         DataOperation {
             kind:
+                kind @ (Intrinsic::StringIsEmpty
+                | Intrinsic::StringContains
+                | Intrinsic::StringStartsWith
+                | Intrinsic::StringEndsWith
+                | Intrinsic::StringContainsAny
+                | Intrinsic::StringAllIn
+                | Intrinsic::StringLowerAscii
+                | Intrinsic::StringUpperAscii
+                | Intrinsic::StringTrimAscii
+                | Intrinsic::StringJoin
+                | Intrinsic::TryParseInt),
+            arguments,
+            ..
+        } => {
+            packet.result(Opcode::Text, operation);
+            packet.byte(*kind as u8);
+            packet.values(arguments);
+        }
+        DataOperation {
+            kind:
                 kind @ (Intrinsic::MapLength
                 | Intrinsic::MapGet
                 | Intrinsic::MapInsert
@@ -228,6 +248,10 @@ pub(super) fn encode(
                 | Intrinsic::MapKeys
                 | Intrinsic::MapEntries
                 | Intrinsic::MapBufferInsert
+                | Intrinsic::MapBufferIncrement
+                | Intrinsic::ListIndex
+                | Intrinsic::ListCount
+                | Intrinsic::MapContainsKey
                 | Intrinsic::MapBufferIndex
                 | Intrinsic::ListGet
                 | Intrinsic::ListAppend

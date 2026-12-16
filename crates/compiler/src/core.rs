@@ -29,6 +29,16 @@ pub(crate) const PUBLIC_MODULES: &[(&str, &[(&str, &str)])] = &[
             ("slice", "stringSlice"),
             ("find", "stringFind"),
             ("split", "stringSplit"),
+            ("isEmpty", "stringIsEmpty"),
+            ("contains", "stringContains"),
+            ("startsWith", "stringStartsWith"),
+            ("endsWith", "stringEndsWith"),
+            ("containsAny", "stringContainsAny"),
+            ("allIn", "stringAllIn"),
+            ("lowerAscii", "stringLowerAscii"),
+            ("upperAscii", "stringUpperAscii"),
+            ("trimAscii", "stringTrimAscii"),
+            ("join", "stringJoin"),
             ("utf8ByteLength", "utf8ByteLength"),
             ("encodeUtf8", "utf8Encode"),
             ("decodeUtf8", "utf8Decode"),
@@ -60,6 +70,7 @@ pub(crate) const PUBLIC_MODULES: &[(&str, &[(&str, &str)])] = &[
         "rinzu.number",
         &[
             ("parseInt", "parseInt"),
+            ("tryParseInt", "tryParseInt"),
             ("formatInt", "formatInt"),
             ("bitAnd", "bitAnd"),
             ("bitOr", "bitOr"),
@@ -147,6 +158,9 @@ pub(crate) fn data_signature(op: crate::DataOperation, input: &Type) -> Option<(
         (Panic, Type::String) => (vec![Type::String], Type::Unit),
         (ListLength, Type::List(_)) => (vec![input.clone()], Type::Int),
         (ListGet, Type::List(element)) => (vec![input.clone(), Type::Int], option(element)),
+        (ListIndex | ListCount, Type::List(element)) => {
+            (vec![input.clone(), *element.clone()], Type::Int)
+        }
         (ListAppend | ListBufferAppend, Type::List(element)) => {
             (vec![input.clone(), *element.clone()], input.clone())
         }
@@ -162,10 +176,14 @@ pub(crate) fn data_signature(op: crate::DataOperation, input: &Type) -> Option<(
         (ListRemove, Type::List(_)) => (vec![input.clone(), Type::Int], option(input)),
         (MapLength, Type::Map(_, _)) => (vec![input.clone()], Type::Int),
         (MapGet, Type::Map(key, value)) => (vec![input.clone(), *key.clone()], option(value)),
+        (MapContainsKey, Type::Map(key, _)) => (vec![input.clone(), *key.clone()], Type::Bool),
         (MapInsert | MapBufferInsert, Type::Map(key, value)) => (
             vec![input.clone(), *key.clone(), *value.clone()],
             input.clone(),
         ),
+        (MapBufferIncrement, Type::Map(key, value)) if **value == Type::Int => {
+            (vec![input.clone(), *key.clone()], input.clone())
+        }
         (MapRemove, Type::Map(key, _)) => (vec![input.clone(), *key.clone()], input.clone()),
         (MapKeys, Type::Map(key, _)) => (vec![input.clone()], Type::List(key.clone())),
         (MapBufferIndex, Type::Map(key, _)) => (vec![input.clone(), *key.clone()], Type::Int),
@@ -241,6 +259,18 @@ pub(crate) fn data_signature(op: crate::DataOperation, input: &Type) -> Option<(
             vec![Type::String, Type::String],
             Type::List(Box::new(Type::String)),
         ),
+        (StringIsEmpty, Type::String) => (vec![Type::String], Type::Bool),
+        (
+            StringContains | StringStartsWith | StringEndsWith | StringContainsAny | StringAllIn,
+            Type::String,
+        ) => (vec![Type::String, Type::String], Type::Bool),
+        (StringLowerAscii | StringUpperAscii | StringTrimAscii, Type::String) => {
+            (vec![Type::String], Type::String)
+        }
+        (StringJoin, Type::List(element)) if **element == Type::String => {
+            (vec![input.clone(), Type::String], Type::String)
+        }
+        (TryParseInt, Type::String) => (vec![Type::String], option(&Type::Int)),
         (ParseInt, Type::String) => (vec![Type::String], Type::Int),
         (FormatInt, Type::Int) => (vec![Type::Int], Type::String),
         (Utf8Encode, Type::String) => (vec![Type::String], Type::Bytes),

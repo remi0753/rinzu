@@ -1216,7 +1216,7 @@ extern "C" fn baseline_data_operation(
             )?;
             use rinzu_compiler::DataOperation::*;
             logical = match op {
-                ListBufferAppend | MapBufferInsert => Some(1),
+                ListBufferAppend | MapBufferInsert | MapBufferIncrement => Some(1),
                 CollectionFinish => Some(0),
                 _ => None,
             };

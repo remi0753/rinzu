@@ -1,3 +1,5 @@
+import rinzu.int;
+import rinzu.list;
 import rinzu.bytes as bytesApi;
 import rinzu.string as stringApi;
 
@@ -8,17 +10,6 @@ error InputError {
 
 fn invalid(message: String) -> InputError {
     return InputError(message: message, payload: 400);
-}
-
-fn find(value: String, needle: String, start: Int) -> Int {
-    switch stringApi.find(value, needle, start) {
-        case Option.Some(position): {
-            return position;
-        }
-        case Option.None: {
-            return -1;
-        }
-    }
 }
 
 fn slice(value: String, start: Int, end: Int) -> String {
@@ -44,16 +35,14 @@ fn byte(data: ByteArray, index: Int) -> Int {
 }
 
 fn hex(value: Int) -> Int {
-    if value >= 48 && value <= 57 {
-        return value - 48;
+    switch rinzu.int.hexDigit(value) {
+        case Option.Some(digit): {
+            return digit;
+        }
+        case Option.None: {
+            throw invalid("invalid URL escape");
+        }
     }
-    if value >= 65 && value <= 70 {
-        return value - 55;
-    }
-    if value >= 97 && value <= 102 {
-        return value - 87;
-    }
-    throw invalid("invalid URL escape");
 }
 
 fn escapeMembers(plus: Bool) -> ByteArray {
@@ -64,13 +53,15 @@ fn escapeMembers(plus: Bool) -> ByteArray {
 }
 
 fn decode(value: String, plus: Bool, path: Bool) -> String {
-    if find(value, "%", 0) < 0 && (!plus || find(value, "+", 0) < 0) {
+    if !stringApi.contains(value, "%") && (!plus || !stringApi.contains(value, "+")) {
         return value;
     }
     let input = stringApi.encodeUtf8(value);
     let length = bytesApi.length(input);
-    var output = bytesApi.from(b"");
-    var members = output;
+    // Collect spans in a private append buffer. Copy each decoded byte once
+    // when assembling the final ByteArray, even for dense escapes.
+    var parts: List<ByteArray> = [];
+    var members = bytesApi.from(b"");
     var membersReady = false;
     var ordinary = 0;
     var index = 0;
@@ -78,12 +69,14 @@ fn decode(value: String, plus: Bool, path: Bool) -> String {
     while index < length {
         let current = byte(input, index);
         if current == 37 || (plus && current == 43) {
-            switch bytesApi.slice(input, run, index) {
-                case Option.Some(part): {
-                    output = bytesApi.concat(output, part);
-                }
-                case Option.None: {
-                    throw invalid("invalid URL range");
+            if index > run {
+                switch bytesApi.slice(input, run, index) {
+                    case Option.Some(part): {
+                        parts = rinzu.list.append(parts, part);
+                    }
+                    case Option.None: {
+                        throw invalid("invalid URL range");
+                    }
                 }
             }
             var decoded = 32;
@@ -94,7 +87,7 @@ fn decode(value: String, plus: Bool, path: Bool) -> String {
             if decoded == 0 || (path && (decoded == 47 || decoded == 92)) {
                 throw invalid("encoded path separator or NUL");
             }
-            output = bytesApi.concat(output, bytesApi.from([CUInt8(decoded)]));
+            parts = rinzu.list.append(parts, bytesApi.from([CUInt8(decoded)]));
             run = index + 1;
             ordinary = 0;
         }
@@ -121,16 +114,18 @@ fn decode(value: String, plus: Bool, path: Bool) -> String {
         }
         index = index + 1;
     }
-    switch bytesApi.slice(input, run, length) {
-        case Option.Some(part): {
-            output = bytesApi.concat(output, part);
-        }
-        case Option.None: {
-            throw invalid("invalid URL range");
+    if run < length {
+        switch bytesApi.slice(input, run, length) {
+            case Option.Some(part): {
+                parts = rinzu.list.append(parts, part);
+            }
+            case Option.None: {
+                throw invalid("invalid URL range");
+            }
         }
     }
     try {
-        return stringApi.decodeUtf8(output);
+        return stringApi.decodeUtf8(bytesApi.concatAll(parts));
     }
     catch problems {
         throw invalid("invalid URL UTF-8");
@@ -139,6 +134,5 @@ fn decode(value: String, plus: Bool, path: Bool) -> String {
 
 export InputError;
 export invalid;
-export find;
 export slice;
 export decode;

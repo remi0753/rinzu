@@ -802,5 +802,43 @@ assert.equal(copiedRecord.fields[0], copiedBytes);
 copiedBytes[0] = 0;
 assert.equal(originalBytes[0], 42);
 
+assert.equal(
+  stdout(String.raw`
+import rinzu.string as text;
+import rinzu.number;
+import rinzu.map;
+import rinzu.list;
+import rinzu.stdio;
+
+fn main() {
+    let word = text.trimAscii("\tA日🙂z\u{b}");
+    if text.isEmpty(word) || !text.contains(word, "日🙂") || !text.startsWith(word, "A") || !text.endsWith(word, "z") {
+        panic("string predicates");
+    }
+    if !text.allIn(word, "🙂日Az") || text.containsAny(word, "🙃") {
+        panic("scalar membership");
+    }
+    if rinzu.number.tryParseInt("+0000000000000000000001") != Option<Int>.Some(value: 1)
+        || rinzu.number.tryParseInt("-9223372036854775809") != Option<Int>.None()
+        || rinzu.number.tryParseInt("1\n") != Option<Int>.None() {
+        panic("optional decimal");
+    }
+    let values = ["🙂", "a", "🙂"];
+    let counts = rinzu.list.frequencies(values);
+    if rinzu.map.get(counts, "🙂") != Option<Int>.Some(value: 2) || rinzu.list.indexOf(values, "a") != Option<Int>.Some(value: 1) {
+        panic("frequencies and index");
+    }
+    if !rinzu.map.containsKey(counts, "a") || rinzu.map.containsKey(counts, "A")
+        || rinzu.list.count([[1], [2], [1]], [1]) != 2 || !rinzu.list.contains(values, "🙂") {
+        panic("structural equality and key membership");
+    }
+    try {
+        rinzu.stdio.writeLine(text.join([text.lowerAscii(word), text.upperAscii(word)], "|"));
+    }
+    catch errors { panic("output"); }
+}`),
+  "a日🙂z|A日🙂Z\n",
+);
+
 await verifyNativeWasm(compile);
 console.log("Rinzu Wasm compiler and JavaScript interpreter passed");

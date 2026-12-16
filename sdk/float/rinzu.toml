@@ -1,0 +1,5 @@
+[package]
+name = "rinzu.float"
+language = "0.5"
+kind = "sdk"
+entry = "src/float.rinzu"

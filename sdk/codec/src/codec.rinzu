@@ -1,3 +1,5 @@
+import rinzu.int;
+import rinzu.bytes.endian as endian;
 import rinzu.bytes as bytesApi;
 import rinzu.error as err;
 import rinzu.string as textApi;
@@ -22,11 +24,7 @@ class Document interface Encodable {
             return failure<ByteArray>(503, "codec.document.selection");
         }
         let text = textApi.encodeUtf8(self.text);
-        let header = bytesApi.concat(
-            bytesApi.concat(prefix(1), uint32Bytes(bytesApi.length(text))),
-            uint32Bytes(self.selection)
-        );
-        return (bytesApi.concat(header, text));
+        return bytesApi.concatAll([prefix(1), uint32Bytes(bytesApi.length(text)), uint32Bytes(self.selection), text]);
     }
 }
 
@@ -36,7 +34,7 @@ class Settings interface Encodable {
     const wrap: Bool
 
     fn encode(self: Settings) throws(Error) -> ByteArray {
-        if self.fontSize < 8 || self.fontSize > 96 || self.tabWidth < 1 || self.tabWidth > 16 {
+        if !rinzu.int.between(self.fontSize, 8, 96) || !rinzu.int.between(self.tabWidth, 1, 16) {
             return failure<ByteArray>(503, "codec.settings.range");
         }
         var wrap: CUInt8 = 0;
@@ -54,10 +52,10 @@ class Message interface Encodable {
     const payload: ByteArray
 
     fn encode(self: Message) throws(Error) -> ByteArray {
-        if self.sequence < 0 || self.sequence > 4294967295 {
+        if !rinzu.int.between(self.sequence, 0, 4294967295) {
             return failure<ByteArray>(503, "codec.message.sequence");
         }
-        if textApi.length(self.operation) == 0 {
+        if textApi.isEmpty(self.operation) {
             return failure<ByteArray>(503, "codec.message.operation");
         }
         if textApi.utf8ByteLength(self.operation) > 32 || bytesApi.length(self.payload) > 65521 {
@@ -69,11 +67,16 @@ class Message interface Encodable {
             return failure<ByteArray>(502, "codec.message.limit");
         }
         let nameField: List<CUInt8> = [CUInt8(nameLength)];
-        let header = bytesApi.concat(
-            bytesApi.concat(bytesApi.concat(prefix(3), uint32Bytes(self.sequence)), bytesApi.from(nameField)),
-            uint32Bytes(bytesApi.length(self.payload))
+        return bytesApi.concatAll(
+            [
+                prefix(3),
+                uint32Bytes(self.sequence),
+                bytesApi.from(nameField),
+                uint32Bytes(bytesApi.length(self.payload)),
+                operation,
+                self.payload
+            ]
         );
-        return (bytesApi.concat(bytesApi.concat(header, operation), self.payload));
     }
 }
 
@@ -93,20 +96,25 @@ fn byteAt(data: ByteArray, index: Int) throws(Error) -> Int {
 }
 
 fn uint32(data: ByteArray, index: Int) -> Int {
-    return byteAt(data, index) + byteAt(data, index + 1) * 256 + byteAt(data, index + 2) * 65536 + byteAt(
-        data,
-        index + 3
-    ) * 16777216;
+    switch endian.readUIntLE(data, index, 4) {
+        case Option.Some(value): {
+            return value;
+        }
+        case Option.None: {
+            return failure<Int>(500, "codec.frame.truncated");
+        }
+    }
 }
 
 fn uint32Bytes(value: Int) -> ByteArray {
-    let data: List<CUInt8> = [
-        CUInt8(value % 256),
-        CUInt8((value / 256) % 256),
-        CUInt8((value / 65536) % 256),
-        CUInt8((value / 16777216) % 256)
-    ];
-    return bytesApi.from(data);
+    switch endian.packUIntLE(value, 4) {
+        case Option.Some(data): {
+            return data;
+        }
+        case Option.None: {
+            return failure<ByteArray>(503, "codec.frame.range");
+        }
+    }
 }
 
 fn prefix(kind: Int) -> ByteArray {
@@ -208,7 +216,7 @@ fn decodeSettings(data: ByteArray) throws(Error) -> Settings {
     let font = byteAt(data, 6);
     let tab = byteAt(data, 7);
     let wrap = byteAt(data, 8);
-    if font < 8 || font > 96 || tab < 1 || tab > 16 || wrap > 1 {
+    if !rinzu.int.between(font, 8, 96) || !rinzu.int.between(tab, 1, 16) || wrap > 1 {
         return failure<Settings>(503, "codec.settings.range");
     }
     return (Settings(fontSize: font, tabWidth: tab, wrap: wrap == 1));

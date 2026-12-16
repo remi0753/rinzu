@@ -1,0 +1,52 @@
+import rinzu.float as floats;
+import rinzu.number;
+import rinzu.testing as test;
+
+fn specialValues() {
+    let infinity = 1.0 / 0.0;
+    let nan = rinzu.number.sqrt(-1.0);
+    test.assertTrue(floats.isFinite(0.0) && floats.isFinite(-1.5), "finite values");
+    test.assertTrue(floats.isInfinite(infinity) && floats.isInfinite(-infinity), "both infinities");
+    test.assertTrue(!floats.isFinite(infinity) && !floats.isInfinite(1.0), "finite and infinite are disjoint");
+    test.assertTrue(!floats.isInfinite(nan) && !floats.isFinite(nan), "NaN is neither");
+    test.assertTrue(rinzu.number.isNaN(floats.minimum(nan, 1.0)), "left NaN");
+    test.assertTrue(rinzu.number.isNaN(floats.maximum(1.0, nan)), "right NaN");
+    test.assertTrue(1.0 / floats.minimum(-0.0, 0.0) < 0.0, "minimum selects negative zero");
+    test.assertTrue(1.0 / floats.minimum(0.0, -0.0) < 0.0, "minimum zero tie is symmetric");
+    test.assertTrue(1.0 / floats.maximum(0.0, -0.0) > 0.0, "maximum selects positive zero");
+    test.assertTrue(1.0 / floats.maximum(-0.0, -0.0) < 0.0, "two negative zeros");
+    test.assertTrue(1.0 / floats.clamp(-0.0, 0.0, 1.0) < 0.0, "preserve zero sign");
+    test.assertTrue(rinzu.number.isNaN(floats.clamp(nan, 0.0, 1.0)), "clamp preserves NaN");
+    test.assertTrue(!floats.between(nan, -infinity, infinity), "NaN is unordered");
+    test.assertEqual<Float>(floats.clamp(-infinity, -1.0, 2.0), -1.0, "clamp negative infinity");
+}
+
+fn invalidBounds(low: Float, high: Float) {
+    var failed = false;
+    try {
+        let result = floats.clamp(0.0, low, high);
+    }
+    catch errors {
+        failed = true;
+    }
+    test.assertTrue(failed, "reject unordered or reversed bounds");
+}
+
+fn ordinaryValues() {
+    let empty: List<Float> = [];
+    test.assertEqual<Float>(floats.sum(empty), 0.0, "empty sum");
+    test.assertEqual<Float>(floats.sum([-1.5, 3.0, 0.25]), 1.75, "sum in order");
+    test.assertEqual<Float>(floats.minimum(2.5, -4.0), -4.0, "minimum");
+    test.assertEqual<Float>(floats.maximum(2.5, -4.0), 2.5, "maximum");
+    test.assertTrue(floats.between(0.25, 0.25, 0.25), "point interval");
+    test.assertTrue(!floats.between(0.0, 1.0, -1.0), "reversed interval");
+    test.assertEqual<Float>(floats.clamp(4.0, -1.0, 2.0), 2.0, "upper bound");
+    invalidBounds(1.0, -1.0);
+    invalidBounds(0.0 / 0.0, 1.0);
+    invalidBounds(0.0, 0.0 / 0.0);
+}
+
+fn main() {
+    test.runCase("Float intervals and sums", ordinaryValues);
+    test.runCase("NaN, infinity and signed zero", specialValues);
+}

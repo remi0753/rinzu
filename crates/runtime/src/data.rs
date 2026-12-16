@@ -138,6 +138,22 @@ const COMPOSITE_TYPE: u32 = 0xffff_ff04;
 const OPAQUE_TYPE: u32 = 0xffff_ff05;
 const COLLECTION_BUFFER_TYPE: u32 = 0xffff_ff06;
 
+fn packed_payload(heap: &DomainHeap, reference: HeapRef) -> Result<&[u8], DataError> {
+    let words = heap
+        .packed_words(reference)
+        .map_err(|_| DataError::InvalidEncoding)?;
+    let (&length, words) = words.split_first().ok_or(DataError::InvalidEncoding)?;
+    let length = usize::try_from(length).map_err(|_| DataError::AddressSpaceExhausted)?;
+    if words.len() != length.div_ceil(8)
+        || (!length.is_multiple_of(8) && words[length / 8] >> (length % 8 * 8) != 0)
+    {
+        return Err(DataError::InvalidEncoding);
+    }
+    // SAFETY: each packed word is initialized, the byte length is verified
+    // against its storage, and the heap loan prevents movement or writes.
+    Ok(unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), length) })
+}
+
 /// Length followed by canonical little-endian, zero-padded integer words.
 /// The borrowed bytes remain immutable until heap allocation has completed.
 struct PackedWords<'a> {
@@ -302,27 +318,16 @@ impl ManagedData {
         let reference = heap.allocate_integers(STRING_TYPE, PackedWords::new(value.as_bytes())?)?;
         self.root(heap, reference, DataKind::String)
     }
-    fn string_at(heap: &DomainHeap, reference: HeapRef) -> Result<String, DataError> {
-        if heap.header(reference)?.type_id != STRING_TYPE {
+    fn string_view(heap: &DomainHeap, reference: HeapRef) -> Result<&str, DataError> {
+        let header = heap.header(reference)?;
+        if header.type_id != STRING_TYPE {
             return Err(DataError::WrongKind);
         }
-        let mut fields = heap.fields_iter(reference)?;
-        let first = fields.next();
-        let length = integer(first.as_ref())?;
-        let length = usize::try_from(length).map_err(|_| DataError::InvalidEncoding)?;
-        if fields.len() != length.div_ceil(8) {
-            return Err(DataError::InvalidEncoding);
-        }
-        let mut bytes = Vec::with_capacity(length);
-        for field in fields {
-            let word = (integer(Some(&field))? as u64).to_le_bytes();
-            let count = (length - bytes.len()).min(8);
-            bytes.extend_from_slice(&word[..count]);
-            if word[count..].iter().any(|byte| *byte != 0) {
-                return Err(DataError::InvalidEncoding);
-            }
-        }
-        String::from_utf8(bytes).map_err(|_| DataError::InvalidEncoding)
+        std::str::from_utf8(packed_payload(heap, reference)?)
+            .map_err(|_| DataError::InvalidEncoding)
+    }
+    fn string_at(heap: &DomainHeap, reference: HeapRef) -> Result<String, DataError> {
+        Ok(Self::string_view(heap, reference)?.to_owned())
     }
     pub fn string(&self, heap: &DomainHeap, handle: ManagedHandle) -> Result<String, DataError> {
         Self::string_at(heap, self.reference(heap, handle, DataKind::String)?)

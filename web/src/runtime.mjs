@@ -2,6 +2,7 @@ import { none, op, Reader } from "./wire.mjs";
 import { arithmetic, compare, convert, negate } from "./values.mjs";
 import { createError, matchErrors, option, readLocation } from "./errors.mjs";
 import { collection, RinzuMap } from "./collections.mjs";
+import { textOperation } from "./text.mjs";
 import { display } from "./display.mjs";
 import { FailureFlow, readRoutes } from "./failure.mjs";
 import { invokeNative } from "./native-link.mjs";
@@ -436,6 +437,12 @@ function* execute(
         break;
       case op.map:
         values.set(reader.word(), RinzuMap.literal(frame.readValues()));
+        break;
+      case op.text:
+        values.set(
+          reader.word(),
+          textOperation(reader.byte(), frame.readValues()),
+        );
         break;
       case op.collection:
         values.set(

@@ -2,16 +2,16 @@
 
 The compiler supplies the modules below. Import a module to use its qualified name or give it an alias with `as`. The unqualified spellings listed below are available without imports.
 
-| Module           | Public functions                                                                                                                                                                                         |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rinzu.error`    | `create`, `message`, `code`, `context`, `withContext`, `withCause`, `cause`, `cleanup`, `sourceFileId`, `sourceStartByte`, `sourceEndByte`, `nativeStatus`                                               |
-| `rinzu.string`   | `length`, `get`, `slice`, `find`, `split`, `utf8ByteLength`, `encodeUtf8`, `decodeUtf8`                                                                                                                  |
-| `rinzu.bytes`    | `from`, `byteLength`, `length`, `get`, `slice`, `concat`, `concatAll`, `copy`, `xor`, `findAny`, `findNotAny`, `containsAny`, `allIn`, `trim`, `lowerAscii`                                              |
-| `rinzu.number`   | `parseInt`, `formatInt`, `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shiftLeft`, `shiftRight`, `wrappingAdd`, `wrappingSub`, `wrappingMul`, `checkedAdd`, `checkedSub`, `checkedMul`, `abs`, `sqrt`, `isNaN` |
-| `rinzu.future`   | `isReady`, `cancel`, `timeout`                                                                                                                                                                           |
-| `rinzu.native`   | `completed`, `transferred`, `checkStatus`                                                                                                                                                                |
-| `rinzu.shutdown` | `request`, alongside the existing SDK exports                                                                                                                                                            |
-| `rinzu.core`     | `panic`                                                                                                                                                                                                  |
+| Module           | Public functions                                                                                                                                                                                                        |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rinzu.error`    | `create`, `message`, `code`, `context`, `withContext`, `withCause`, `cause`, `cleanup`, `sourceFileId`, `sourceStartByte`, `sourceEndByte`, `nativeStatus`                                                              |
+| `rinzu.string`   | `length`, `isEmpty`, `get`, `slice`, `find`, `split`, `join`, `contains`, `startsWith`, `endsWith`, `containsAny`, `allIn`, `trimAscii`, `lowerAscii`, `upperAscii`, `utf8ByteLength`, `encodeUtf8`, `decodeUtf8`       |
+| `rinzu.bytes`    | `from`, `byteLength`, `length`, `get`, `slice`, `concat`, `concatAll`, `copy`, `xor`, `findAny`, `findNotAny`, `containsAny`, `allIn`, `trim`, `lowerAscii`                                                             |
+| `rinzu.number`   | `parseInt`, `tryParseInt`, `formatInt`, `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shiftLeft`, `shiftRight`, `wrappingAdd`, `wrappingSub`, `wrappingMul`, `checkedAdd`, `checkedSub`, `checkedMul`, `abs`, `sqrt`, `isNaN` |
+| `rinzu.future`   | `isReady`, `cancel`, `timeout`                                                                                                                                                                                          |
+| `rinzu.native`   | `completed`, `transferred`, `checkStatus`                                                                                                                                                                               |
+| `rinzu.shutdown` | `request`, alongside the existing SDK exports                                                                                                                                                                           |
+| `rinzu.core`     | `panic`                                                                                                                                                                                                                 |
 
 Use `rinzu.io.readSize` for packaged resource size and `rinzu.process.setExitStatus` for process exit status.
 
@@ -19,20 +19,61 @@ List and Map operations are documented in the [collection API reference](collect
 
 ## Text and binary data
 
-| Function                                                                              | Result                                        |
-| ------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `rinzu.string.length(String)` / `rinzu.string.utf8ByteLength(String)`                 | Int scalar count / CSize byte count           |
-| `rinzu.string.get(String, Int)` / `rinzu.string.slice(String, Int, Int)`              | Option<String>                                |
-| `rinzu.string.find(String, String, Int)`                                              | Option<Int>                                   |
-| `rinzu.string.split(String, String)`                                                  | List<String>                                  |
-| `rinzu.number.parseInt(String)` / `rinzu.number.formatInt(Int)`                       | Int, throwing on invalid input / String       |
-| `rinzu.string.encodeUtf8(String)` / `rinzu.string.decodeUtf8(ByteArray)`              | ByteArray / String, throwing on invalid UTF-8 |
-| `rinzu.bytes.from(Bytes(N))` / `rinzu.bytes.from(List<CUInt8>)`                       | ByteArray                                     |
-| `rinzu.bytes.length(ByteArray)` / `rinzu.bytes.byteLength(Bytes(N) or ByteArray)`     | Int / CSize                                   |
-| `rinzu.bytes.get(ByteArray, Int)`                                                     | Option<CUInt8>                                |
-| `rinzu.bytes.slice(ByteArray, Int, Int)`                                              | Option<ByteArray>                             |
-| `rinzu.bytes.concat(ByteArray, ByteArray)` / `rinzu.bytes.concatAll(List<ByteArray>)` | ByteArray                                     |
-| `rinzu.bytes.copy(ByteArray)` / `rinzu.bytes.xor(ByteArray, CUInt8)`                  | ByteArray                                     |
+| Function                                                                                      | Result                                        |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `rinzu.string.length(String)` / `rinzu.string.utf8ByteLength(String)`                         | Int scalar count / CSize byte count           |
+| `rinzu.string.get(String, Int)` / `rinzu.string.slice(String, Int, Int)`                      | Option<String>                                |
+| `rinzu.string.find(String, String, Int)`                                                      | Option<Int>                                   |
+| `rinzu.string.split(String, String)`                                                          | List<String>                                  |
+| `rinzu.string.isEmpty(String)`                                                                | Bool                                          |
+| `rinzu.string.contains(text, needle)` / `startsWith(text, needle)` / `endsWith(text, needle)` | Bool                                          |
+| `rinzu.string.containsAny(text, characters)` / `allIn(text, characters)`                      | Bool                                          |
+| `rinzu.string.lowerAscii(String)` / `upperAscii(String)` / `trimAscii(String)`                | String                                        |
+| `rinzu.string.join(List<String>, String)`                                                     | String                                        |
+| `rinzu.number.tryParseInt(String)`                                                            | Option<Int>                                   |
+| `rinzu.number.parseInt(String)` / `rinzu.number.formatInt(Int)`                               | Int, throwing on invalid input / String       |
+| `rinzu.string.encodeUtf8(String)` / `rinzu.string.decodeUtf8(ByteArray)`                      | ByteArray / String, throwing on invalid UTF-8 |
+| `rinzu.bytes.from(Bytes(N))` / `rinzu.bytes.from(List<CUInt8>)`                               | ByteArray                                     |
+| `rinzu.bytes.length(ByteArray)` / `rinzu.bytes.byteLength(Bytes(N) or ByteArray)`             | Int / CSize                                   |
+| `rinzu.bytes.get(ByteArray, Int)`                                                             | Option<CUInt8>                                |
+| `rinzu.bytes.slice(ByteArray, Int, Int)`                                                      | Option<ByteArray>                             |
+| `rinzu.bytes.concat(ByteArray, ByteArray)` / `rinzu.bytes.concatAll(List<ByteArray>)`         | ByteArray                                     |
+| `rinzu.bytes.copy(ByteArray)` / `rinzu.bytes.xor(ByteArray, CUInt8)`                          | ByteArray                                     |
+
+### String queries and transformations
+
+`contains`, `startsWith`, and `endsWith` match literal strings, including embedded NUL.
+An empty needle matches every string. Use `find` when you also need the scalar index.
+
+`containsAny` tests whether at least one scalar of the input occurs in the second
+String. `allIn` tests every scalar. The empty input gives `false` and `true`, respectively.
+Matching is case-sensitive and preserves differences in Unicode normalization.
+For example, `allIn("a09", "0123456789")` is false.
+
+`lowerAscii` and `upperAscii` change only ASCII letters. `trimAscii` removes
+space and U+0009 through U+000D from both ends. Other scalars are preserved.
+
+`join(parts, separator)` inserts the separator between adjacent parts, including
+empty parts. An empty list produces `""`. The native implementation sizes the
+output first and writes directly into the result.
+
+```rinzu-test
+import rinzu.core;
+import rinzu.string as text;
+import rinzu.number;
+
+fn main() {
+    let value = text.join(["Rinzu", "日本語"], "/");
+    if !text.startsWith(value, "Rinzu/") || !text.endsWith(value, "日本語") {
+        rinzu.core.panic("unexpected path");
+    }
+    if rinzu.number.tryParseInt(text.trimAscii(" 42 ")) != Option<Int>.Some(value: 42) {
+        rinzu.core.panic("unexpected integer");
+    }
+}
+```
+
+### Binary fields
 
 `rinzu.bytes.packInt64LE(words)` packs each `Int` in a `List<Int>` as eight little-endian bytes, using its two's-complement bit pattern. An empty list produces an empty `ByteArray`. `rinzu.bytes.readInt64LE(data, offset)` reads eight bytes at a byte offset as a two's-complement `Int`. It returns `None` when the offset is negative or fewer than eight bytes remain.
 
@@ -43,6 +84,28 @@ See [Strings and bytes](../language/strings-and-bytes.md) for scalar indexing, r
 ## Numeric operations
 
 In `rinzu.number`, `bitAnd/Or/Xor/Not`, `shiftLeft/Right`, `wrappingAdd/Sub/Mul`, `checkedAdd/Sub/Mul`, `abs`, `sqrt`, and `isNaN` follow the concrete scalar type. Checked overflow and invalid shifts throw Error. See [Operators](../language/operators.md).
+
+`rinzu.number.tryParseInt(text)` accepts the same decimal syntax as `parseInt`.
+An optional ASCII sign must be followed by one or more ASCII decimal digits.
+Invalid input and values outside the signed 64-bit range return `None`. Use
+`parseInt` when you need to distinguish syntax and overflow Errors.
+
+`rinzu.int.hexDigit(value)` converts the scalar or byte value of an ASCII
+hexadecimal digit to `Some(0)` through `Some(15)`. It accepts both letter cases
+and returns `None` for other values. `rinzu.int.sum(values)` adds a `List<Int>`
+in order starting at zero. Ordinary integer overflow traps.
+
+### Floating point
+
+Import `rinzu.float` for the following `Float` functions.
+
+| Function                                | Behavior                                                                                           |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `isFinite(value)` / `isInfinite(value)` | Classify finite values and either infinity. Both return false for NaN.                             |
+| `minimum(a, b)` / `maximum(a, b)`       | Propagate either NaN. With opposite zero signs, the minimum is −0 and the maximum is +0.           |
+| `between(value, low, high)`             | Inclusive interval. Reversed bounds or any NaN give false.                                         |
+| `clamp(value, low, high)`               | Reject reversed or NaN bounds with an Error. Preserve NaN values and the sign of an in-range zero. |
+| `sum(values)`                           | Add a `List<Float>` from left to right with ordinary Float rounding, starting at +0.               |
 
 ## Errors
 

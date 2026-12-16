@@ -81,6 +81,7 @@ const BUILTINS: &[&str] = &[
     "rinzu.future",
     "rinzu.list",
     "rinzu.map",
+    "rinzu.number",
     "rinzu.shutdown",
     "rinzu.stdio",
     "rinzu.string",

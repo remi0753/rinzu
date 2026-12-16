@@ -26,7 +26,21 @@ fn reversedBounds() {
     test.assertTrue(rejected, "clamp rejects reversed bounds");
 }
 
+fn digitsAndSums() {
+    let empty: List<Int> = [];
+    test.assertEqual<Int>(rinzu.int.sum(empty), 0, "empty sum");
+    test.assertEqual<Int>(rinzu.int.sum([-5, 2, 42]), 39, "sum mixed signs");
+    test.assertEqual<Option<Int>>(rinzu.int.hexDigit(48), Option<Int>.Some(value: 0), "zero");
+    test.assertEqual<Option<Int>>(rinzu.int.hexDigit(57), Option<Int>.Some(value: 9), "nine");
+    test.assertEqual<Option<Int>>(rinzu.int.hexDigit(65), Option<Int>.Some(value: 10), "uppercase");
+    test.assertEqual<Option<Int>>(rinzu.int.hexDigit(102), Option<Int>.Some(value: 15), "lowercase");
+    for invalid in [-1, 47, 58, 64, 71, 96, 103, 9223372036854775807] {
+        test.assertEqual<Option<Int>>(rinzu.int.hexDigit(invalid), Option<Int>.None(), "not hexadecimal");
+    }
+}
+
 fn main() {
+    test.runCase("hexadecimal digits and integer sums", digitsAndSums);
     test.runCase("calculate within inclusive Int bounds", orderedBounds);
     test.runCase("reject reversed clamp bounds", reversedBounds);
 }

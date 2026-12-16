@@ -208,7 +208,10 @@ impl ManagedData {
                 heap.write_field(buffer.reference, HEADER + buffer.used, field)?;
                 heap.write_field(buffer.reference, 1, HeapValue::Integer(used as i64))?;
             }
-            (MapBufferIndex | MapBufferInsert, ValueType::Map { key, value }) => {
+            (
+                MapBufferIndex | MapBufferInsert | MapBufferIncrement,
+                ValueType::Map { key, value },
+            ) => {
                 let schema = self.value_schema()?;
                 let wanted = self.snapshot(heap, key, slots[1])?;
                 let hash = remap_hash(schema.key_hash(key, &wanted)?);
@@ -237,7 +240,20 @@ impl ManagedData {
                 if input != result {
                     return Err(DataError::WrongKind);
                 }
-                let replacement = self.slot_field(heap, value, slots[2])?;
+                let replacement = if operation == MapBufferIncrement {
+                    if !matches!(schema.ty(value)?, ValueType::Scalar(ScalarKind::I64)) {
+                        return Err(DataError::WrongKind);
+                    }
+                    // Only frequencies uses this private buffer. Each count is
+                    // bounded by the length of its input list.
+                    let count = match selected {
+                        Some(index) => heap.integer_field(buffer.reference, HEADER + index + 1)?,
+                        None => 0,
+                    };
+                    HeapValue::Integer(count.checked_add(1).ok_or(DataError::InvalidEncoding)?)
+                } else {
+                    self.slot_field(heap, value, slots[2])?
+                };
                 if let Some(position) = selected {
                     heap.write_field(buffer.reference, HEADER + position + 1, replacement)?;
                 } else {
@@ -418,7 +434,11 @@ mod tests {
     fn buffer_growth_moves_fewer_than_two_prefixes_and_never_rehashes_old_keys() {
         use DataOperation::*;
         for count in [1024, 2048] {
-            for (ty, op, stride) in [(1, ListBufferAppend, 1), (2, MapBufferInsert, 2)] {
+            for (ty, op, stride) in [
+                (1, ListBufferAppend, 1),
+                (2, MapBufferInsert, 2),
+                (2, MapBufferIncrement, 2),
+            ] {
                 let mut heap = DomainHeap::new(101);
                 let mut data = ManagedData::new(101);
                 data.configure_values(
@@ -452,16 +472,18 @@ mod tests {
                 }
                 assert_eq!(heap.copied_fields, (count - 4) * stride);
                 assert_eq!(heap.object_count(), 1 + count.ilog2() as usize - 1);
-                if op == MapBufferInsert {
+                if matches!(op, MapBufferInsert | MapBufferIncrement) {
                     let before = heap.object_count();
                     for value in 0..count {
+                        let types = [ty, 0, 0];
+                        let slots = [buffer, int(3), int(value as i64)];
                         let unchanged = data
                             .operation_hashed(
                                 &mut heap,
                                 op,
                                 ty,
-                                &[ty, 0, 0],
-                                &[buffer, int(3), int(value as i64)],
+                                &types[..op.arity()],
+                                &slots[..op.arity()],
                                 count_hash,
                             )
                             .unwrap();
@@ -493,6 +515,12 @@ mod tests {
                     assert_eq!(
                         heap.integer_field(result, HEADER + 3 * 2 + 1),
                         Ok(count as i64 - 1)
+                    );
+                } else if op == MapBufferIncrement {
+                    assert_eq!(heap.integer_field(result, HEADER + 1), Ok(1));
+                    assert_eq!(
+                        heap.integer_field(result, HEADER + 3 * 2 + 1),
+                        Ok(count as i64 + 1)
                     );
                 }
             }

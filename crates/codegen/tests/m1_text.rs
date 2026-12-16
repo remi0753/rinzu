@@ -74,3 +74,21 @@ fn text_results_survive_gc_and_worker_transfer() {
     assert_eq!(gc.heap_objects, 0);
     assert!(gc.collection_count > 20);
 }
+
+#[test]
+fn string_queries_transforms_and_optional_decimals_survive_moving_collection() {
+    let source = include_str!("fixtures/text_helpers.rinzu");
+    let artifact =
+        compile_library(&SourceFile::new(FileId(4), "text_helpers.rinzu", source)).unwrap();
+    let gc = run_baseline_jit_with_options(
+        &artifact.ir,
+        "main",
+        BaselineOptions {
+            collect_every_allocation: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(gc.result, Ok(0));
+    assert_eq!(gc.heap_objects, 0);
+}

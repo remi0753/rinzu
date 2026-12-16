@@ -317,6 +317,21 @@ mod tests {
     }
 
     #[test]
+    fn package_cases_use_the_test_entry_and_still_check_the_body() {
+        let repo = Repository::new();
+        repo.write("rinzu.toml", "[package]\nname=\"quality_case\"\nlanguage=\"0.5\"\nkind=\"sdk\"\nentry=\"src/api.rinzu\"\n");
+        repo.write(
+            "src/api.rinzu",
+            "fn value() -> Int { return 1; } export value;",
+        );
+        let path = "tests/nested/api.test.rinzu";
+        repo.write(path, "import rinzu.testing; fn example() {} fn main() { rinzu.testing.runCase(\"example\", example); }");
+        check::entry(&repo.0.join(path)).unwrap();
+        repo.write(path, "fn main() { let bad: Int = false; }");
+        assert!(check::entry(&repo.0.join(path)).is_err());
+    }
+
+    #[test]
     fn concurrent_edits_are_preserved_instead_of_overwritten() {
         let repo = Repository::new();
         repo.write("main.rinzu", "fn main(){let user=1;}");

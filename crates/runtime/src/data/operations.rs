@@ -47,6 +47,7 @@ impl ManagedData {
                 | ListBufferAppend
                 | MapBufferInsert
                 | MapBufferIndex
+                | MapBufferIncrement
                 | CollectionFinish
         ) {
             return self.collection_construction(heap, op, result, types[0], slots, remap_hash);
@@ -69,16 +70,19 @@ impl ManagedData {
         if op.is_optional_error_metadata() {
             return self.error_operation(heap, op, result, types, slots);
         }
-        if op as u32 >= DataOperation::BitAnd as u32 {
-            return self.numeric_operation(heap, op, result, slots);
-        }
-        if op as u32 >= DataOperation::StringLength as u32 {
+        if (StringIsEmpty as u32..=TryParseInt as u32).contains(&(op as u32)) {
             return self.text_operation(heap, op, result, types, slots);
         }
-        if op as u32 >= DataOperation::ErrorCreate as u32 {
-            return self.error_operation(heap, op, result, types, slots);
-        }
-        if op as u32 >= DataOperation::ByteArray as u32 {
+        if (ByteArray as u32..=FloatIsNan as u32).contains(&(op as u32)) {
+            if op as u32 >= BitAnd as u32 {
+                return self.numeric_operation(heap, op, result, slots);
+            }
+            if op as u32 >= StringLength as u32 {
+                return self.text_operation(heap, op, result, types, slots);
+            }
+            if op as u32 >= ErrorCreate as u32 {
+                return self.error_operation(heap, op, result, types, slots);
+            }
             return self.bytes_operation(heap, op, result, types, slots);
         }
         let ManagedSlot::Reference(handle) = slots[0] else {
@@ -101,8 +105,51 @@ impl ManagedData {
                 ScalarValue::from_bits(ScalarKind::I64, count as u64).expect("nonnegative length"),
             ));
         }
-        if matches!(op, ListGet | MapGet) {
+        if matches!(op, ListIndex | ListCount) {
+            let ValueType::List(element) = layout else {
+                return Err(DataError::WrongKind);
+            };
+            if element != types[1] {
+                return Err(DataError::WrongKind);
+            }
+            let schema = self.value_schema()?;
+            if !schema.has_equality(element)? {
+                return Err(crate::value::ValueError::NoEquality.into());
+            }
+            let wanted = self.snapshot(heap, element, slots[1])?;
+            let mut answer = if op == ListIndex { -1i64 } else { 0 };
+            for (i, field) in fields.enumerate() {
+                let equal = match (&wanted, field) {
+                    (crate::value::Value::String(s), HeapValue::Reference(r)) => {
+                        Self::string_view(heap, r)? == s
+                    }
+                    (crate::value::Value::Scalar(s), HeapValue::Integer(bits)) => {
+                        ScalarValue::from_bits(s.kind(), bits as u64)
+                            .map_err(|_| DataError::InvalidEncoding)?
+                            == *s
+                    }
+                    (_, field) => {
+                        let item = self.snapshot_field(heap, element, field)?;
+                        schema.equal(element, &item, &wanted)?
+                    }
+                };
+                if equal {
+                    if op == ListIndex {
+                        answer = i as i64;
+                        break;
+                    }
+                    answer += 1;
+                }
+            }
+            return Ok(ManagedSlot::Scalar(
+                ScalarValue::from_bits(ScalarKind::I64, answer as u64).expect("list query"),
+            ));
+        }
+        if matches!(op, ListGet | MapGet | MapContainsKey) {
             let field = self.collection_get_field(heap, op, &layout, fields, slots, remap_hash)?;
+            if op == MapContainsKey {
+                return Ok(ManagedSlot::Scalar(ScalarValue::from_bool(field.is_some())));
+            }
             let value = field
                 .map(|field| self.root_decoded_slot(heap, field))
                 .transpose()?;

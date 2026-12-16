@@ -1,3 +1,4 @@
+import rinzu.map;
 import rinzu.list;
 import rinzu.option;
 import rinzu.core;
@@ -29,6 +30,13 @@ fn checkList() nothrow {
         visits.order = visits.order * 10 + digit;
         return digit >= 2;
     };
+    require(rinzu.list.findIndex(digits, match) == Option<Int>.Some(value: 1), "matching position");
+    require(visits.order == 12, "findIndex short circuit");
+    visits.order = 0;
+    require(rinzu.list.countWhere(digits, match) == 2 && visits.order == 123, "countWhere visits all");
+    visits.order = 0;
+    require(rinzu.list.findIndex(empty, match) == Option<Int>.None(), "empty findIndex");
+    require(rinzu.list.countWhere(empty, match) == 0, "empty countWhere");
     require(rinzu.list.find(digits, match) == Option<Int>.Some(value: 2), "first match");
     require(visits.order == 12, "find short circuit");
     visits.order = 0;
@@ -41,9 +49,34 @@ fn checkList() nothrow {
     require(visits.order == 0, "empty input skips callback");
 }
 
+fn checkQueries() nothrow {
+    let empty: List<String> = [];
+    let words = ["a", "日本語", "a", "🙂", ""];
+    require(rinzu.list.isEmpty(empty) && !rinzu.list.isEmpty(words), "empty list");
+    require(rinzu.list.first(empty) == Option<String>.None(), "empty first");
+    require(rinzu.list.last(empty) == Option<String>.None(), "empty last");
+    require(rinzu.list.first(words) == Option<String>.Some(value: "a"), "first");
+    require(rinzu.list.last(words) == Option<String>.Some(value: ""), "last");
+    require(rinzu.list.indexOf(words, "a") == Option<Int>.Some(value: 0), "first occurrence");
+    require(rinzu.list.indexOf(words, "x") == Option<Int>.None(), "missing index");
+    require(rinzu.list.contains(words, "🙂") && !rinzu.list.contains(empty, ""), "membership");
+    require(rinzu.list.count(words, "a") == 2 && rinzu.list.count([1, 2, 3], 4) == 0, "equal count");
+    require(rinzu.list.take(words, 2) == ["a", "日本語"], "prefix");
+    require(rinzu.list.take(words, 9223372036854775807) == words, "large limit");
+    require(rinzu.list.take(words, -1) == empty && rinzu.list.take(words, 0) == empty, "empty prefix");
+    let counts = rinzu.list.frequencies(words);
+    require(rinzu.map.keys(counts) == ["a", "日本語", "🙂", ""], "first occurrence order");
+    require(rinzu.map.get(counts, "a") == Option<Int>.Some(value: 2), "repeated key");
+    require(rinzu.map.containsKey(counts, "") && !rinzu.map.containsKey(counts, "x"), "present key");
+    require(rinzu.map.isEmpty(rinzu.list.frequencies(empty)), "empty frequencies");
+    let numbers = rinzu.list.frequencies([1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 8, 9, 1]);
+    require(rinzu.map.get(numbers, 1) == Option<Int>.Some(value: 3), "update after growth");
+}
+
 fn checkOption() nothrow {
     let present = Option<Int>.Some(value: 2);
     let absent = Option<Int>.None();
+    require(rinzu.option.getOr(present, 4) == 2 && rinzu.option.getOr(absent, 4) == 4, "eager default");
     let visits = Visits(order: 0);
     let describe = fn (digit: Int) -> String {
         visits.order = visits.order * 10 + digit;
@@ -85,6 +118,20 @@ fn checkErrors() nothrow {
     catch [problem: Rejected, ...rest] {
         require(problem.payload == 2 && rinzu.list.length(rest) == 0, "predicate Error payload");
     }
+    try {
+        let unexpectedIndex = rinzu.list.findIndex([2, 1], validate);
+        rinzu.core.panic("expected findIndex Error");
+    }
+    catch [problem: Rejected, ...rest] {
+        require(problem.payload == 2 && rinzu.list.isEmpty(rest), "findIndex Error payload");
+    }
+    try {
+        let unexpectedCount = rinzu.list.countWhere([1, 2], validate);
+        rinzu.core.panic("expected countWhere Error");
+    }
+    catch [problem: Rejected, ...rest] {
+        require(problem.payload == 2 && rinzu.list.isEmpty(rest), "countWhere Error payload");
+    }
     let onNone = fn () throws(Rejected) -> Int {
         throw Rejected(message: "rejected default", payload: 7);
     };
@@ -101,5 +148,6 @@ fn checkErrors() nothrow {
 fn main() nothrow {
     checkList();
     checkOption();
+    checkQueries();
     checkErrors();
 }

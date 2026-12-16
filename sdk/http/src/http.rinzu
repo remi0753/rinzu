@@ -92,7 +92,7 @@ class ResponseWithHeaders {
     const headers: List<Header>,
 
     fn header(self: ResponseWithHeaders, name: String) -> Option<ByteArray> {
-        let key = textApi.decodeUtf8(bytesApi.lowerAscii(textApi.encodeUtf8(name)));
+        let key = textApi.lowerAscii(name);
         for field in self.headers {
             if field.name == key {
                 return Option<ByteArray>.Some(value: field.value);
@@ -149,11 +149,8 @@ async fn settle(client: Client) {
 }
 
 fn checkText(value: String) {
-    switch textApi.find(value, "\u{0}", 0) {
-        case Option.Some(index): {
-            throw failed(-7304);
-        }
-        case Option.None: {}
+    if textApi.contains(value, "\u{0}") {
+        throw failed(-7304);
     }
 }
 

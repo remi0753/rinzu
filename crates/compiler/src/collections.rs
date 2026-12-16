@@ -6,6 +6,16 @@ use std::collections::HashSet;
 
 pub(crate) const LIST_SYMBOLS: &[&str] = &[
     "length",
+    "isEmpty",
+    "first",
+    "last",
+    "contains",
+    "indexOf",
+    "count",
+    "findIndex",
+    "countWhere",
+    "take",
+    "frequencies",
     "get",
     "append",
     "set",
@@ -20,6 +30,8 @@ pub(crate) const LIST_SYMBOLS: &[&str] = &[
     "LengthOverflow",
 ];
 pub(crate) const MAP_SYMBOLS: &[&str] = &[
+    "isEmpty",
+    "containsKey",
     "length",
     "get",
     "insert",
@@ -40,6 +52,87 @@ const SOURCE: &str = r#"
 error ListOverflow { payload: {currentLength: Int, addedLength: Int} }
 error MapOverflow { payload: {currentLength: Int, addedLength: Int} }
 error DuplicateKey<K: Key> { payload: {key: K, firstIndex: Int, duplicateIndex: Int} }
+
+fn isEmpty<T>(values: List<T>) nothrow -> Bool {
+    return lengthList(values) == 0;
+}
+
+fn first<T>(values: List<T>) nothrow -> Option<T> {
+    return getList(values, 0);
+}
+
+fn last<T>(values: List<T>) nothrow -> Option<T> {
+    return getList(values, lengthList(values) - 1);
+}
+
+fn contains<T: Equality>(values: List<T>, wanted: T) nothrow -> Bool {
+    return indexInList(values, wanted) >= 0;
+}
+
+fn indexOf<T: Equality>(values: List<T>, wanted: T) nothrow -> Option<Int> {
+    let index = indexInList(values, wanted);
+    if index < 0 {
+        return Option<Int>.None();
+    }
+    return Option<Int>.Some(value: index);
+}
+
+fn count<T: Equality>(values: List<T>, wanted: T) nothrow -> Int {
+    return countInList(values, wanted);
+}
+
+fn findIndex<T>(values: List<T>, predicate: fn (T) -> Bool) -> Option<Int> {
+    var index = 0;
+    for value in values {
+        if predicate(value) {
+            return Option<Int>.Some(value: index);
+        }
+        index = index + 1;
+    }
+    return Option<Int>.None();
+}
+
+fn countWhere<T>(values: List<T>, predicate: fn (T) -> Bool) -> Int {
+    var matches = 0;
+    for value in values {
+        if predicate(value) {
+            matches = matches + 1;
+        }
+    }
+    return matches;
+}
+
+fn take<T>(values: List<T>, limit: Int) nothrow -> List<T> {
+    if limit >= lengthList(values) {
+        return values;
+    }
+    let empty: List<T> = [];
+    if limit <= 0 {
+        return empty;
+    }
+    var output = reserveList(empty, limit);
+    var remaining = limit;
+    for value in values {
+        output = pushList(output, value);
+        remaining = remaining - 1;
+        if remaining == 0 {
+            break;
+        }
+    }
+    return finish(output);
+}
+
+fn frequencies<K: Key>(values: List<K>) nothrow -> Map<K, Int> {
+    var output: Map<K, Int> = {};
+    for value in values {
+        output = incrementMap(output, value);
+    }
+    return finish(output);
+}
+
+fn emptyMap<K: Key, V>(values: Map<K, V>) nothrow -> Bool {
+    return lengthMap(values) == 0;
+}
 
 fn map<T, U>(values: List<T>, transform: fn (T) -> U) -> List<U> {
     let empty: List<U> = [];
@@ -141,6 +234,22 @@ fn prelude() -> &'static Module {
                 "ListOverflow" => "rinzu.list::LengthOverflow",
                 "MapOverflow" => "rinzu.map::LengthOverflow",
                 "DuplicateKey" => "rinzu.map::DuplicateKey",
+                "isEmpty" => "rinzu.list::isEmpty",
+                "first" => "rinzu.list::first",
+                "last" => "rinzu.list::last",
+                "contains" => "rinzu.list::contains",
+                "indexOf" => "rinzu.list::indexOf",
+                "count" => "rinzu.list::count",
+                "findIndex" => "rinzu.list::findIndex",
+                "countWhere" => "rinzu.list::countWhere",
+                "take" => "rinzu.list::take",
+                "frequencies" => "rinzu.list::frequencies",
+                "emptyMap" => "rinzu.map::isEmpty",
+                "getList" => crate::DataOperation::ListGet.name(),
+                "indexInList" => crate::DataOperation::ListIndex.name(),
+                "countInList" => crate::DataOperation::ListCount.name(),
+                "lengthMap" => crate::DataOperation::MapLength.name(),
+                "incrementMap" => crate::DataOperation::MapBufferIncrement.name(),
                 "map" => "rinzu.list::map",
                 "filter" => "rinzu.list::filter",
                 "fold" => "rinzu.list::fold",

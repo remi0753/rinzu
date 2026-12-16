@@ -1,4 +1,4 @@
-import rinzu.bytes as bytes;
+import rinzu.int;
 import rinzu.error as errors;
 import rinzu.http as client;
 import rinzu.http.server as http;
@@ -52,16 +52,15 @@ async fn loadCatalog(root: String) -> Catalog {
     let items: List<Item> = json.parseWithTy(data);
     var bySku: Map<String, Item> = {};
     for item in items {
-        if item.sku == ""
-            || !bytes.allIn(string.encodeUtf8(item.sku), bytes.from(b"abcdefghijklmnopqrstuvwxyz0123456789-"))
-            || item.priceCents < 0
-            || item.priceCents > 100000000
+        if string.isEmpty(item.sku)
+            || !string.allIn(item.sku, "abcdefghijklmnopqrstuvwxyz0123456789-")
+            || !rinzu.int.between(item.priceCents, 0, 100000000)
             || item.available < 0 {
             throw errors.create(9001, "invalid catalog entry");
         }
         bySku = map.insert(bySku, item.sku, item);
     }
-    if list.length(items) == 0 || map.length(bySku) != list.length(items) {
+    if list.isEmpty(items) || map.length(bySku) != list.length(items) {
         throw errors.create(9001, "catalog needs unique items");
     }
     return Catalog(items: items, bySku: bySku);
@@ -69,12 +68,8 @@ async fn loadCatalog(root: String) -> Catalog {
 
 fn bearer() -> String {
     let token = process.setting("INVENTORY_TOKEN", "");
-    if string.length(token) < 20
-        || string.length(token) > 128
-        || !bytes.allIn(
-            string.encodeUtf8(token),
-            bytes.from(b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
-        ) {
+    if !rinzu.int.between(string.length(token), 20, 128)
+        || !string.allIn(token, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") {
         throw errors.create(9002, "set INVENTORY_TOKEN to a 20–128 character URL-safe token");
     }
     return f"Bearer {token}";
@@ -134,16 +129,10 @@ fn itemSummary(item: Item) -> json.Value {
 
 fn listing(catalog: Catalog, input: http.Request) -> http.Response {
     let limit = input.queryInt("limit", 8);
-    if limit < 1 || limit > 16 {
+    if !rinzu.int.between(limit, 1, 16) {
         return errorResponse(400, "limit must be between 1 and 16");
     }
-    var rows: List<json.Value> = [];
-    for item in catalog.items {
-        if list.length(rows) >= limit {
-            break;
-        }
-        rows = list.append(rows, itemSummary(item));
-    }
+    let rows = list.map(list.take(catalog.items, limit), itemSummary);
     return jsonResponse(
         200,
         json.object(
@@ -199,7 +188,7 @@ fn quote(catalog: Catalog, input: http.Request) -> http.Response {
             catch invalid {
                 return errorResponse(400, "Send a JSON object with an integer quantity");
             }
-            if quantity < 1 || quantity > 100 {
+            if !rinzu.int.between(quantity, 1, 100) {
                 return errorResponse(400, "quantity must be between 1 and 100");
             }
             return jsonResponse(

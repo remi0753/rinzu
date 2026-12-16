@@ -146,9 +146,11 @@ terminates the Worker running a long call.
 - `rinzu.timer.sleep`, `rinzu.future.isReady`, `cancel`, `timeout`, and
   `rinzu.shutdown.request`.
 - Portable built-in imports of `rinzu.bytes`, `rinzu.core`, `rinzu.error`,
-  `rinzu.future`, `rinzu.list`, `rinzu.map`, `rinzu.shutdown`, `rinzu.stdio`,
+  `rinzu.future`, `rinzu.list`, `rinzu.map`, `rinzu.number`, `rinzu.shutdown`, `rinzu.stdio`,
   `rinzu.string`, and `rinzu.timer`. The error helpers cover creation, code,
-  message, and cause. The string and bytes modules provide length operations.
+  message, and cause. Alongside byte and scalar lengths, the playground supports
+  String predicates, ASCII case conversion and trimming, `join`, and
+  `rinzu.number.tryParseInt`.
 
 `supplant`, native object files, and disk-installed SDKs remain outside the browser
 runtime. The compiler reports source diagnostics for unsupported imports and

@@ -154,6 +154,21 @@ fn data_errors(checked: &CheckedModule, operation: crate::DataOperation) -> Lang
         | StringSlice
         | StringFind
         | StringSplit
+        | StringIsEmpty
+        | StringContains
+        | StringStartsWith
+        | StringEndsWith
+        | StringContainsAny
+        | StringAllIn
+        | StringLowerAscii
+        | StringUpperAscii
+        | StringTrimAscii
+        | StringJoin
+        | TryParseInt
+        | MapBufferIncrement
+        | ListIndex
+        | ListCount
+        | MapContainsKey
         | FormatInt
         | Utf8Encode
         | BitAnd

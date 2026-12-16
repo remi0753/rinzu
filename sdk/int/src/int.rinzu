@@ -24,10 +24,41 @@ fn clamp(value: Int, low: Int, high: Int) throws(Error) -> Int {
     if low > high {
         throw error(1, "rinzu.int.clamp requires low <= high");
     }
-    return minimum(maximum(value, low), high);
+    if value < low {
+        return low;
+    }
+    if value > high {
+        return high;
+    }
+    return value;
+}
+
+/// Add in input order. Overflow traps just as it does for ordinary Int addition.
+fn sum(values: List<Int>) nothrow -> Int {
+    var total = 0;
+    for value in values {
+        total = total + value;
+    }
+    return total;
+}
+
+/// Decode one ASCII hexadecimal digit supplied as a byte or scalar value.
+fn hexDigit(value: Int) nothrow -> Option<Int> {
+    if value >= 48 && value <= 57 {
+        return Option<Int>.Some(value: value - 48);
+    }
+    if value >= 65 && value <= 70 {
+        return Option<Int>.Some(value: value - 55);
+    }
+    if value >= 97 && value <= 102 {
+        return Option<Int>.Some(value: value - 87);
+    }
+    return Option<Int>.None();
 }
 
 export minimum;
 export maximum;
 export between;
 export clamp;
+export sum;
+export hexDigit;

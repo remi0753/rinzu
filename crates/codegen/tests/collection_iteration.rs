@@ -4,6 +4,23 @@ use rinzu_codegen::{
 };
 use rinzu_compiler::{FileId, SourceFile, compile_source};
 
+#[test]
+fn collection_queries_preserve_equality_and_roots() {
+    let source = include_str!("fixtures/collection_queries.rinzu");
+    let artifact = compile_source(&SourceFile::new(FileId(304), "queries.rinzu", source)).unwrap();
+    let run = run_baseline_jit_with_options(
+        &artifact.ir,
+        "main",
+        BaselineOptions {
+            collect_every_allocation: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(run.result, Ok(0));
+    assert_eq!(run.heap_objects, 0);
+}
+
 const SOURCE: &str = r#"import rinzu.list;
 
 class Counter { value:Int }

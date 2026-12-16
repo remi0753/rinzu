@@ -1,0 +1,67 @@
+import rinzu.number;
+
+/// Subtracting a finite number from itself is always zero, including subnormals.
+fn isFinite(value: Float) nothrow -> Bool {
+    return value - value == 0.0;
+}
+
+fn isInfinite(value: Float) nothrow -> Bool {
+    return !isFinite(value) && !rinzu.number.isNaN(value);
+}
+
+/// Propagate NaN from either argument. Prefer negative zero for a zero tie.
+fn minimum(a: Float, b: Float) nothrow -> Float {
+    if a < b || rinzu.number.isNaN(a) {
+        return a;
+    }
+    if a == 0.0 && b == 0.0 {
+        return -(-a + -b);
+    }
+    return b;
+}
+
+/// Propagate NaN from either argument. Prefer positive zero for a zero tie.
+fn maximum(a: Float, b: Float) nothrow -> Float {
+    if a > b || rinzu.number.isNaN(a) {
+        return a;
+    }
+    if a == 0.0 && b == 0.0 {
+        return a + b;
+    }
+    return b;
+}
+
+fn between(value: Float, low: Float, high: Float) nothrow -> Bool {
+    return low <= value && value <= high;
+}
+
+/// Reject unordered bounds. Preserve NaN and the sign of an in-range zero.
+fn clamp(value: Float, low: Float, high: Float) throws(Error) -> Float {
+    if !(low <= high) {
+        throw error(1, "rinzu.float.clamp requires low <= high");
+    }
+    if value < low {
+        return low;
+    }
+    if value > high {
+        return high;
+    }
+    return value;
+}
+
+/// Add in input order with ordinary Float rounding.
+fn sum(values: List<Float>) nothrow -> Float {
+    var total = 0.0;
+    for value in values {
+        total = total + value;
+    }
+    return total;
+}
+
+export isFinite;
+export isInfinite;
+export minimum;
+export maximum;
+export between;
+export clamp;
+export sum;

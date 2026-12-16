@@ -1,3 +1,4 @@
+import rinzu.int;
 import rinzu.io;
 import rinzu.bytes as bytesApi;
 import rinzu.error as err;
@@ -30,7 +31,7 @@ async fn emit(logger: Logger, level: Int, operationId: Int, event: Int, status: 
     if check != 0 {
         throw err.create(check, "log.emit");
     }
-    if level < 0 || level > 3 || operationId < 0 || event < 0 || event > 15 {
+    if !rinzu.int.between(level, 0, 3) || operationId < 0 || !rinzu.int.between(event, 0, 15) {
         throw err.create(-7404, "log.emit");
     }
     let row = textApi.encodeUtf8(

@@ -91,6 +91,8 @@ export function collection(operation, [source, argument, value]) {
   switch (operation) {
     case collectionOp.mapLength:
       return BigInt(source.entries.length);
+    case collectionOp.mapContainsKey:
+      return source.index.has(keyId(argument));
     case collectionOp.mapGet: {
       const position = source.index.get(keyId(argument));
       return position === undefined
@@ -107,8 +109,35 @@ export function collection(operation, [source, argument, value]) {
       return source.entries.map((pair) => ({ fields: pair.slice() }));
     case collectionOp.mapBufferInsert:
       return source.insert(argument, value, true);
+    case collectionOp.mapBufferIncrement: {
+      // The first increment promotes the empty literal to a private buffer.
+      if (!source.mutable) return source.insert(argument, 1n, true);
+      const id = keyId(argument);
+      const position = source.index.get(id);
+      if (position === undefined) {
+        source.index.set(id, source.entries.length);
+        source.entries.push([argument, 1n]);
+      } else {
+        source.entries[position][1] += 1n;
+      }
+      return source;
+    }
     case collectionOp.mapBufferIndex:
       return BigInt(source.index.get(keyId(argument)) ?? -1);
+    case collectionOp.listIndex:
+    case collectionOp.listCount: {
+      const search = operation === collectionOp.listIndex;
+      const primitive = typeof argument !== "object";
+      if (search && primitive) return BigInt(source.indexOf(argument));
+      let count = 0;
+      for (let i = 0; i < source.length; i++) {
+        if (primitive ? source[i] === argument : equal(source[i], argument)) {
+          if (search) return BigInt(i);
+          count++;
+        }
+      }
+      return search ? -1n : BigInt(count);
+    }
     case collectionOp.listGet:
       return argument < 0n || argument >= source.length
         ? option()

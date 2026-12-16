@@ -1,3 +1,5 @@
+import rinzu.int;
+import rinzu.option;
 import rinzu.bytes as bytesApi;
 import rinzu.list as listApi;
 import rinzu.number as numberApi;
@@ -29,96 +31,69 @@ class Request {
     dispatched: Bool,
 
     fn param(self: Request, name: String) -> String {
-        var index = 0;
-        while index < listApi.length(self.names) {
-            switch listApi.get(self.names, index) {
-                case Option.Some(key): {
-                    if key == name {
-                        switch listApi.get(self.values, index) {
-                            case Option.Some(span): {
-                                return url.slice(self.path, span.start, span.end);
-                            }
-                            case Option.None: {}
-                        }
+        switch listApi.indexOf(self.names, name) {
+            case Option.Some(index): {
+                switch listApi.get(self.values, index) {
+                    case Option.Some(span): {
+                        return url.slice(self.path, span.start, span.end);
                     }
+                    case Option.None: {}
                 }
-                case Option.None: {}
             }
-            index = index + 1;
+            case Option.None: {}
         }
         throw route.ConfigurationError(message: "unknown path parameter");
     }
 
     fn queryAll(self: Request, name: String) -> List<String> {
-        let items = queryItems(self);
         var result: List<String> = [];
-        var index = 0;
-        while index < listApi.length(items) {
-            switch listApi.get(items, index) {
-                case Option.Some(item): {
-                    if item.key == name {
-                        result = listApi.append(result, item.value);
-                    }
-                }
-                case Option.None: {}
+        for item in queryItems(self) {
+            if item.key == name {
+                result = listApi.append(result, item.value);
             }
-            index = index + 1;
         }
         return result;
     }
 
     fn query(self: Request, name: String) -> Option<String> {
-        let items = queryItems(self);
-        var index = 0;
-        while index < listApi.length(items) {
-            switch listApi.get(items, index) {
-                case Option.Some(item): {
-                    if item.key == name {
-                        return Option<String>.Some(value: item.value);
-                    }
-                }
-                case Option.None: {}
+        for item in queryItems(self) {
+            if item.key == name {
+                return Option<String>.Some(value: item.value);
             }
-            index = index + 1;
         }
         return Option<String>.None();
     }
 
     fn queryInt(self: Request, name: String, defaultValue: Int) -> Int {
-        let items = self.queryAll(name);
-        if listApi.length(items) == 0 {
+        var found = false;
+        var text = "";
+        for item in queryItems(self) {
+            if item.key == name {
+                if found {
+                    throw url.invalid("duplicate integer query");
+                }
+                found = true;
+                text = item.value;
+            }
+        }
+        if !found {
             return defaultValue;
         }
-        if listApi.length(items) != 1 {
-            throw url.invalid("duplicate integer query");
-        }
-        switch listApi.get(items, 0) {
+        switch numberApi.tryParseInt(text) {
             case Option.Some(value): {
-                try {
-                    return numberApi.parseInt(value);
-                }
-                catch problems {
-                    throw url.invalid("invalid integer query");
-                }
+                return value;
             }
             case Option.None: {
-                throw url.invalid("missing integer query");
+                throw url.invalid("invalid integer query");
             }
         }
     }
 
     fn header(self: Request, name: String) -> Option<String> {
-        var index = 0;
-        while index < listApi.length(self.headers) {
-            switch listApi.get(self.headers, index) {
-                case Option.Some(item): {
-                    if item.name == name {
-                        return Option<String>.Some(value: item.value);
-                    }
-                }
-                case Option.None: {}
+        for item in self.headers {
+            if item.name == name {
+                return Option<String>.Some(value: item.value);
             }
-            index = index + 1;
         }
         return Option<String>.None();
     }
@@ -330,44 +305,23 @@ class Application {
         // Seal before attaching scopes: mounting the same registry cannot cycle it.
         child.registry.sealed = true;
         mutable(self);
-        var index = 0;
-        while index < listApi.length(child.registry.endpoints) {
-            switch listApi.get(child.registry.endpoints, index) {
-                case Option.Some(endpoint): {
-                    let path = joined(full, endpoint.path);
-                    let names = route.add(
-                        self.registry.router,
-                        endpoint.method,
-                        path,
-                        listApi.length(self.registry.endpoints)
-                    );
-                    self.registry.endpoints = listApi.append(
-                        self.registry.endpoints,
-                        Endpoint(
-                            method: endpoint.method,
-                            path: path,
-                            names: names,
-                            handler: endpoint.handler,
-                            scope: endpoint.scope,
-                            pipeline: Option<Pipeline>.None()
-                        )
-                    );
-                }
-                case Option.None: {}
-            }
-            index = index + 1;
+        for endpoint in child.registry.endpoints {
+            let path = joined(full, endpoint.path);
+            let names = route.add(self.registry.router, endpoint.method, path, listApi.length(self.registry.endpoints));
+            self.registry.endpoints = listApi.append(
+                self.registry.endpoints,
+                Endpoint(
+                    method: endpoint.method,
+                    path: path,
+                    names: names,
+                    handler: endpoint.handler,
+                    scope: endpoint.scope,
+                    pipeline: Option<Pipeline>.None()
+                )
+            );
         }
         child.scope.parent = Option<Scope>.Some(value: self.scope);
-        var scopeIndex = 0;
-        while scopeIndex < listApi.length(child.registry.scopes) {
-            switch listApi.get(child.registry.scopes, scopeIndex) {
-                case Option.Some(childScope): {
-                    self.registry.scopes = listApi.append(self.registry.scopes, childScope);
-                }
-                case Option.None: {}
-            }
-            scopeIndex = scopeIndex + 1;
-        }
+        self.registry.scopes = listApi.concatAll([self.registry.scopes, child.registry.scopes]);
     }
 
     fn compile(self: Application) -> Compiled {
@@ -380,25 +334,11 @@ class Application {
         }
         // Scopes were registered parent-before-child. Flatten each once;
         // endpoints then read the completed scope instead of walking parents.
-        var scopeIndex = 0;
-        while scopeIndex < listApi.length(self.registry.scopes) {
-            switch listApi.get(self.registry.scopes, scopeIndex) {
-                case Option.Some(scope): {
-                    flatten(scope);
-                }
-                case Option.None: {}
-            }
-            scopeIndex = scopeIndex + 1;
+        for scope in self.registry.scopes {
+            flatten(scope);
         }
-        var index = 0;
-        while index < listApi.length(self.registry.endpoints) {
-            switch listApi.get(self.registry.endpoints, index) {
-                case Option.Some(endpoint): {
-                    endpoint.pipeline = Option<Pipeline>.Some(value: pipeline(endpoint));
-                }
-                case Option.None: {}
-            }
-            index = index + 1;
+        for endpoint in self.registry.endpoints {
+            endpoint.pipeline = Option<Pipeline>.Some(value: pipeline(endpoint));
         }
         self.registry.sealed = true;
         return Compiled(registry: self.registry);
@@ -638,7 +578,7 @@ fn joined(prefix: String, path: String) -> String {
         }
         return prefix;
     }
-    if stringApi.length(path) < 1 || url.slice(path, 0, 1) != "/" {
+    if !stringApi.startsWith(path, "/") {
         throw route.ConfigurationError(message: "path must start with slash");
     }
     return f"{prefix}{path}";
@@ -660,16 +600,7 @@ fn flatten(scope: Scope) {
         }
         case Option.None: {}
     }
-    var index = 0;
-    while index < listApi.length(scope.layers) {
-        switch listApi.get(scope.layers, index) {
-            case Option.Some(layer): {
-                layers = listApi.append(layers, layer);
-            }
-            case Option.None: {}
-        }
-        index = index + 1;
-    }
+    layers = listApi.concatAll([layers, scope.layers]);
     if listApi.length(layers) > 64 {
         throw route.ConfigurationError(message: "middleware nesting limit");
     }
@@ -834,18 +765,11 @@ fn binary(status: Int, value: ByteArray) -> Response {
 }
 
 fn validateHeader(name: String, value: String) {
-    if stringApi.length(name) == 0 || stringApi.length(name) > 128 || stringApi.length(value) > 8192 {
+    if !rinzu.int.between(stringApi.length(name), 1, 128) || stringApi.length(value) > 8192 {
         throw route.ConfigurationError(message: "invalid response header length");
     }
-    switch bytesApi.findNotAny(
-        stringApi.encodeUtf8(name),
-        bytesApi.from(b"abcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~"),
-        0
-    ) {
-        case Option.Some(index): {
-            throw route.ConfigurationError(message: "response header names are lowercase tokens");
-        }
-        case Option.None: {}
+    if !stringApi.allIn(name, "abcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~") {
+        throw route.ConfigurationError(message: "response header names are lowercase tokens");
     }
     if name == "content-length"
         || name == "transfer-encoding"
@@ -859,46 +783,31 @@ fn validateHeader(name: String, value: String) {
 }
 
 fn validateFieldValue(value: String) {
-    switch bytesApi.findAny(
-        stringApi.encodeUtf8(value),
-        bytesApi.from(
-            b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f"
-        ),
-        0
+    if stringApi.containsAny(
+        value,
+        "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\u{a}\u{b}\u{c}\u{d}\u{e}\u{f}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1a}\u{1b}\u{1c}\u{1d}\u{1e}\u{1f}\u{7f}"
     ) {
-        case Option.Some(index): {
-            throw route.ConfigurationError(message: "invalid response header value");
-        }
-        case Option.None: {}
+        throw route.ConfigurationError(message: "invalid response header value");
     }
 }
 
 fn checked(value: Response) -> Response {
-    if value.status < 200
-        || value.status > 599
+    if !rinzu.int.between(value.status, 200, 599)
         || bytesApi.length(value.body) > 65536
         || listApi.length(value.headers) > 32
         || ((value.status == 204 || value.status == 304) && bytesApi.length(value.body) != 0)
-        || stringApi.length(value.contentType) == 0
-        || stringApi.length(value.contentType) > 128 {
+        || !rinzu.int.between(stringApi.length(value.contentType), 1, 128) {
         throw route.ConfigurationError(message: "invalid response");
     }
     validateFieldValue(value.contentType);
-    var index = 0;
-    while index < listApi.length(value.headers) {
-        switch listApi.get(value.headers, index) {
-            case Option.Some(header): {
-                validateHeader(header.name, header.value);
-            }
-            case Option.None: {}
-        }
-        index = index + 1;
+    for header in value.headers {
+        validateHeader(header.name, header.value);
     }
     return value;
 }
 
 async fn defaultError(input: Request, problems: List<Error>) -> Response {
-    switch listApi.get(problems, 0) {
+    switch listApi.first(problems) {
         case Option.Some(problem): {
             if problem is url.InputError {
                 return text(problem.payload, "Bad Request");
@@ -911,19 +820,15 @@ async fn defaultError(input: Request, problems: List<Error>) -> Response {
 
 fn request(method: String, target: String, headers: List<Header>, body: ByteArray) -> Request {
     let length = stringApi.length(target);
-    if length < 1
-        || length > 8192
+    if length > 8192
         || bytesApi.length(body) > 65536
-        || url.slice(target, 0, 1) != "/"
-        || url.find(target, "#", 0) >= 0 {
+        || !stringApi.startsWith(target, "/")
+        || stringApi.contains(target, "#") {
         throw url.invalid("invalid request target or body size");
     }
-    var end = url.find(target, "?", 0);
+    let end = rinzu.option.getOr(stringApi.find(target, "?", 0), length);
     var query = "";
-    if end < 0 {
-        end = length;
-    }
-    else {
+    if end < length {
         query = url.slice(target, end + 1, length);
     }
     let path = url.decode(url.slice(target, 0, end), false, true);
@@ -950,20 +855,15 @@ fn queryItems(input: Request) -> List<Query> {
         case Option.None: {}
     }
     var items: List<Query> = [];
-    if input.rawQuery != "" {
+    let length = stringApi.length(input.rawQuery);
+    if length > 0 {
         var start = 0;
-        while start <= stringApi.length(input.rawQuery) {
+        while start <= length {
             if listApi.length(items) >= 128 {
                 throw url.invalid("too many query fields");
             }
-            var end = url.find(input.rawQuery, "&", start);
-            if end < 0 {
-                end = stringApi.length(input.rawQuery);
-            }
-            var equals = url.find(input.rawQuery, "=", start);
-            if equals < 0 || equals > end {
-                equals = end;
-            }
+            let end = rinzu.option.getOr(stringApi.find(input.rawQuery, "&", start), length);
+            let equals = rinzu.int.minimum(rinzu.option.getOr(stringApi.find(input.rawQuery, "=", start), end), end);
             let key = url.decode(url.slice(input.rawQuery, start, equals), true, false);
             var value = "";
             if equals < end {

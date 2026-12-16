@@ -1,3 +1,5 @@
+import rinzu.int;
+import rinzu.option;
 import rinzu.bytes as bytes;
 import rinzu.error as errors;
 import rinzu.future as future;
@@ -78,14 +80,7 @@ fn twoDigits(value: Int) -> String {
 }
 
 fn name(values: List<String>, index: Int) -> String {
-    switch list.get(values, index) {
-        case Option.Some(value): {
-            return value;
-        }
-        case Option.None: {
-            return "";
-        }
-    }
+    return rinzu.option.getOr(list.get(values, index), "");
 }
 
 // Convert UTC Unix seconds to the HTTP-date representation.
@@ -119,10 +114,15 @@ fn headers(response: http.Response, date: String, close: Bool) -> ByteArray {
     else if response.status != 204 && response.status != 304 {
         head = f"{head}Content-Length: {bytes.length(response.body)}\r\n";
     }
-    for header in response.headers {
-        head = f"{head}{header.name}: {header.value}\r\n";
+    if list.isEmpty(response.headers) {
+        return string.encodeUtf8(f"{head}\r\n");
     }
-    return string.encodeUtf8(f"{head}\r\n");
+    var lines: List<String> = [];
+    for header in response.headers {
+        lines = list.append(lines, f"{header.name}: {header.value}\r\n");
+    }
+    let fields = string.join(lines, "");
+    return string.encodeUtf8(f"{head}{fields}\r\n");
 }
 
 class ServerOptions {
@@ -146,7 +146,7 @@ fn defaultServerOptions() -> ServerOptions {
 }
 
 fn validTimeout(milliseconds: Int) -> Bool {
-    return milliseconds >= 1 && milliseconds <= 30000;
+    return rinzu.int.between(milliseconds, 1, 30000);
 }
 
 class Session {
@@ -369,7 +369,7 @@ async fn connection(session: Session, application: http.Compiled, state: State, 
                 if input.eof {
                     return;
                 }
-                if list.length(input.frames) != 0 {
+                if !list.isEmpty(input.frames) {
                     idle = !input.partial;
                     let now = io.monotonicMillis();
                     if idle {
@@ -404,10 +404,8 @@ class Server {
     private closed: Bool,
 
     async fn listen(application: http.Compiled, host: String, port: Int, options: ServerOptions) -> Server {
-        if options.backlog < 1
-            || options.backlog > 128
-            || options.maxConnections < 1
-            || options.maxConnections > 63
+        if !rinzu.int.between(options.backlog, 1, 128)
+            || !rinzu.int.between(options.maxConnections, 1, 63)
             || !validTimeout(options.requestTimeoutMillis)
             || !validTimeout(options.keepAliveTimeoutMillis)
             || !validTimeout(options.writeTimeoutMillis)

@@ -701,3 +701,23 @@ fn cpu_poll_reports_shutdown() {
         "outcome=shutdown",
     );
 }
+
+#[test]
+fn string_queries_and_transforms_match_under_moving_gc() {
+    verify_with_env(
+        "../codegen/tests/fixtures/text_helpers.rinzu",
+        &[],
+        "outcome=success",
+        &[("RINZU_GC_STRESS", "1")],
+    );
+}
+
+#[test]
+fn collection_queries_match_under_moving_gc() {
+    verify_with_env(
+        "../codegen/tests/fixtures/collection_queries.rinzu",
+        &[],
+        "outcome=success",
+        &[("RINZU_GC_STRESS", "1")],
+    );
+}

@@ -125,15 +125,7 @@ fn reference_field(heap: &DomainHeap, object: HeapRef, index: usize) -> Result<H
 }
 
 fn bytes(heap: &DomainHeap, reference: HeapRef) -> Result<&[u8]> {
-    let words = heap.packed_words(reference)?;
-    let (&length, words) = words.split_first().ok_or(DataError::InvalidEncoding)?;
-    let length = usize::try_from(length).map_err(|_| DataError::AddressSpaceExhausted)?;
-    if words.len() != length.div_ceil(8) {
-        return Err(DataError::InvalidEncoding.into());
-    }
-    // SAFETY: each packed word is initialized, the byte length is verified
-    // against its storage, and the heap loan prevents movement or writes.
-    Ok(unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), length) })
+    Ok(packed_payload(heap, reference)?)
 }
 
 fn document(heap: &DomainHeap, source: HeapRef, index: HeapRef) -> Result<core::Document<'_>> {

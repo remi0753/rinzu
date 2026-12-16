@@ -391,9 +391,10 @@ impl Checker<'_> {
                 (ListGet, Type::List(t)) => Some(t.as_ref()),
                 (ListSet | ListRemove, _) => Some(&input),
                 (StringGet | StringSlice, _) => Some(&Type::String),
-                (StringFind | BytesFindAny | BytesFindNotAny | BytesReadInt64LE, _) => {
-                    Some(&Type::Int)
-                }
+                (
+                    StringFind | TryParseInt | BytesFindAny | BytesFindNotAny | BytesReadInt64LE,
+                    _,
+                ) => Some(&Type::Int),
                 (BytesSlice, _) => Some(&Type::Bytes),
                 (BytesGet, _) => Some(&Type::Scalar(AbiScalar::U8)),
                 (ErrorCause | ErrorWithContextOption | ErrorWithCauseOption, _) => {

@@ -1,3 +1,5 @@
+import rinzu.int;
+import rinzu.option;
 import rinzu.list as listApi;
 import rinzu.map as mapApi;
 import rinzu.string as stringApi;
@@ -49,28 +51,13 @@ fn method(value: String) -> Bool {
 }
 
 fn partName(value: String) -> Bool {
-    if stringApi.length(value) == 0 {
-        return false;
-    }
-    var index = 0;
-    while index < stringApi.length(value) {
-        let part = url.slice(value, index, index + 1);
-        if url.find("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789", part, 0) < 0 {
-            return false;
-        }
-        index = index + 1;
-    }
-    return true;
+    return !stringApi.isEmpty(value)
+        && stringApi.allIn(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789");
 }
 
 fn add(target: Router, verb: String, path: String, endpoint: Int) -> List<String> {
-    if !method(verb)
-        || stringApi.length(path) < 1
-        || stringApi.length(path) > 1024
-        || url.slice(path, 0, 1) != "/"
-        || url.find(path, "?", 0) >= 0
-        || url.find(path, "%", 0) >= 0
-        || url.find(path, "#", 0) >= 0 {
+    let length = stringApi.length(path);
+    if !method(verb) || length > 1024 || !stringApi.startsWith(path, "/") || stringApi.containsAny(path, "?%#") {
         throw ConfigurationError(message: "invalid method or route pattern");
     }
     var current = node();
@@ -88,40 +75,25 @@ fn add(target: Router, verb: String, path: String, endpoint: Int) -> List<String
     if path == "/" {
         start = 2;
     }
-    while start <= stringApi.length(path) {
+    while start <= length {
         depth = depth + 1;
         if depth > 64 {
             throw ConfigurationError(message: "too many route segments");
         }
-        var end = url.find(path, "/", start);
-        if end < 0 {
-            end = stringApi.length(path);
-        }
+        let end = rinzu.option.getOr(stringApi.find(path, "/", start), length);
         let segment = url.slice(path, start, end);
-        var marker = "";
-        if segment != "" {
-            marker = url.slice(segment, 0, 1);
-        }
-        if marker == ":" || marker == "*" {
+        let wildcard = stringApi.startsWith(segment, "*");
+        if wildcard || stringApi.startsWith(segment, ":") {
             let name = url.slice(segment, 1, stringApi.length(segment));
             if !partName(name) {
                 throw ConfigurationError(message: "invalid parameter name");
             }
-            var index = 0;
-            while index < listApi.length(names) {
-                switch listApi.get(names, index) {
-                    case Option.Some(previous): {
-                        if previous == name {
-                            throw ConfigurationError(message: "duplicate parameter name");
-                        }
-                    }
-                    case Option.None: {}
-                }
-                index = index + 1;
+            if listApi.contains(names, name) {
+                throw ConfigurationError(message: "duplicate parameter name");
             }
             names = listApi.append(names, name);
-            if marker == "*" {
-                if end != stringApi.length(path) || current.wildcard >= 0 {
+            if wildcard {
+                if end != length || current.wildcard >= 0 {
                     throw ConfigurationError(message: "duplicate or nonterminal wildcard");
                 }
                 current.wildcard = endpoint;
@@ -164,16 +136,14 @@ fn visit(target: Router, current: Node, path: String, start: Int, values: List<S
     if search.remaining < 0 {
         throw url.invalid("route search budget exceeded");
     }
-    if start > stringApi.length(path) {
+    let length = stringApi.length(path);
+    if start > length {
         if current.endpoint >= 0 {
             return Option<Match>.Some(value: Match(endpoint: current.endpoint, values: values));
         }
     }
     else {
-        var end = url.find(path, "/", start);
-        if end < 0 {
-            end = stringApi.length(path);
-        }
+        let end = rinzu.option.getOr(stringApi.find(path, "/", start), length);
         let segment = url.slice(path, start, end);
         switch mapApi.get(current.edges, segment) {
             case Option.Some(child): {
@@ -202,15 +172,9 @@ fn visit(target: Router, current: Node, path: String, start: Int, values: List<S
         }
     }
     if current.wildcard >= 0 {
-        var position = start;
-        if position > stringApi.length(path) {
-            position = stringApi.length(path);
-        }
+        let position = rinzu.int.minimum(start, length);
         return Option<Match>.Some(
-            value: Match(
-                endpoint: current.wildcard,
-                values: listApi.append(values, Span(start: position, end: stringApi.length(path)))
-            )
+            value: Match(endpoint: current.wildcard, values: listApi.append(values, Span(start: position, end: length)))
         );
     }
     return Option<Match>.None();
@@ -221,10 +185,7 @@ fn finish(current: Node, values: List<Span>, start: Int, length: Int) -> Option<
         return Option<Match>.Some(value: Match(endpoint: current.endpoint, values: values));
     }
     if current.wildcard >= 0 {
-        var position = start;
-        if position > length {
-            position = length;
-        }
+        let position = rinzu.int.minimum(start, length);
         return Option<Match>.Some(
             value: Match(endpoint: current.wildcard, values: listApi.append(values, Span(start: position, end: length)))
         );
@@ -282,20 +243,7 @@ fn branches(
             case Option.None: {}
         }
     }
-    let length = stringApi.length(path);
-    if start > length && current.endpoint >= 0 {
-        return Option<Match>.Some(value: Match(endpoint: current.endpoint, values: values));
-    }
-    if current.wildcard >= 0 {
-        var position = start;
-        if position > length {
-            position = length;
-        }
-        return Option<Match>.Some(
-            value: Match(endpoint: current.wildcard, values: listApi.append(values, Span(start: position, end: length)))
-        );
-    }
-    return Option<Match>.None();
+    return finish(current, values, start, stringApi.length(path));
 }
 
 fn lookup(target: Router, verb: String, path: String) -> Option<Match> {
@@ -317,10 +265,7 @@ fn lookup(target: Router, verb: String, path: String) -> Option<Match> {
                 if start > length {
                     return finish(current, values, start, length);
                 }
-                var end = url.find(path, "/", start);
-                if end < 0 {
-                    end = length;
-                }
+                let end = rinzu.option.getOr(stringApi.find(path, "/", start), length);
                 let segment = url.slice(path, start, end);
                 switch mapApi.get(current.edges, segment) {
                     case Option.Some(child): {
@@ -390,40 +335,26 @@ fn lookup(target: Router, verb: String, path: String) -> Option<Match> {
 
 fn allowed(target: Router, path: String) -> String {
     let methods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
-    var result = "";
-    var index = 0;
+    var result: List<String> = [];
     var get = false;
-    while index < listApi.length(methods) {
-        switch listApi.get(methods, index) {
-            case Option.Some(verb): {
-                var present = false;
-                switch lookup(target, verb, path) {
-                    case Option.Some(found): {
-                        present = true;
-                    }
-                    case Option.None: {}
-                }
-                if verb == "GET" {
-                    get = present;
-                }
-                if verb == "HEAD" && get {
-                    present = true;
-                }
-                if verb == "OPTIONS" && result != "" {
-                    present = true;
-                }
-                if present {
-                    if result != "" {
-                        result = f"{result}, ";
-                    }
-                    result = f"{result}{verb}";
-                }
+    var any = false;
+    for verb in methods {
+        var present = false;
+        switch lookup(target, verb, path) {
+            case Option.Some(found): {
+                present = true;
             }
             case Option.None: {}
         }
-        index = index + 1;
+        if verb == "GET" {
+            get = present;
+        }
+        if present || (verb == "HEAD" && get) || (verb == "OPTIONS" && any) {
+            result = listApi.append(result, verb);
+            any = true;
+        }
     }
-    return result;
+    return stringApi.join(result, ", ");
 }
 
 export ConfigurationError;

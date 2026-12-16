@@ -22,6 +22,18 @@ fn andThen<T, U>(value: Option<T>, next: fn (T) -> Option<U>) -> Option<U> {
     }
 }
 
+/// Use an already available default without constructing a callback.
+fn getOr<T>(value: Option<T>, defaultValue: T) nothrow -> T {
+    switch value {
+        case Option.Some(item): {
+            return item;
+        }
+        case Option.None: {
+            return defaultValue;
+        }
+    }
+}
+
 /// Return the value in Some, or call onNone once to compute the default.
 fn getOrElse<T>(value: Option<T>, onNone: fn () -> T) -> T {
     switch value {
@@ -48,5 +60,6 @@ fn require<T>(value: Option<T>, message: String) throws(Error) -> T {
 
 export map;
 export andThen;
+export getOr;
 export getOrElse;
 export require;

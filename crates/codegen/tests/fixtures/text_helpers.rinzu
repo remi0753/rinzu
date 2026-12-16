@@ -1,0 +1,60 @@
+import rinzu.core;
+import rinzu.number as number;
+import rinzu.string as text;
+
+fn require(value: Bool, message: String) nothrow {
+    if !value {
+        rinzu.core.panic(message);
+    }
+}
+
+fn predicates() nothrow {
+    let sample = "日\u{0}🙂e\u{301}";
+    require(text.isEmpty("") && !text.isEmpty("\u{0}"), "empty");
+    require(text.contains(sample, "\u{0}🙂") && !text.contains(sample, "é"), "literal substring");
+    require(text.startsWith(sample, "日\u{0}") && !text.startsWith(sample, "🙂"), "prefix");
+    require(text.endsWith(sample, "e\u{301}") && !text.endsWith(sample, "e"), "suffix");
+    require(text.contains("", "") && text.startsWith(sample, "") && text.endsWith("", ""), "empty needle");
+    require(!text.startsWith("a", "abc") && !text.endsWith("a", "abc"), "longer needle");
+    require(!text.containsAny("", "🙂") && !text.containsAny(sample, ""), "empty membership");
+    require(text.allIn("", "") && !text.allIn(sample, ""), "empty alphabet");
+    require(text.allIn("abca", "cba") && !text.allIn("ab🙂", "ab"), "ASCII alphabet");
+    require(text.containsAny(sample, "x\u{0}") && !text.containsAny(sample, "🙃本"), "scalar membership");
+    require(text.allIn(sample, "e🙂日\u{301}\u{0}"), "mixed alphabet");
+    let large = "0123456789abcdef\u{10ffff}日🙂";
+    require(text.containsAny("x🙂", large) && !text.containsAny("x🙃", large), "large set");
+    require(text.allIn("🙂\u{10ffff}0日", large) && !text.allIn("日a!b", large), "large set exclusion");
+}
+
+fn transforms() nothrow {
+    let empty: List<String> = [];
+    require(text.join(empty, "-") == "" && text.join(["one"], "-") == "one", "short lists");
+    let joined = text.join(["", "日", "\u{0}", ""], "🙂");
+    require(joined == "🙂日🙂\u{0}🙂" && text.length(joined) == 5, "scalar count");
+    let many = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f", "🙂"];
+    require(text.join(many, "") == "0123456789abcdef🙂", "many parts");
+    let mixed = "Az_É日\u{0}ß🙂";
+    require(text.upperAscii(mixed) == "AZ_É日\u{0}ß🙂", "uppercase ASCII only");
+    require(text.lowerAscii(mixed) == "az_É日\u{0}ß🙂", "lowercase ASCII only");
+    require(text.trimAscii(" \t\n\u{b}\u{c}\r日 a\u{a0}  ") == "日 a\u{a0}", "trim ASCII only");
+    require(text.trimAscii("\r\n") == "" && text.trimAscii("") == "", "all whitespace");
+    require(text.lowerAscii("abc") == "abc" && text.upperAscii("日") == "日", "no change");
+    require(mixed == "Az_É日\u{0}ß🙂", "immutable input");
+}
+
+fn decimals() nothrow {
+    let low = -9223372036854775807 - 1;
+    require(number.tryParseInt("-9223372036854775808") == Option<Int>.Some(value: low), "lowest Int");
+    require(number.tryParseInt("+9223372036854775807") == Option<Int>.Some(value: 9223372036854775807), "highest Int");
+    require(number.tryParseInt("-000") == Option<Int>.Some(value: 0), "negative zero");
+    require(number.tryParseInt("+0000000000000000000000000001") == Option<Int>.Some(value: 1), "leading zeros");
+    for invalid in ["", "+", " 1", "1\n", "1.0", "1_0", "１", "1\u{0}", "-9223372036854775809", "9223372036854775808"] {
+        require(number.tryParseInt(invalid) == Option<Int>.None(), "invalid decimal");
+    }
+}
+
+fn main() nothrow {
+    predicates();
+    transforms();
+    decimals();
+}

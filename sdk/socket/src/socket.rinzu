@@ -138,17 +138,7 @@ fn validPort(port: Int, connecting: Bool) -> Bool {
 }
 
 fn invalidHost(host: String) -> Bool {
-    if textApi.length(host) == 0 {
-        return true;
-    }
-    switch textApi.find(host, "\u{0}", 0) {
-        case Option.Some(index): {
-            return true;
-        }
-        case Option.None: {
-            return false;
-        }
-    }
+    return textApi.isEmpty(host) || textApi.contains(host, "\u{0}");
 }
 
 fn address(host: String, port: Int) -> Address {

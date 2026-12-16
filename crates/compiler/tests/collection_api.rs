@@ -13,6 +13,10 @@ fn collection_modules_require_imports_and_preserve_nominal_error_bounds() {
         "import rinzu.Map; fn main() { let count = rinzu.Map.length({1: 2}); }",
         "fn main() { let count = listLength([1]); }",
         "import rinzu.core; fn main() { let count = rinzu.core.mapLength({1: 2}); }",
+        "import rinzu.list; fn main() { let f = fn () -> Int { return 1; }; let pos = rinzu.list.indexOf([f], f); }",
+        "import rinzu.list; fn main() { let f = fn () -> Int { return 1; }; let counts = rinzu.list.frequencies([f]); }",
+        "import rinzu.string; fn main() { let text = rinzu.string.join([1], \",\"); }",
+        "import rinzu.list; fn main() { let counts = rinzu.list.incrementMap({1: 1}, 1); }",
     ] {
         assert!(compile_source(&file(text)).is_err(), "{text}");
     }
@@ -22,6 +26,16 @@ fn collection_modules_require_imports_and_preserve_nominal_error_bounds() {
         import rinzu.map;
         error Callback {}
         fn transform(value: Int) throws(Callback) -> Int { return value; }
+        fn predicate(value: Int) throws(Callback) -> Bool { return value == 1; }
+        fn position(values: List<Int>) -> Option<Int> {
+            return rinzu.list.findIndex(values, predicate);
+        }
+        fn matching(values: List<Int>) -> Int {
+            return rinzu.list.countWhere(values, predicate);
+        }
+        fn histogram(values: List<Int>) nothrow -> Map<Int, Int> {
+            return rinzu.list.frequencies(values);
+        }
         fn key(value: Int) throws(Callback) -> String { return f"{value}"; }
         fn converted(values: List<Int>) -> List<Int> {
             return rinzu.list.map(values, transform);
@@ -53,6 +67,9 @@ fn collection_modules_require_imports_and_preserve_nominal_error_bounds() {
             .clone()
     };
     assert_eq!(summary("converted"), ["Callback"]);
+    assert_eq!(summary("position"), ["Callback"]);
+    assert_eq!(summary("matching"), ["Callback"]);
+    assert!(summary("histogram").is_empty());
     assert_eq!(
         summary("indexed"),
         ["Callback", "rinzu.map::DuplicateKey<String>"]

@@ -1,5 +1,5 @@
 // Keep these tags in sync with crates/compiler-wasm/src/wire.rs.
-export const version = 6;
+export const version = 7;
 export const none = 0xffffffff;
 export const op = Object.freeze({
   string: 0,
@@ -61,6 +61,7 @@ export const op = Object.freeze({
   taskControl: 56,
   spawn: 57,
   nativeWasmCall: 58,
+  text: 59,
 });
 
 // Keep the scalar tags in sync with wire/instructions.rs.
@@ -92,6 +93,20 @@ export const layout = Object.freeze({
 });
 
 // These are the matching DataOperation tags from rinzu-abi.
+export const textOp = Object.freeze({
+  isEmpty: 99,
+  contains: 100,
+  startsWith: 101,
+  endsWith: 102,
+  containsAny: 103,
+  allIn: 104,
+  lowerAscii: 105,
+  upperAscii: 106,
+  trimAscii: 107,
+  join: 108,
+  tryParseInt: 109,
+});
+
 export const collectionOp = Object.freeze({
   listGet: 1,
   listAppend: 2,
@@ -109,6 +124,10 @@ export const collectionOp = Object.freeze({
   mapBufferInsert: 66,
   mapBufferIndex: 67,
   finish: 68,
+  mapBufferIncrement: 110,
+  listIndex: 111,
+  listCount: 112,
+  mapContainsKey: 113,
 });
 
 // Matches the compiler's TaskControlKind enumeration.

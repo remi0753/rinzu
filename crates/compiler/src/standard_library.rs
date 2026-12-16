@@ -9,10 +9,11 @@ use sha2::{Digest, Sha256};
 use rinzu_abi::target::Target;
 
 pub const TARGET: &str = Target::Aarch64AppleDarwin.triple();
-pub const REVISION: u32 = 7;
+pub const REVISION: u32 = 8;
 /// Shared by the embedded registry and its distribution fingerprint.
-pub const RUNTIME_CODEGEN_REVISION: u32 = 195;
-pub const SOURCE_PACKAGES: [&str; 13] = [
+pub const RUNTIME_CODEGEN_REVISION: u32 = 196;
+pub const SOURCE_PACKAGES: [&str; 14] = [
+    "rinzu.float",
     "rinzu.int",
     "rinzu.bytes.endian",
     "rinzu.unicode",
@@ -92,7 +93,13 @@ pub fn dependencies_for_target(name: &str, _target: Target) -> &'static [&'stati
         "rinzu.process" => &["rinzu.option"],
         "rinzu.unicode" => &["rinzu.int"],
         "rinzu.stream" => &["rinzu.io"],
-        "rinzu.http" => &["rinzu.socket", "rinzu.httpcodec", "rinzu.io"],
+        "rinzu.http" => &[
+            "rinzu.socket",
+            "rinzu.httpcodec",
+            "rinzu.int",
+            "rinzu.io",
+            "rinzu.option",
+        ],
         "rinzu.httpcodec" => &["rinzu.socket"],
         _ => &[],
     }
@@ -221,6 +228,8 @@ pub(crate) fn resources_for_target(target: Target) -> BTreeMap<&'static str, &'s
         sdk_resource!("testing", "native/cases.h"),
         sdk_resource!("option", "rinzu.toml"),
         sdk_resource!("option", "src/option.rinzu"),
+        sdk_resource!("float", "rinzu.toml"),
+        sdk_resource!("float", "src/float.rinzu"),
         sdk_resource!("int", "rinzu.toml"),
         sdk_resource!("int", "src/int.rinzu"),
         sdk_resource!("unicode", "rinzu.toml"),

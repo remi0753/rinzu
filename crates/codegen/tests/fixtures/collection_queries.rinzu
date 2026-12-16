@@ -1,0 +1,32 @@
+import rinzu.list;
+import rinzu.map;
+import rinzu.bytes;
+
+fn main() nothrow {
+    let nan = 0.0 / 0.0;
+    let floats = [nan, -0.0, 0.0, nan];
+    if rinzu.list.contains(floats, nan) || rinzu.list.count(floats, 0.0) != 2 {
+        panic("floating-point equality");
+    }
+    let nested = [[1], [2, 3], [1]];
+    if rinzu.list.indexOf(nested, [2, 3]) != Option<Int>.Some(value: 1) || rinzu.list.count(nested, [1]) != 2 {
+        panic("structural equality");
+    }
+    let bytes = [rinzu.bytes.from(b"a"), rinzu.bytes.from(b"b")];
+    if !rinzu.list.contains(bytes, rinzu.bytes.from(b"b")) {
+        panic("binary content equality");
+    }
+    let words = ["repeat", "日", "repeat", "日", "repeat"];
+    let counts = rinzu.list.frequencies(words);
+    if rinzu.list.count(words, "日") != 2
+        || rinzu.list.indexOf(words, "repeat") != Option<Int>.Some(value: 0)
+        || rinzu.map.get(counts, "repeat") != Option<Int>.Some(value: 3) {
+        panic("string equality and frequencies");
+    }
+    let values = {
+        1: Option<Int>.None()
+    };
+    if !rinzu.map.containsKey(values, 1) || rinzu.map.containsKey(values, 2) {
+        panic("present keys with absent values");
+    }
+}

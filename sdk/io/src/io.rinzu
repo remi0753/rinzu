@@ -77,17 +77,7 @@ class ReadChunk {
 }
 
 fn invalidPath(path: String) -> Bool {
-    if textApi.length(path) == 0 {
-        return true;
-    }
-    switch textApi.find(path, "\u{0}", 0) {
-        case Option.Some(index): {
-            return true;
-        }
-        case Option.None: {
-            return false;
-        }
-    }
+    return textApi.isEmpty(path) || textApi.contains(path, "\u{0}");
 }
 
 fn problem(status: Int, label: String) -> Error {

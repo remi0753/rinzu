@@ -1,3 +1,4 @@
+import rinzu.int;
 import rinzu.list;
 import rinzu.bytes as bytesApi;
 import rinzu.error as err;
@@ -281,11 +282,8 @@ export executeWithObserver;
 export retainedControlBytes;
 
 fn ownedCopy(connection: Connection, sql: String, text: Bool) -> ByteArray {
-    switch textApi.find(sql, "\u{0}", 0) {
-        case Option.Some(index): {
-            throw err.create(-7010, "sqlite.query.input");
-        }
-        case Option.None: {}
+    if textApi.contains(sql, "\u{0}") {
+        throw err.create(-7010, "sqlite.query.input");
     }
     let resultValue6 = bridge.checkStatus(Int(rawOwnedReady(connection.handle)), "sqlite.query.owner");
     // Protect acquisition itself: cancellation may arrive at the native return boundary.
@@ -340,14 +338,11 @@ fn inTransaction(connection: Connection) -> Bool {
 }
 
 fn queryByteRows(connection: Connection, sql: String, maximumRows: Int) -> List<ByteArray> {
-    if maximumRows < 1 || maximumRows > 256 {
+    if !rinzu.int.between(maximumRows, 1, 256) {
         throw err.create(-7010, "sqlite.query.rows");
     }
-    switch textApi.find(sql, "\u{0}", 0) {
-        case Option.Some(index): {
-            throw err.create(-7010, "sqlite.query.input");
-        }
-        case Option.None: {}
+    if textApi.contains(sql, "\u{0}") {
+        throw err.create(-7010, "sqlite.query.input");
     }
     let resultValue2 = bridge.checkStatus(Int(rawOwnedReady(connection.handle)), "sqlite.query.owner");
     try {
