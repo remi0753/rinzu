@@ -45,6 +45,10 @@ The output must not already exist. Use `--config filename.json` for another pack
 
 `schema`, `identifier`, and `name` are required. Optional resources must be normalized package-relative files/directories without symlinks. Limits include 64 resource entries, 64 MiB per file, and 256 MiB total input. An optional icon is a 1024×1024 PNG or supported ICNS. The minimum system version is metadata, not a promise that every corresponding OS image is compatible.
 
+Resources are data by default, even when the input has execute permissions. To include an executable helper, add the file or a parent directory to `resources`. Then list the file's exact package-relative path in `executableResources`. For example, if `resources` includes `"assets"`, set `"executableResources": ["assets/tools/helper"]`.
+
+The optional `executableResources` array accepts up to 64 distinct file paths. Each must identify a signed arm64 Mach-O executable. The bundler preserves the bytes, sets mode `0755` on the output copy, and verifies the helper signature separately. `bundle-verify` checks those permissions and signatures again after relocation.
+
 The bundle contains its executable, frameworks, source-package runtime resources, application assets, receipts, and an ad-hoc signature. Bundle verification checks its generated inventory and signature. This does not perform Developer ID signing, notarization, or App Store submission. Follow the required platform distribution process separately when distributing outside development environments.
 
 See [macOS applications](../libraries/macos.md) for SDK resource paths.

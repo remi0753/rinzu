@@ -1,6 +1,6 @@
 {
   "schema": "rinzu.standard-library-license-inventory-v1",
-  "revision": 5,
+  "revision": 6,
   "toolchainVersion": "0.6.2",
   "ownSource": {
     "includes": [
@@ -80,6 +80,14 @@
   "additionalSdkPolicy": "Toolchain bundles ship the official codec, log, sqlite, and sdl2 SDK sources separately from the standard resources. The host supplies their platform libraries and SDL2. The macOS SDK is a separately distributed module. The shim and consumption example SDKs remain outside the toolchain bundle.",
   "generatedAotDependencies": "The deployment inventory records actual selected images and their hashes/UUIDs; it is not a substitute for license texts.",
   "bundledDependencies": [
+    {
+      "name": "Unicode Character Database",
+      "version": "17.0.0",
+      "owner": "rinzu.unicode",
+      "source": "https://www.unicode.org/Public/17.0.0/ucd/",
+      "license": "Unicode-3.0",
+      "licensePath": "packages/unicode/LICENSE-Unicode"
+    },
     {
       "name": "ffc.h",
       "owner": "rinzu.json",

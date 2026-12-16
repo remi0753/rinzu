@@ -35,6 +35,7 @@ Upgrading an existing project? See the [changelog and migration notes](../CHANGE
 
 - [Standard library overview](libraries/overview.md)
 - [Core API reference](libraries/core.md)
+- [Unicode, grapheme clusters, and display width](libraries/unicode.md)
 - [SDK API references](reference/libraries.md)
 - [Files, standard streams, and pull streams](libraries/io.md)
 - [HTTP and TCP](libraries/networking.md)

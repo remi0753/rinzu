@@ -16,6 +16,8 @@ The compiler supplies the modules below. Import a module to use its qualified na
 Use `rinzu.io.readSize` for packaged resource size and `rinzu.process.setExitStatus` for process exit status.
 
 List and Map operations are documented in the [collection API reference](collections.md).
+Use `rinzu.option.require(value, message)` to unwrap an `Option<T>` or raise
+an Error with the supplied message when it is `None`.
 
 ## Text and binary data
 
@@ -77,6 +79,15 @@ fn main() {
 
 `rinzu.bytes.packInt64LE(words)` packs each `Int` in a `List<Int>` as eight little-endian bytes, using its two's-complement bit pattern. An empty list produces an empty `ByteArray`. `rinzu.bytes.readInt64LE(data, offset)` reads eight bytes at a byte offset as a two's-complement `Int`. It returns `None` when the offset is negative or fewer than eight bytes remain.
 
+Import the source SDK `rinzu.bytes.endian` to work with unsigned little-endian fields.
+
+| Function                          | Result                                                                                       |
+| --------------------------------- | -------------------------------------------------------------------------------------------- |
+| `readUIntLE(data, offset, width)` | `Option<Int>`. Returns `None` for an invalid width, negative offset, or incomplete field.    |
+| `packUIntLE(value, width)`        | `Option<ByteArray>`. Returns `None` for an invalid width or a value outside the field range. |
+
+Widths are in bytes and range from 1 through 7. Every value in those widths fits a nonnegative `Int`.
+
 Binary scanning helpers accept a byte-set ByteArray. `rinzu.bytes.findAny(data,set,start)` and `rinzu.bytes.findNotAny(data,set,start)` return Option<Int>. `rinzu.bytes.containsAny(data,set)` and `rinzu.bytes.allIn(data,set)` return Bool. `rinzu.bytes.trim(data,set)` trims matching bytes at both ends. `rinzu.bytes.lowerAscii(data)` changes ASCII uppercase bytes and preserves other bytes.
 
 See [Strings and bytes](../language/strings-and-bytes.md) for scalar indexing, raw text, strict parsing, and binary lengths.
@@ -84,6 +95,10 @@ See [Strings and bytes](../language/strings-and-bytes.md) for scalar indexing, r
 ## Numeric operations
 
 In `rinzu.number`, `bitAnd/Or/Xor/Not`, `shiftLeft/Right`, `wrappingAdd/Sub/Mul`, `checkedAdd/Sub/Mul`, `abs`, `sqrt`, and `isNaN` follow the concrete scalar type. Checked overflow and invalid shifts throw Error. See [Operators](../language/operators.md).
+
+Import the source SDK `rinzu.int` for `minimum(a, b)`, `maximum(a, b)`,
+`between(value, low, high)`, and `clamp(value, low, high)`. Bounds are inclusive.
+`between` returns false for reversed bounds. `clamp` raises an Error for reversed bounds.
 
 `rinzu.number.tryParseInt(text)` accepts the same decimal syntax as `parseInt`.
 An optional ASCII sign must be followed by one or more ASCII decimal digits.

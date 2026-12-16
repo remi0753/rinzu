@@ -21,5 +21,6 @@ These pages describe public source declarations. Standard and bundled official S
 | `rinzu.sqlite`               | [API](sdk-sqlite.md)                                                                                        |
 | `rinzu.stream`               | [API](sdk-stream.md)                                                                                        |
 | `rinzu.testing`              | [API](sdk-testing.md)                                                                                       |
+| `rinzu.unicode`              | [API](../libraries/unicode.md)                                                                              |
 
 See the [core reference](../libraries/core.md), [collection API reference](../libraries/collections.md), and [standard library overview](../libraries/overview.md) for built-in modules.

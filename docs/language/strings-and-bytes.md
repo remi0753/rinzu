@@ -46,7 +46,7 @@ Raw strings begin with `r`, zero to sixteen `#` characters, and a quote, then en
 
 The [Core APIs](../libraries/core.md#string-queries-and-transformations) also provide substring and character-set tests, ASCII case conversion and trimming, and `join` for assembling a List of strings. Use `rinzu.number.tryParseInt(text)` for an optional decimal result.
 
-Parsing does not trim whitespace or accept trailing text. Repeated scalar lookups may rescan UTF-8 and copy text. Locale operations, regex, grapheme traversal, and parseFloat are unavailable.
+Integer parsing does not trim whitespace or accept trailing text. Repeated scalar lookups may rescan UTF-8 and copy text. Use the [Unicode SDK](../libraries/unicode.md) to iterate over grapheme clusters and estimate their display width. Locale operations, regular expressions, and `parseFloat` remain unavailable.
 
 ## ByteArray and Bytes(N)
 

@@ -70,6 +70,7 @@ Import `rinzu.option` to apply a transformation or compute a default. Use `switc
 | `rinzu.option.andThen(Option<T>, fn (T) -> Option<U>)` | Returns the result of the second lookup directly. Returns `None` on absent input |
 | `rinzu.option.getOr(Option<T>, T)`                     | Returns the value in `Some` or the already evaluated default for `None`          |
 | `rinzu.option.getOrElse(Option<T>, fn () -> T)`        | Returns the value in `Some` or computes a default for `None`                     |
+| `rinzu.option.require(Option<T>, String)`              | Returns the value in `Some` or raises an Error with the given message            |
 
 Arguments are evaluated normally. `map` and `andThen` invoke the callback once for `Some`; `getOrElse` invokes it once for `None`. Callbacks run synchronously and their Errors propagate to the caller.
 
