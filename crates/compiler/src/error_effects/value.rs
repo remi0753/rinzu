@@ -23,6 +23,42 @@ pub(crate) type ProjectionPath = Arc<Vec<Projection>>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incremental_union_matches_ordered_joins() {
+        let conditional = |index| {
+            Value::Bool(Some(true)).conditioned(language::Guards::from([(
+                Input {
+                    owner: "choose".into(),
+                    index,
+                    path: ProjectionPath::default(),
+                },
+                language::Guard::Bool(true),
+            )]))
+        };
+        let mut values = (0..40).map(conditional).collect::<Vec<_>>();
+        values.extend([
+            Value::Union(BTreeSet::from([conditional(1), conditional(42)])),
+            Value::Bottom,
+            Value::Aggregate {
+                ty: "Node".into(),
+                fields: BTreeMap::from([(
+                    "child".into(),
+                    Value::Aggregate {
+                        ty: "Node".into(),
+                        fields: BTreeMap::new(),
+                    },
+                )]),
+            },
+            Value::Unbound(Box::new(conditional(2))),
+            Value::Plain,
+        ]);
+        let mut expected = Value::Bottom;
+        for (i, value) in values.iter().enumerate() {
+            expected.join(value.clone());
+            assert_eq!(Value::join_all(values[..=i].iter().cloned()), expected);
+        }
+    }
     #[test]
     fn repeated_partition_and_merge_has_a_stable_abstract_value() {
         let input = Input {
@@ -213,13 +249,7 @@ impl Value {
                     .into(),
                 fallback: fallback.clone(),
             },
-            Self::Union(values) => {
-                let mut value = Self::Bottom;
-                for member in values {
-                    value.join(member.select_elements(at));
-                }
-                value
-            }
+            Self::Union(values) => Self::join_all(values.iter().map(|v| v.select_elements(at))),
             Self::Conditional { guards, value } => {
                 value.select_elements(at).conditioned(guards.clone())
             }
@@ -292,15 +322,33 @@ impl Value {
             },
             Self::Collection(value) => Self::Collection(Box::new(value.forget_elements())),
             Self::Unbound(value) => Self::Unbound(Box::new(value.forget_elements())),
-            Self::Union(values) => {
-                let mut value = Self::Bottom;
-                for member in values {
-                    value.join(member.forget_elements());
-                }
-                value
-            }
+            Self::Union(values) => Self::join_all(values.iter().map(Self::forget_elements)),
             value => value.clone(),
         }
+    }
+    /// Fold in order, as long as matching values can still merge structurally.
+    /// Once the accumulator is a finite union, each new sibling starts with
+    /// an empty nominal-type stack. Visiting all previous siblings again
+    /// would rebuild the same ordered set for every projected field.
+    pub(super) fn join_all(values: impl IntoIterator<Item = Self>) -> Self {
+        let mut result = Self::Bottom;
+        for value in values {
+            if let Self::Union(members) = &mut result
+                && !matches!(value, Self::Unbound(_))
+            {
+                match value.finite() {
+                    Self::Plain => result = Self::Plain,
+                    Self::Bottom => {}
+                    Self::Union(values) => members.extend(values),
+                    value => {
+                        members.insert(value);
+                    }
+                }
+            } else {
+                result.join(value);
+            }
+        }
+        result
     }
     pub(super) fn join(&mut self, other: Self) {
         if *self == other {
@@ -479,13 +527,11 @@ impl Value {
                     value: value.clone(),
                 }
             }
-            Self::Union(alternatives) => {
-                let mut result = Self::Bottom;
-                for value in alternatives {
-                    result.join(value.project(projection.clone(), fallback.clone()));
-                }
-                result
-            }
+            Self::Union(alternatives) => Self::join_all(
+                alternatives
+                    .iter()
+                    .map(|value| value.project(projection.clone(), fallback.clone())),
+            ),
             Self::Conditional { guards, value } => value
                 .project(projection, fallback)
                 .conditioned(guards.clone()),

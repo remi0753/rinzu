@@ -185,3 +185,36 @@ fn generic_byte_lengths_respect_lexical_shadowing_and_keep_full_csize_range() {
     compile_source(&file("class Box<T> { const value: T } fn main() { let width = 2; let value: Box<Bytes(2)> = Box<Bytes(width)>(value: b\"ab\"); }")).unwrap();
     compile_source(&file("class Box<T> { const value: T } fn body(value: Box<Bytes(18446744073709551615)>) {} fn main() {}")).unwrap();
 }
+
+#[test]
+fn inference_sees_new_function_signatures_and_later_nominal_instances() {
+    let artifact = compile_source(&file(
+        r#"
+class Box<T> { const item:T }
+fn keep<T>(value:T) -> T { return value; }
+fn wrap<T>(value:T) -> Box<T> { return Box<T>(item:value); }
+fn main() {
+    let number = keep(keep(7));
+    let text = keep(keep("ok"));
+    let first = keep(wrap(number));
+    let second = keep(wrap(text));
+}
+"#,
+    ))
+    .unwrap();
+    for instance in [
+        "keep<Int>",
+        "keep<String>",
+        "keep<Box<Int>>",
+        "keep<Box<String>>",
+    ] {
+        assert!(
+            artifact
+                .checked
+                .functions
+                .iter()
+                .any(|f| f.declaration.name == instance),
+            "{instance}"
+        );
+    }
+}

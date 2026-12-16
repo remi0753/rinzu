@@ -963,16 +963,20 @@ impl Tracked {
     }
 }
 pub(super) fn choice(mut values: Vec<Tracked>, fallback: Value) -> Tracked {
-    let mut distinct = Vec::new();
-    for value in values.drain(..).flat_map(|value| value.alternatives()) {
-        if !distinct.contains(&value) {
-            distinct.push(value);
-        }
+    if values
+        .iter()
+        .any(|value| matches!(value, Tracked::Choice(_)))
+    {
+        values = values
+            .into_iter()
+            .flat_map(|value| value.alternatives())
+            .collect();
     }
-    match distinct.len() {
+    distinct(&mut values);
+    match values.len() {
         0 => Tracked::unknown(fallback, BTreeSet::new()),
-        1 => distinct.pop().unwrap(),
-        _ => Tracked::Choice(distinct),
+        1 => values.pop().unwrap(),
+        _ => Tracked::Choice(values),
     }
 }
 fn map_entry_retained(entries: &[(Option<Key>, Tracked)], index: usize) -> bool {

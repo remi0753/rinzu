@@ -23,6 +23,32 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use value::{Projection, ProjectionPath, Value};
 
+/// Keep the first occurrence of each value. In particular, declaration and
+/// diagnostic order must not depend on hash iteration order.
+fn distinct<T: Eq + std::hash::Hash>(values: &mut Vec<T>) {
+    if values.len() < 2 {
+        return;
+    }
+    if values.len() <= 16 {
+        let mut kept = 0;
+        for at in 0..values.len() {
+            if !values[..kept].contains(&values[at]) {
+                values.swap(kept, at);
+                kept += 1;
+            }
+        }
+        values.truncate(kept);
+        return;
+    }
+    let mut seen = HashSet::with_capacity(values.len());
+    let mut keep = values
+        .iter()
+        .map(|value| seen.insert(value))
+        .collect::<Vec<_>>()
+        .into_iter();
+    values.retain(|_| keep.next().unwrap());
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Summary {
     pub errors: Language,

@@ -1,7 +1,7 @@
 //! Provisional observation is not completion: cancelling a receiver before it
 //! runs restores its producers. Receipts survive ordinary function summaries.
 use super::*;
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub(super) struct Receiver {
     pub origin: Site,
     pub producers: BTreeMap<Token, Option<Obligation>>,

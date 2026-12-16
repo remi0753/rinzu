@@ -210,3 +210,20 @@ fn multiple_native_record_snapshots_keep_finite_short_circuit_comparisons() {
     ))
     .unwrap();
 }
+
+#[test]
+fn wide_integer_table_expressions_join_at_the_statement_boundary() {
+    let values = (0..96).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+    let source = format!(
+        r#"
+import rinzu.list;
+fn lookup(i:Int, j:Int, k:Int) throws(Error) -> Int {{
+    let table = [{values}];
+    let n = 10000 * rinzu.list.at(table, i) + 100 * rinzu.list.at(table, j) + rinzu.list.at(table, k);
+    return n;
+}}
+fn main(){{}}
+"#
+    );
+    compile_source(&SourceFile::new(FileId(409), "wide-integers.rinzu", source)).unwrap();
+}

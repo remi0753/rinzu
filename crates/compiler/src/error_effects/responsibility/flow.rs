@@ -1,6 +1,8 @@
 use super::*;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+pub(super) const PRECISE_PATHS: usize = 32;
+
 impl Engine<'_> {
     pub(super) fn unique_paths(&self, paths: Vec<Path>) -> Vec<Path> {
         // Keep the actual aliases, but bound combinations of independent
@@ -8,7 +10,7 @@ impl Engine<'_> {
         // boundary instead of carrying their Cartesian product into callers.
         // This is the same state meet used for loop backedges: obligations
         // union, observations intersect, and changed field facts become unknown.
-        if paths.len() > 32 {
+        if paths.len() > PRECISE_PATHS {
             // A join preserves the control class, including the single
             // Boolean class. No two survivors can then satisfy same_path.
             unique_indexed(paths, |path| control_hasher(path).finish(), same_control)
@@ -80,7 +82,7 @@ impl Engine<'_> {
                 name,
                 value: initializer,
             } => self
-                .expression(initializer, state)
+                .initializer(initializer, state)
                 .into_iter()
                 .map(|evaluated| match evaluated.result {
                     Ok(value) => {
@@ -737,6 +739,7 @@ fn same_path(previous: &Path, path: &Path) -> bool {
         && left.caught == right.caught
         && left.objects == right.objects
         && left.stores == right.stores
+        && left.written == right.written
         && left.async_stores == right.async_stores
         && left.async_mutable == right.async_mutable
         && left.mutable_inputs == right.mutable_inputs
@@ -807,6 +810,7 @@ fn path_hash(path: &Path) -> u64 {
     state.caught.hash(&mut hash);
     state.objects.hash(&mut hash);
     state.stores.hash(&mut hash);
+    state.written.hash(&mut hash);
     state.async_stores.hash(&mut hash);
     state.async_mutable.hash(&mut hash);
     state.mutable_inputs.hash(&mut hash);
@@ -885,6 +889,33 @@ fn unique_indexed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_writes_still_distinguish_paths_and_join_across_words() {
+        let mut left = Path {
+            state: State::default(),
+            control: Control::Normal,
+        };
+        let mut right = left.clone();
+        left.state.record_store(63, BTreeSet::new());
+        right.state.record_store(64, BTreeSet::new());
+        assert!(!same_path(&left, &right));
+        let token = Token::Output(3);
+        right
+            .state
+            .record_store(130, BTreeSet::from([token.clone()]));
+        join_path(&mut left, &right);
+        let mut expected = State::default();
+        expected.record_store(130, BTreeSet::from([token]));
+        expected.record_store(64, BTreeSet::new());
+        expected.record_store(63, BTreeSet::new());
+        assert_eq!(left.state.written, expected.written);
+        assert_eq!(left.state.async_stores, expected.async_stores);
+        assert!(left.state.written.contains(63));
+        assert!(left.state.written.contains(64));
+        assert!(left.state.written.contains(130));
+        assert!(!left.state.written.contains(129));
+    }
     #[test]
     fn wide_control_index_matches_the_ordered_linear_join() {
         let paths: Vec<_> = (0..96)

@@ -211,8 +211,14 @@ impl Engine<'_> {
         }
         result
     }
+    pub fn initializer(&self, expression: &Expression, state: State) -> Vec<Evaluation> {
+        if self.replay.is_some() {
+            return self.expression(expression, state);
+        }
+        coalesce(self, self.raw_expression(expression, state, true))
+    }
     pub fn expression(&self, expression: &Expression, state: State) -> Vec<Evaluation> {
-        let mut results = self.raw_expression(expression, state);
+        let mut results = self.raw_expression(expression, state, false);
         if self.replay.is_some() {
             for evaluated in &mut results {
                 if matches!(evaluated.result, Err(Stop::Error(..))) {
@@ -236,7 +242,12 @@ impl Engine<'_> {
         }
         coalesce(self, results)
     }
-    fn raw_expression(&self, expression: &Expression, state: State) -> Vec<Evaluation> {
+    fn raw_expression(
+        &self,
+        expression: &Expression,
+        state: State,
+        assigned: bool,
+    ) -> Vec<Evaluation> {
         match &expression.kind {
             ExpressionKind::GenericReference { .. } => {
                 unreachable!("generic references are specialized before responsibility analysis")
@@ -361,8 +372,27 @@ impl Engine<'_> {
                 right,
             } => {
                 let mut result = Vec::new();
-                for first in self.expression(left, state) {
+                let firsts = self.expression(left, state);
+                // Only the outermost operation of an assignment can rely on
+                // the immediately following statement join. An intermediate
+                // key may still select a particular Future from a collection.
+                let mut shared_input = assigned
+                    && firsts.len() > 1
+                    && matches!(
+                        operator,
+                        BinaryOperator::Add
+                            | BinaryOperator::Subtract
+                            | BinaryOperator::Multiply
+                            | BinaryOperator::Divide
+                            | BinaryOperator::Remainder
+                    )
+                    && self.type_at(expression.range) == Type::Int
+                    && same_success_state(&firsts);
+                let mut joined = false;
+                let mut keys = HashSet::new();
+                for first in firsts {
                     let a = match first.result {
+                        Ok(_) if joined => continue,
                         Ok(value) => value,
                         Err(_) => {
                             result.push(first);
@@ -384,19 +414,31 @@ impl Engine<'_> {
                             }
                         }
                     }
-                    let paths = short.map_or_else(
-                        || vec![BTreeMap::new()],
-                        |skip| a.effect().bool_guards(!skip),
-                    );
-                    for guards in paths {
-                        if let Some(state) = first.state.condition(&guards) {
-                            for mut second in self.expression(right, state) {
-                                if let Ok(b) = &second.result {
-                                    second.result = Ok(self.binary(expression, *operator, &a, b));
-                                }
-                                result.push(second);
+                    let start = result.len();
+                    let mut evaluate_right = |state| {
+                        for mut second in self.expression(right, state) {
+                            if let Ok(b) = &second.result {
+                                second.result = Ok(self.binary(expression, *operator, &a, b));
+                            }
+                            result.push(second);
+                        }
+                    };
+                    if let Some(skip) = short {
+                        for guards in a.effect().bool_guards(!skip) {
+                            if let Some(state) = first.state.condition(&guards) {
+                                evaluate_right(state);
                             }
                         }
+                    } else {
+                        evaluate_right(first.state);
+                    }
+                    // Every remaining left value evaluates the right operand
+                    // from the same state, including its failure paths. Once
+                    // distinct keys force the block to join this local to an
+                    // unknown integer, more keys cannot change that join.
+                    if shared_input && wide_integer_result(&mut keys, &result[start..]) {
+                        joined = same_success_state(&result);
+                        shared_input = false;
                     }
                 }
                 result
@@ -620,6 +662,29 @@ impl Engine<'_> {
     }
 }
 
+fn same_success_state(values: &[Evaluation]) -> bool {
+    let mut states = values.iter().filter(|v| v.result.is_ok()).map(|v| &v.state);
+    states
+        .next()
+        .is_some_and(|first| states.all(|state| state == first))
+}
+
+fn wide_integer_result(keys: &mut HashSet<i64>, values: &[Evaluation]) -> bool {
+    for value in values {
+        if let Ok(Tracked::Data {
+            key: Some(Key::Int(key)),
+            ..
+        }) = &value.result
+        {
+            keys.insert(*key);
+            if keys.len() > flow::PRECISE_PATHS {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 // Keep expression results distinct while applying the same conservative state
 // meet as statement paths. Otherwise nested short-circuit expressions can
 // duplicate an identical state at every operator, before reaching a statement.
@@ -652,4 +717,30 @@ fn coalesce(engine: &Engine<'_>, values: Vec<Evaluation>) -> Vec<Evaluation> {
             },
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn widening_requires_distinct_integer_keys_and_equivalent_states() {
+        let integer = |key| {
+            Evaluation::pure(
+                State::default(),
+                Tracked::Data {
+                    effect: Value::Plain,
+                    key: Some(Key::Int(key)),
+                },
+            )
+        };
+        let mut inputs: Vec<_> = (0..flow::PRECISE_PATHS as i64).map(integer).collect();
+        inputs.push(integer(0));
+        let mut keys = HashSet::new();
+        assert!(!wide_integer_result(&mut keys, &inputs));
+        assert!(wide_integer_result(&mut keys, &[integer(-1)]));
+        assert!(same_success_state(&inputs));
+        inputs[0].state.mutable_inputs = true;
+        assert!(!same_success_state(&inputs));
+    }
 }

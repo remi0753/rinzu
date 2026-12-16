@@ -234,11 +234,21 @@ impl<'a> Expander<'a> {
             .rev()
             .find(|candidate| candidate.name() == declaration.name())
             .or_else(|| self.known.get(declaration.name()));
-        if !previous
-            .is_some_and(|previous| inference::same_probe_declaration(previous, declaration))
+        if previous.is_some_and(|previous| inference::same_probe_declaration(previous, declaration))
         {
-            self.signature_revision += 1;
+            return;
         }
+        if let Some(cached) = &mut self.type_probe
+            && cached.update(
+                self.signature_revision,
+                declaration,
+                self.options,
+                self.option_shadow_modules,
+            )
+        {
+            return;
+        }
+        self.signature_revision += 1;
     }
 
     fn emit(&mut self, declaration: Declaration) {

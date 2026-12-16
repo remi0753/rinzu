@@ -32,7 +32,7 @@ impl Slots {
 
 #[derive(Default)]
 struct StoreTarget {
-    input: Option<Parameter>,
+    input: Option<usize>,
     object: Option<Token>,
 }
 
@@ -540,7 +540,8 @@ impl Engine<'_> {
         let effects: Vec<_> = values.iter().map(Tracked::effect).collect();
         // Store destinations are always resolved in the same incoming state.
         // Each exit still instantiates its own values, tokens, and completion.
-        let mut store_targets = BTreeMap::new();
+        let mut store_targets = std::collections::HashMap::new();
+        let mut store_bases = std::collections::HashMap::new();
         for exit in &contract.exits {
             for guards in substitution::guards(&exit.guards, name, &effects, self.bound) {
                 let Some(mut state) = initial.condition(&guards) else {
@@ -699,11 +700,13 @@ impl Engine<'_> {
                     );
                     let target = store_targets
                         .entry((field.index, field.path.as_slice()))
-                        .or_insert_with(|| self.resolve_store_target(field, values, &initial));
-                    if let Some(parameter) = &target.input {
-                        let entry = state.async_stores.entry(parameter.clone()).or_default();
-                        entry.extend(saved_tokens.iter().cloned());
-                        entry.extend(value.tokens());
+                        .or_insert_with(|| {
+                            self.resolve_store_target(field, values, &initial, &mut store_bases)
+                        });
+                    if let Some(id) = target.input {
+                        let mut tokens = value.tokens();
+                        tokens.extend(saved_tokens.iter().cloned());
+                        state.record_store(id, tokens);
                     }
                     if let Some(completion) = &mut completion
                         && let Some(identity) = &target.object
@@ -719,13 +722,11 @@ impl Engine<'_> {
                     );
                     let target = store_targets
                         .entry((field.index, field.path.as_slice()))
-                        .or_insert_with(|| self.resolve_store_target(field, values, &initial));
-                    if let Some(parameter) = &target.input {
-                        state
-                            .async_stores
-                            .entry(parameter.clone())
-                            .or_default()
-                            .extend(tokens);
+                        .or_insert_with(|| {
+                            self.resolve_store_target(field, values, &initial, &mut store_bases)
+                        });
+                    if let Some(id) = target.input {
+                        state.record_store(id, tokens);
                     }
                 }
                 slots.asynchronous = previous;
@@ -918,26 +919,33 @@ impl Engine<'_> {
             result
         }
     }
-    fn resolve_store_target(
+    fn resolve_store_target<'a>(
         &self,
-        field: &Parameter,
+        field: &'a Parameter,
         values: &[Tracked],
         initial: &State,
+        bases: &mut std::collections::HashMap<(usize, &'a [Access]), Tracked>,
     ) -> StoreTarget {
         let Some((last, prefix)) = field.path.split_last() else {
             return StoreTarget::default();
         };
-        let base = self.resolve_projection(
-            prefix,
-            values.get(field.index).map(Cow::Borrowed),
-            || Value::Plain,
-            false,
-            initial,
-        );
-        let object = self.mutation_identity(&base);
-        let input = if let Tracked::Input { mut parameter, .. } = base {
+        // Sibling fields share a receiver in the same incoming state.
+        let base = bases.entry((field.index, prefix)).or_insert_with(|| {
+            self.resolve_projection(
+                prefix,
+                values.get(field.index).map(Cow::Borrowed),
+                || Value::Plain,
+                false,
+                initial,
+            )
+        });
+        let object = self.mutation_identity(base);
+        let input = if let Tracked::Input { parameter, .. } = base {
+            let mut parameter = parameter.clone();
             Arc::make_mut(&mut parameter.path).push(last.clone());
-            Some(parameter)
+            let mut ids = self.field_ids.borrow_mut();
+            let next = ids.len();
+            Some(*ids.entry(parameter).or_insert(next))
         } else {
             None
         };
@@ -980,10 +988,11 @@ impl Engine<'_> {
                 .restrictions
                 .extend(outcome.state.restrictions.clone());
             state.join_mutations(&outcome.state);
+            state.written.union(&outcome.state.written);
             for (field, tokens) in &outcome.state.async_stores {
                 state
                     .async_stores
-                    .entry(field.clone())
+                    .entry(*field)
                     .or_default()
                     .extend(tokens.clone());
             }

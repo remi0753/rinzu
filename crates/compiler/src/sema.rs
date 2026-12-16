@@ -271,7 +271,7 @@ impl TypeProbe {
         checker.collect_declarations();
         checker.constants = Cow::Owned(evaluate_module_constants(&module).unwrap_or_default());
         checker.prepare_error_types();
-        checker.collect_function_signatures();
+        checker.collect_function_signatures(&module.declarations);
         if let Ok(signatures) = crate::native_interface::source_native_signatures_with_records(
             &module,
             |ty, constants| checker.native_context_record(ty, constants),
@@ -299,6 +299,36 @@ impl TypeProbe {
             native_types,
             generated_instance,
         }
+    }
+
+    pub(crate) fn declaration(&self, name: &str) -> Option<&Declaration> {
+        self.declarations.get(name)
+    }
+
+    pub(crate) fn add_function(
+        &mut self,
+        declaration: Declaration,
+        options: &CompilerOptions,
+        option_shadow_modules: &HashSet<String>,
+    ) -> bool {
+        let mut checker = Checker {
+            declarations: Cow::Borrowed(&self.declarations),
+            constants: Cow::Borrowed(&self.constants),
+            error_schemas: Cow::Borrowed(&self.error_schemas),
+            native_types: OnceCell::from(Cow::Borrowed(&self.native_types)),
+            generated_instance: self.generated_instance,
+            ..Checker::new(&self.module, options, option_shadow_modules)
+        };
+        checker.collect_function_signatures(std::slice::from_ref(&declaration));
+        if !checker.diagnostics.is_empty() || checker.functions.len() != 1 {
+            return false;
+        }
+        self.generated_instance = checker.generated_instance;
+        self.functions.extend(checker.functions.into_owned());
+        self.declarations
+            .insert(declaration.name().to_owned(), declaration.clone());
+        self.module.declarations.push(declaration);
+        true
     }
 }
 
@@ -712,7 +742,7 @@ impl<'a> Checker<'a> {
             .collect(),
         );
         self.validate_generic_requirements();
-        self.collect_function_signatures();
+        self.collect_function_signatures(&self.module.declarations);
         self.collect_bindings();
         self.validate_entry();
         self.check_functions();
@@ -1127,9 +1157,9 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn collect_function_signatures(&mut self) {
+    fn collect_function_signatures(&mut self, declarations: &[Declaration]) {
         let constants = self.constants.clone();
-        for declaration in &self.module.declarations {
+        for declaration in declarations {
             let Declaration::Function(function) = declaration else {
                 continue;
             };

@@ -72,6 +72,7 @@ impl Engine<'_> {
             mutates_async: std::cell::Cell::new(false),
             disrupts_observers: std::cell::Cell::new(false),
             contexts: self.contexts,
+            field_ids: self.field_ids,
             data_functions: self.data_functions,
             private_environments: self.private_environments,
             context,

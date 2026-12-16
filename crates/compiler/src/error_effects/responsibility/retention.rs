@@ -4,7 +4,7 @@
 use super::*;
 
 #[derive(
-    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
+    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub(super) enum Boundary {
     ErrorPayload,
@@ -12,7 +12,9 @@ pub(super) enum Boundary {
     NativeCapture,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub(super) struct Restriction {
     pub origin: Site,
     pub boundary: Boundary,

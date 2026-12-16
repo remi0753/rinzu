@@ -175,7 +175,14 @@ fn alternatives(
                 }
             }
         }
+        // Different argument paths can imply the same conjunction. Collapse
+        // equivalent paths before the next product, retaining the selected
+        // Future words so later projections still see correlated failures.
+        distinct(&mut expanded);
         alternatives = expanded;
+        if alternatives.is_empty() {
+            break;
+        }
     }
     alternatives
 }
@@ -319,29 +326,32 @@ pub(super) fn value(input: &Value, name: &str, arguments: &[Value], bound: usize
         Value::Collection(child) => {
             Value::Collection(Box::new(value(child, name, arguments, bound)))
         }
-        Value::Union(alternatives) => {
-            let mut result = Value::Bottom;
-            for alternative in alternatives {
-                result.join(value(alternative, name, arguments, bound));
-            }
-            result
-        }
+        Value::Union(alternatives) => Value::join_all(
+            alternatives
+                .iter()
+                .map(|alternative| value(alternative, name, arguments, bound)),
+        ),
         Value::Unbound(child) => Value::Unbound(Box::new(value(child, name, arguments, bound))),
-        Value::Error(errors) => {
-            let mut result = Value::Bottom;
-            for tag in errors {
-                result.join(tag_value(tag, name, arguments, bound));
-            }
-            result
-        }
+        Value::Error(errors) => Value::join_all(
+            errors
+                .iter()
+                .map(|tag| tag_value(tag, name, arguments, bound)),
+        ),
         Value::Conditional {
             guards,
             value: child,
         } => {
-            let mut result = Value::Bottom;
-            for (guards, _) in alternatives(guards, name, arguments, bound) {
-                result.join(value(child, name, arguments, bound).conditioned(guards));
-            }
+            let mut paths = alternatives(guards, name, arguments, bound);
+            let Some((last, _)) = paths.pop() else {
+                return Value::Bottom;
+            };
+            let child = value(child, name, arguments, bound);
+            let mut result = Value::join_all(
+                paths
+                    .into_iter()
+                    .map(|(guards, _)| child.clone().conditioned(guards)),
+            );
+            result.join(child.conditioned(last));
             result
         }
         Value::Future {
@@ -366,5 +376,46 @@ pub(super) fn instantiate(
         errors: language(&summary.errors, name, arguments, bound),
         success: summary.success,
         returned: value(&summary.returned, name, arguments, bound),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equivalent_guards_collapse_without_losing_selected_failure_words() {
+        let input = |index| Input {
+            owner: "callee".into(),
+            index,
+            path: ProjectionPath::default(),
+        };
+        let mut guards = language::Guards::new();
+        let mut args = Vec::new();
+        for index in 0..10 {
+            guards.insert(input(index), language::Guard::Bool(true));
+            args.push(Value::Union(BTreeSet::from([
+                Value::Plain,
+                Value::Bool(Some(true)),
+            ])));
+        }
+        let failed = input(args.len());
+        guards.insert(failed.clone(), language::Guard::Future(None));
+        let mut errors = language::one(Tag::Named("A".into()));
+        errors.extend(language::one(Tag::Named("B".into())));
+        args.push(Value::Future {
+            errors: errors.clone(),
+            success: true,
+            value: Box::new(Value::Plain),
+        });
+        let paths = alternatives(&guards, "callee", &args, 2);
+        assert_eq!(paths.len(), 2);
+        assert_eq!(
+            paths
+                .iter()
+                .map(|(_, selected)| selected[&failed].clone())
+                .collect::<Language>(),
+            errors
+        );
     }
 }

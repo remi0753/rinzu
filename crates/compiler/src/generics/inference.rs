@@ -9,6 +9,51 @@ pub(super) struct CachedProbe {
     probe: crate::sema::TypeProbe,
 }
 
+// Fixed Bytes lengths can depend on names in the current expansion scope.
+struct ScopeDependent(bool);
+impl Visitor for ScopeDependent {
+    fn ty(&mut self, ty: &mut TypeRef) {
+        if let TypeRefKind::Bytes(length) = &ty.kind
+            && !matches!(length.kind, ExpressionKind::Literal(_))
+        {
+            self.0 = true;
+        }
+    }
+}
+
+impl CachedProbe {
+    pub(super) fn update(
+        &mut self,
+        revision: usize,
+        declaration: &Declaration,
+        options: &CompilerOptions,
+        option_shadow_modules: &HashSet<String>,
+    ) -> bool {
+        if !self.scope_independent || self.revision != revision {
+            return false;
+        }
+        // probe_module resolves signatures ahead of the body traversal.
+        if let Some(resolved) = self.probe.declaration(declaration.name()) {
+            return same_probe_declaration(resolved, declaration);
+        }
+        // A new function specialization cannot change any existing type.
+        // New nominal types or changes to earlier declarations need a rebuild.
+        let Declaration::Function(function) = declaration else {
+            return false;
+        };
+        if !function.type_parameters.is_empty() || function.range.instance == 0 {
+            return false;
+        }
+        let mut signature = probe_declaration(declaration);
+        let mut dependent = ScopeDependent(false);
+        ast_walk::declaration(&mut signature, &mut dependent);
+        !dependent.0
+            && self
+                .probe
+                .add_function(signature, options, option_shadow_modules)
+    }
+}
+
 // The expression checker uses declarations and signatures without checking
 // any callee body. Keep the bodies in the specialization output.
 pub(super) fn probe_declaration(declaration: &Declaration) -> Declaration {
@@ -350,18 +395,6 @@ impl Expander<'_> {
             .filter(|d| parameters(d).is_empty())
             .map(probe_declaration)
             .collect();
-        // A fixed Bytes length may resolve names or expressions in the
-        // current expansion scope. Rebuild those snapshots for each probe.
-        struct ScopeDependent(bool);
-        impl Visitor for ScopeDependent {
-            fn ty(&mut self, ty: &mut TypeRef) {
-                if let TypeRefKind::Bytes(length) = &ty.kind
-                    && !matches!(length.kind, ExpressionKind::Literal(_))
-                {
-                    self.0 = true;
-                }
-            }
-        }
         let mut scope_dependent = ScopeDependent(false);
         ast_walk::module(&mut module, &mut scope_dependent);
         // Resolve signatures without checking bodies. This also makes concrete

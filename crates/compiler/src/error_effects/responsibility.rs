@@ -68,13 +68,45 @@ struct State {
     mutations: BTreeMap<Token, mutations::Mutation>,
     mutable_inputs: bool,
     stores: BTreeMap<Parameter, Tracked>,
-    async_stores: BTreeMap<Parameter, BTreeSet<Token>>,
+    written: WrittenFields,
+    async_stores: BTreeMap<usize, BTreeSet<Token>>,
     watches: BTreeMap<Token, watches::Watch>,
     receivers: BTreeMap<Token, receivers::Receiver>,
     receiver_controls: BTreeSet<Token>,
     receiver_scope_control: bool,
     field_watch_blocked: bool,
     trace: Trace,
+}
+
+// A write with no task tokens still distinguishes paths. Keep those writes
+// in a dense set local to one function analysis, and only copy token sets
+// for fields that actually retain tasks. Bits are never removed, so the
+// representation is canonical even as new fields are discovered.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash)]
+struct WrittenFields(Vec<u64>);
+
+impl WrittenFields {
+    fn insert(&mut self, id: usize) {
+        if self.0.len() <= id / 64 {
+            self.0.resize(id / 64 + 1, 0);
+        }
+        self.0[id / 64] |= 1 << (id % 64);
+    }
+
+    fn contains(&self, id: usize) -> bool {
+        self.0
+            .get(id / 64)
+            .is_some_and(|word| word & (1 << (id % 64)) != 0)
+    }
+
+    fn union(&mut self, other: &Self) {
+        if self.0.len() < other.0.len() {
+            self.0.resize(other.0.len(), 0);
+        }
+        for (left, right) in self.0.iter_mut().zip(&other.0) {
+            *left |= right;
+        }
+    }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Group {
@@ -92,7 +124,7 @@ enum Control {
     Continue,
     Error(language::Word, Option<Token>),
 }
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 enum Stop {
     Error(Box<language::Word>, Option<Token>),
     Diverges,
@@ -114,7 +146,7 @@ struct Path {
     state: State,
     control: Control,
 }
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 struct Exit {
     guards: language::Guards,
     result: Result<Tracked, Stop>,
@@ -203,6 +235,7 @@ pub(super) fn validate(
             mutates_async: std::cell::Cell::new(false),
             disrupts_observers: std::cell::Cell::new(false),
             contexts: &contexts,
+            field_ids: &RefCell::new(BTreeMap::new()),
             data_functions: &data_functions,
             private_environments: &private_environments,
             context: 0,
@@ -218,17 +251,17 @@ pub(super) fn validate(
             .chain(std::iter::once(&function.result_type))
             .any(|ty| engine.contains_mutable_class(ty, &mut BTreeSet::new()));
         let mut next = engine.function(function);
-        if let Some(errors) = super::contracts::declared(checked, &function.declaration, bound) {
-            let origins = next.exits.clone();
-            for exit in origins {
+        if let Some(errors) = super::contracts::declared(checked, &function.declaration, bound)
+            && !errors.is_empty()
+        {
+            for index in 0..next.exits.len() {
                 for word in &errors {
-                    let mut exit = exit.clone();
+                    let mut exit = next.exits[index].clone();
                     exit.result = Err(Stop::Error(Box::new(word.clone()), None));
-                    if !next.exits.contains(&exit) {
-                        next.exits.push(exit);
-                    }
+                    next.exits.push(exit);
                 }
             }
+            distinct(&mut next.exits);
         }
         next
     };
@@ -428,6 +461,7 @@ struct Engine<'a> {
     mutates_async: std::cell::Cell<bool>,
     disrupts_observers: std::cell::Cell<bool>,
     contexts: &'a RefCell<BTreeMap<(u32, Site), u32>>,
+    field_ids: &'a RefCell<BTreeMap<Parameter, usize>>,
     data_functions: &'a BTreeSet<String>,
     private_environments: &'a BTreeSet<&'a str>,
     context: u32,
@@ -566,12 +600,13 @@ impl Engine<'_> {
             residual_mutation |= state.unknown_async_mutation
                 || !state.mutations.is_empty()
                 || !state.sticky_mutable.is_empty();
+            let population = std::cell::LazyCell::new(|| state.task_population());
             let mut stores: BTreeMap<_, _> = state
                 .stores
                 .iter()
                 .map(|(field, value)| {
                     let mut value = state.freeze(value);
-                    value.prepare_return(&state.resolved, &state.pending, &state.task_population());
+                    value.prepare_return(&state.resolved, &state.pending, &population);
                     value = value.finite();
                     if self.cyclic {
                         value.widen_recursive_return();
@@ -583,7 +618,7 @@ impl Engine<'_> {
                 value = state.freeze(&value);
                 state.prepare_mutation_return(&mut value);
                 state.sanitize_watched_observations(&mut value);
-                value.prepare_return(&state.resolved, &state.pending, &state.task_population());
+                value.prepare_return(&state.resolved, &state.pending, &population);
                 returned = Some(value.finite());
             }
             if self.cyclic
@@ -687,12 +722,19 @@ impl Engine<'_> {
                     (token, obligation)
                 })
                 .collect();
-            let async_stores = state
-                .async_stores
+            // Reconstruct the original ordered summary, including empty
+            // writes. Local field IDs must never enter a cached contract.
+            let async_stores = self
+                .field_ids
+                .borrow()
                 .iter()
-                .map(|(field, tokens)| {
-                    let tokens = tokens
-                        .iter()
+                .filter(|(_, id)| state.written.contains(**id))
+                .map(|(field, id)| {
+                    let tokens = state
+                        .async_stores
+                        .get(id)
+                        .into_iter()
+                        .flatten()
                         .map(|token| {
                             if matches!(token, Token::Local(..) | Token::Family(_)) {
                                 let next = slots.len() as u32;
@@ -743,10 +785,9 @@ impl Engine<'_> {
                     .borrow_mut()
                     .record_escape(&exit, state.trace.sites().1);
             }
-            if !exits.contains(&exit) {
-                exits.push(exit);
-            }
+            exits.push(exit);
         }
+        distinct(&mut exits);
         if prunes_recursion {
             // A recursive call through a strict immutable subobject cannot
             // traverse a cycle constructed by source programs. Explicit loops
@@ -754,21 +795,23 @@ impl Engine<'_> {
             exits.retain(|exit| !matches!(exit.result, Err(Stop::Recurse(_))));
         }
         if data_contracts::immutable_result(self.checked, &function.result_type) {
-            let mut joined: Vec<(Exit, Exit)> = Vec::new();
+            let mut by_exit = std::collections::HashMap::new();
+            let mut joined: Vec<Exit> = Vec::new();
             for exit in exits {
                 let mut key = exit.clone();
                 if key.result.is_ok() {
                     key.result = Ok(Tracked::data(Value::Plain));
                 }
-                if let Some((_, previous)) = joined.iter_mut().find(|(saved, _)| *saved == key) {
+                let index = *by_exit.entry(key).or_insert(joined.len());
+                if let Some(previous) = joined.get_mut(index) {
                     if let (Ok(left), Ok(right)) = (&mut previous.result, exit.result) {
                         left.join(right);
                     }
                 } else {
-                    joined.push((key, exit));
+                    joined.push(exit);
                 }
             }
-            exits = joined.into_iter().map(|(_, exit)| exit).collect();
+            exits = joined;
         }
         Contract {
             exits,
@@ -780,6 +823,13 @@ impl Engine<'_> {
     }
 }
 impl State {
+    fn record_store(&mut self, id: usize, tokens: BTreeSet<Token>) {
+        self.written.insert(id);
+        if !tokens.is_empty() {
+            self.async_stores.entry(id).or_default().extend(tokens);
+        }
+    }
+
     fn age(&mut self, stable: &BTreeSet<Token>) {
         let mut tokens: BTreeSet<_> = self.pending.keys().cloned().collect();
         tokens.extend(self.object_tokens());
@@ -1029,9 +1079,10 @@ impl State {
         let right_population = other.task_population();
         let left_pending = self.pending.keys().cloned().collect();
         let right_pending = other.pending.keys().cloned().collect();
+        self.written.union(&other.written);
         for (field, tokens) in &other.async_stores {
             self.async_stores
-                .entry(field.clone())
+                .entry(*field)
                 .or_default()
                 .extend(tokens.clone());
         }
