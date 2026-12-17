@@ -4,12 +4,15 @@ These pages describe public source declarations. Standard and bundled official S
 
 | Package                      | Reference                                                                                                   |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `rinzu.bytes.endian`         | [API](../libraries/core.md#binary-fields)                                                                   |
 | `rinzu.codec`                | [API](sdk-codec.md)                                                                                         |
 | `rinzu.collections`          | [API](../libraries/collections.md#rinzucollections)                                                         |
 | `rinzu.consumption`          | [API](sdk-consumption.md)                                                                                   |
+| `rinzu.float`                | [API](../libraries/core.md#floating-point)                                                                  |
 | `rinzu.http`                 | [API](sdk-http.md)                                                                                          |
 | `rinzu.httpcodec`            | [API](sdk-httpcodec.md)                                                                                     |
 | `rinzu.http.server`          | [API](sdk-http.md#rinzuhttpserverapplication) · [Guide](../../sdk/http/README.md#http-application-dispatch) |
+| `rinzu.int`                  | [API](../libraries/core.md#numeric-operations)                                                              |
 | `rinzu.io`                   | [API](sdk-io.md)                                                                                            |
 | `rinzu.log`                  | [API](sdk-log.md)                                                                                           |
 | `rinzu.macos` (external SDK) | [API](sdk-macos.md)                                                                                         |

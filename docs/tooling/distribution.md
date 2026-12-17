@@ -82,9 +82,11 @@ bundle="rinzu-${release}-${target}"
 tar -czf "$bundle.tar.gz" "$bundle" &&
   tar -xOzf "$bundle.tar.gz" "$bundle/share/rinzu/LICENSE-WAMR.txt" |
     cmp crates/driver/vendor/wamr/LICENSE - &&
+  tar -xOzf "$bundle.tar.gz" "$bundle/share/rinzu/packages/unicode/LICENSE-Unicode" |
+    cmp sdk/unicode/LICENSE-Unicode - &&
   shasum -a 256 "$bundle.tar.gz" > "$bundle.tar.gz.sha256"
 ```
 
-The comparison checks the full WAMR license inside the release archive against the copy in the tagged source.
+The comparisons check the WAMR and Unicode data licenses in the release archive against the copies in the tagged source.
 
 In the GitHub Release for that tag, summarize the main changes and migration steps, and link to the [changelog](../../CHANGELOG.md) at the tag. Attach the versioned archive and its `.sha256` file. Install by running `shasum -a 256 -c "$bundle.tar.gz.sha256"` alongside the archive, extracting to a new directory, and selecting the executable in its `bin/`. Keep each release in its own directory.

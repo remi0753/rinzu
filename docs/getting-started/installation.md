@@ -2,7 +2,7 @@
 
 Rinzu supports JIT and AOT on Apple Silicon macOS (`aarch64-apple-darwin`) and x86_64 Linux with glibc (`x86_64-unknown-linux-gnu`). Building the compiler requires Rust 1.97.1. Native compilation uses Xcode Command Line Tools on macOS and Clang, an ELF linker, and the target C development files on Linux.
 
-For a toolchain bundle matching your host, verify the archive, extract it to a new directory, and add its `bin/` to PATH. Run `rinzu doctor` from that installation to check the resource catalog. The distribution includes the official SDK sources for that target, so imports such as `import rinzu.codec;` resolve from that installation. See [Toolchain bundles](../tooling/distribution.md#export-the-toolchain).
+Download the archive for your host and its `.sha256` file from [Rinzu v0.7.0](https://github.com/remi0753/rinzu/releases/tag/v0.7.0). Verify the archive, extract it to a new directory, and add its `bin/` to PATH. Run `rinzu doctor` from that installation to check the resource catalog. The distribution includes the official SDK sources for that target, so imports such as `import rinzu.codec;` resolve from that installation. See [Toolchain bundles](../tooling/distribution.md#export-the-toolchain).
 
 ## Prepare the toolchain
 
@@ -38,7 +38,7 @@ export PATH="$PWD/target/release:$PATH"
 rinzu --version
 ```
 
-The remaining pages use `rinzu` in commands. Toolchain version `0.6.2` supports source language version `0.5`. Follow the migration notes for your installed version. [Upgrade from 0.6.1](../../CHANGELOG.md#upgrade-from-061) · [Upgrade from 0.6.0](../../CHANGELOG.md#upgrade-from-060) · [Upgrade from 0.5.0](../../CHANGELOG.md#upgrade-from-050)
+The remaining pages use `rinzu` in commands. Toolchain version `0.7.0` supports source language version `0.5`. Follow the migration notes for your installed version. [Upgrade from 0.6.2](../../CHANGELOG.md#upgrade-from-062) · [Upgrade from 0.6.1](../../CHANGELOG.md#upgrade-from-061) · [Upgrade from 0.6.0](../../CHANGELOG.md#upgrade-from-060) · [Upgrade from 0.5.0](../../CHANGELOG.md#upgrade-from-050)
 
 ## Optional dependencies
 

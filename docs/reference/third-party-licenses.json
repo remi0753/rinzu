@@ -1,7 +1,7 @@
 {
   "schema": "rinzu.standard-library-license-inventory-v1",
   "revision": 6,
-  "toolchainVersion": "0.6.2",
+  "toolchainVersion": "0.7.0",
   "ownSource": {
     "includes": [
       "Rinzu standard source",

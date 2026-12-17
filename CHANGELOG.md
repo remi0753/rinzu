@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.7.0
+
+Rinzu 0.7.0 adds Unicode text segmentation, numeric and binary helpers, mutable collections, and bounded file reads. It also speeds up compiler analysis and fixes an addressing problem in the Apple Silicon JIT. The source language remains `0.5`.
+
+### Upgrade from 0.6.2
+
+- Install the complete toolchain bundle for your target. Update exact `[toolchain]` pins to `0.7.0`, refresh existing `rinzu.lock` files with `rinzu lock`, and rebuild native SDK and AOT artifacts. [Toolchain bundles](docs/tooling/distribution.md#export-the-toolchain)
+- If your SDK uses the new standard APIs, set `toolchain = "0.7.0"` under `[requires]` so consumers with older toolchains get a compatibility diagnostic. [SDK version requirements](docs/packages/manifest.md#sdk-version-requirements)
+
+### New and improved
+
+- **Unicode and strings.** Use `rinzu.unicode` to decode UTF-8 incrementally, split text into grapheme clusters, and estimate display widths with Unicode 17.0.0 data. `rinzu.string` can convert UTF-16 positions to UTF-8 byte offsets. [Unicode SDK](docs/libraries/unicode.md) · [String operations](docs/libraries/core.md#string-queries-and-transformations)
+- **Numbers and binary data.** `rinzu.int` and `rinzu.float` add range checks, clamping, and sums. Read and pack unsigned fields in either byte order, encode and decode Base64, and parse integers with `tryParseInt`. [Numeric operations](docs/libraries/core.md#numeric-operations) · [Binary fields](docs/libraries/core.md#binary-fields)
+- **Collections and JSON.** `rinzu.collections` provides indexed `Slots<T>` and a bounded FIFO `Ring<T>`. Lists gain sorting, indexed mapping, filtering with `filterMap`, and frequency counts. Build JSON arrays directly from lists of integers or strings. [Collections](docs/libraries/collections.md) · [JSON](docs/libraries/json.md#inspect-and-build-values)
+- **File I/O.** Use `readExact` to read a frame, `readToEnd` to enforce a byte limit, and `writeChunks` to write buffers larger than 64 KiB. All three leave the file open. [Read and write bytes](docs/libraries/io.md#read-and-write-bytes)
+- **Compiler and JIT.** The compiler reuses generic type checks and reduces repeated work when tracking Errors and Futures. The generic specialization limit rises from 256 to 512 instances. The AArch64 JIT now uses full-width addresses when code and data are far apart in memory. [Generics](docs/language/generics.md) · [Future observation](docs/language/future-observation.md)
+- **macOS applications.** Declare signed arm64 helper executables in `executableResources`. Both `rinzu bundle` and `rinzu bundle-verify` check each helper's permissions and signature. [Build a macOS application](docs/tooling/distribution.md#build-a-macos-application)
+- **Browser playground.** Try string searches, ASCII case conversion, trimming, joining, and `rinzu.number.tryParseInt` in the browser. [Supported programs](web/README.md#supported-programs)
+
 ## 0.6.2
 
 Rinzu 0.6.2 reduces native execution overhead on macOS arm64 and x86_64 Linux. The source language remains `0.5`.
